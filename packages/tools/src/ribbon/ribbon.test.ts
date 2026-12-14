@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { defaultParams } from '../params'
 import { ribbonTool } from '../registry'
-import { centerlines, offsetPath } from './ribbon'
+import { simplex3 } from '../noise'
+import { centerlines, noiseTrack, offsetPath } from './ribbon'
 
 const frame = { w: 180, h: 267 }
 const ctx = { frame }
@@ -238,6 +239,13 @@ describe('ribbon', () => {
         const newest = (wobble: number) =>
             centerlines(params({ wobble, shift: wobble, generations: n }), frame, 100, 0.3).at(-1)
         expect(newest(30)).toEqual(newest(0))
+    })
+
+    it('blends the noise between grid points close to the real noise, also after a jump ahead', () => {
+        const track = noiseTrack(3.7, 0.2)
+        for (const x of [-0.513, -0.5, -0.49, -0.47, -0.2, 0, 0.004, 0.03126, 0.07, 1.9, 1.93, 1.96]) {
+            expect(Math.abs(track(x) - simplex3(x, 3.7, 0.2))).toBeLessThan(0.002)
+        }
     })
 
     it('spreads the pens from the oldest course to the newest', () => {

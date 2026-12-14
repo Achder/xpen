@@ -46,8 +46,8 @@ const GOLDEN: Record<string, string> = {
     'twist default 267x180': '5a30a6789b0e075f',
     'twist dense 180x267': '60f5587c02cf0359',
     'twist dense 267x180': '85c1da58a4d0829f',
-    'river default 180x267': '9ec3d549c630b60f',
-    'river default 267x180': 'bce6dc7d4447928c',
+    'river default 180x267': 'f68ce59dc5ae150a',
+    'river default 267x180': '8cb1daa48e981ed2',
     'city default 180x267': 'e3b0c44298fc1c14',
     'city default 267x180': 'e3b0c44298fc1c14',
 }

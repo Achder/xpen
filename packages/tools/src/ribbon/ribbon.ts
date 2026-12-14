@@ -407,17 +407,18 @@ function pieces(
  */
 function layer(list: Piece[], lines: Course[], w: number, around: number, upper: boolean): number[] {
     const n = list.length
-    // centerline bounds of each piece
-    const box = list.map(({ ribbon, from, to }) => {
+    // centerline bounds of each piece: x0, y0, x1, y1
+    const box = new Float64Array(4 * n)
+    list.forEach(({ ribbon, from, to }, a) => {
         const [xs, ys] = lines[ribbon]
         let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
         for (let i = from; i <= to; i++) {
-            x0 = Math.min(x0, xs[i])
-            x1 = Math.max(x1, xs[i])
-            y0 = Math.min(y0, ys[i])
-            y1 = Math.max(y1, ys[i])
+            if (xs[i] < x0) x0 = xs[i]
+            if (xs[i] > x1) x1 = xs[i]
+            if (ys[i] < y0) y0 = ys[i]
+            if (ys[i] > y1) y1 = ys[i]
         }
-        return [x0, y0, x1, y1]
+        box.set([x0, y0, x1, y1], 4 * a)
     })
     // sums of y per ribbon, for the mean y of any stretch
     const sums = lines.map(([, ys]) => {
@@ -434,20 +435,30 @@ function layer(list: Piece[], lines: Course[], w: number, around: number, upper:
     }
     // behind[b] lists the pieces that must be drawn before piece b
     const behind: number[][] = list.map(() => [])
-    for (let a = 0; a < n; a++) {
-        for (let b = a + 1; b < n; b++) {
-            const [pa, pb] = [list[a], list[b]]
+    // only the pairs whose bounds come within the width: from left to right, each piece with the ones that start before
+    // it ends
+    const byX = Array.from(list.keys()).sort((a, b) => box[4 * a] - box[4 * b])
+    for (let s = 0; s < n; s++) {
+        for (let u = s + 1; u < n && box[4 * byX[u]] - w <= box[4 * byX[s] + 2]; u++) {
+            // the earlier piece along the ribbons is `a`, as in the order of `list`
+            const a = Math.min(byX[s], byX[u])
+            const b = Math.max(byX[s], byX[u])
+            if (box[4 * a + 1] - w > box[4 * b + 3] || box[4 * b + 1] - w > box[4 * a + 3]) continue
+            const pa = list[a]
+            const pb = list[b]
             // neighbors along one ribbon only meet at their cut
             if (pa.ribbon === pb.ribbon && (pa.to === pb.from || pb.to === pa.from)) continue
-            const [ba, bb] = [box[a], box[b]]
-            if (ba[0] - w > bb[2] || bb[0] - w > ba[2] || ba[1] - w > bb[3] || bb[1] - w > ba[3]) continue
             const [ax, ay] = lines[pa.ribbon]
             const [bx, by] = lines[pb.ribbon]
             let [best, ia, ib] = [w * w, -1, -1]
             for (let i = pa.from; i <= pa.to; i++) {
                 for (let j = pb.from; j <= pb.to; j++) {
                     const d = (ax[i] - bx[j]) ** 2 + (ay[i] - by[j]) ** 2
-                    if (d < best) [best, ia, ib] = [d, i, j]
+                    if (d < best) {
+                        best = d
+                        ia = i
+                        ib = j
+                    }
                 }
             }
             if (ia < 0) continue
@@ -459,10 +470,13 @@ function layer(list: Piece[], lines: Course[], w: number, around: number, upper:
     // in order, each piece once all the pieces behind it are drawn
     const done = new Uint8Array(n)
     const order: number[] = []
+    // the first piece not drawn yet
+    let first = 0
     while (order.length < n) {
+        while (done[first]) first++
         let pick = -1
-        for (let i = 0; i < n && pick < 0; i++) if (!done[i] && behind[i].every((j) => done[j])) pick = i
-        if (pick < 0) pick = done.indexOf(0)
+        for (let i = first; i < n && pick < 0; i++) if (!done[i] && behind[i].every((j) => done[j])) pick = i
+        if (pick < 0) pick = first
         done[pick] = 1
         order.push(pick)
     }
@@ -477,29 +491,56 @@ function segmentCross(xs: number[], ys: number[], a: number, c: number): number 
     return cross(xs[a], ys[a], xs[a + 1], ys[a + 1], xs[c], ys[c], xs[c + 1], ys[c + 1])
 }
 
+/** The segments of a centerline by the grid cell of their start; the segments of one cell are in rising order. */
+interface SegmentGrid {
+    size: number
+    mask: number
+    /** `items[starts[c] .. starts[c + 1]]` are the segments of cell `c` */
+    starts: Int32Array
+    items: Int32Array
+}
+
+/** The cell of a grid position: cells share a slot now and then, which only adds segments to test. */
+const slot = (gx: number, gy: number, mask: number) => (Math.imul(gx, 73856093) ^ Math.imul(gy, 19349663)) & mask
+
+function segmentGrid(xs: number[], ys: number[], size: number): SegmentGrid {
+    const n = Math.max(0, xs.length - 1)
+    let slots = 2
+    while (slots < 2 * n) slots *= 2
+    const mask = slots - 1
+    const cell = new Int32Array(n)
+    const starts = new Int32Array(slots + 1)
+    for (let i = 0; i < n; i++) {
+        cell[i] = slot(Math.floor(xs[i] / size), Math.floor(ys[i] / size), mask)
+        starts[cell[i] + 1]++
+    }
+    for (let c = 0; c < slots; c++) starts[c + 1] += starts[c]
+    const next = starts.slice(0, slots)
+    const items = new Int32Array(n)
+    for (let i = 0; i < n; i++) items[next[cell[i]]++] = i
+    return { size, mask, starts, items }
+}
+
 /**
  * The first place along a centerline, from point `start` on, where it crosses itself: the segments [a, b] (with the
- * longest loop from a), or null. A loop of fewer than `gap` points is the edge of a tight turn, not a crossing.
+ * longest loop from a), or null. A loop of fewer than `gap` points is the edge of a tight turn, not a crossing. The
+ * cells of the grid are larger than a segment is long, so a crossing segment starts in the same cell or one next to it.
  */
-function firstCrossing(xs: number[], ys: number[], gap: number, size: number, start = 0): [number, number] | null {
+function firstCrossing(xs: number[], ys: number[], gap: number, grid: SegmentGrid, start = 0): [number, number] | null {
+    const { size, mask, starts, items } = grid
     const n = xs.length
-    // the segments by the grid cell of their start
-    const key = (gx: number, gy: number) => gx * 1_000_003 + gy
-    const cells = new Map<number, number[]>()
-    for (let i = start; i + 1 < n; i++) {
-        const k = key(Math.floor(xs[i] / size), Math.floor(ys[i] / size))
-        const list = cells.get(k)
-        if (list) list.push(i)
-        else cells.set(k, [i])
-    }
     for (let i = start; i + 1 < n; i++) {
         const gx = Math.floor(xs[i] / size)
         const gy = Math.floor(ys[i] / size)
         let b = -1
         for (let cx = gx - 1; cx <= gx + 1; cx++) {
             for (let cy = gy - 1; cy <= gy + 1; cy++) {
-                for (const j of cells.get(key(cx, cy)) ?? []) {
-                    if (j >= i + gap && j > b && segmentCross(xs, ys, i, j) >= 0) b = j
+                const c = slot(cx, cy, mask)
+                // from the last segment back: only those far enough on, and further than the crossing found
+                for (let at = starts[c + 1] - 1; at >= starts[c]; at--) {
+                    const j = items[at]
+                    if (j < i + gap || j <= b) break
+                    if (segmentCross(xs, ys, i, j) >= 0) b = j
                 }
             }
         }
@@ -517,7 +558,8 @@ const loopGap = (w: number, ds: number) => Math.ceil((2 * w) / ds) + 2
  */
 function loops([xs, ys, ms]: number[][], gap: number, size: number): [number, number][] {
     const out: [number, number][] = []
-    for (let c = firstCrossing(xs, ys, gap, size); c; c = firstCrossing(xs, ys, gap, size, c[1] + 1)) {
+    const grid = segmentGrid(xs, ys, size)
+    for (let c = firstCrossing(xs, ys, gap, grid); c; c = firstCrossing(xs, ys, gap, grid, c[1] + 1)) {
         out.push([ms[c[0]], ms[c[1] + 1]])
     }
     return out
@@ -529,6 +571,8 @@ const FLATTEN = 0.12
 const FLATTEN_PAD = Math.PI / 2
 /** Rounds of flattening at most (four are enough in all the cases tried). */
 const FLATTEN_ROUNDS = 25
+/** The loops are looked for in one course of this many first (and in the newest), then in all of them. */
+const FLATTEN_SAMPLE = 8
 
 /** One course of one ribbon: the x and y of its centerline points. */
 type Course = [xs: number[], ys: number[]]
@@ -536,18 +580,41 @@ type Course = [xs: number[], ys: number[]]
 /** The centerline turns no tighter than this many ribbon widths of radius (the inner edge stays clear of a fold). */
 const MIN_RADIUS = 0.75
 
+/** The terms of the series of J0 in x²/4: (-1)^m / (m!)². */
+const J0_TERMS = [1, -1, 1 / 4, -1 / 36, 1 / 576, -1 / 14400, 1 / 518400, -1 / 25401600, 1 / 1625702400]
+
 /**
  * The Bessel function J0, for 0 <= x <= 2 (its series): a curve whose direction swings as `a·sin φ` reaches J0(a)
  * across for each unit of its length.
  */
 function besselJ0(x: number): number {
-    let term = 1
-    let sum = 1
-    for (let m = 1; m < 10; m++) {
-        term *= -(x * x) / (4 * m * m)
-        sum += term
-    }
+    const q = (x * x) / 4
+    let sum = 0
+    for (let m = J0_TERMS.length - 1; m >= 0; m--) sum = sum * q + J0_TERMS[m]
     return sum
+}
+
+/** The noise along the ribbon is taken at the points of a grid this far apart, and blended between them. */
+const NOISE_GRID = 1 / 32
+
+/**
+ * Smooth noise along `x` at a fixed place (`y`, `z`), for an `x` that only grows: `simplex3` at the points of a grid,
+ * blended smoothly between them (Catmull-Rom). The noise changes slowly along the ribbon, so this takes far fewer noise
+ * values than one for each point of the ribbon.
+ */
+export function noiseTrack(y: number, z: number): (x: number) => number {
+    const value = (i: number) => simplex3(i * NOISE_GRID, y, z)
+    // the noise at the grid points at - 1 .. at + 2
+    let at = NaN
+    let [a, b, c, d] = [0, 0, 0, 0]
+    return (x) => {
+        const i = Math.floor(x / NOISE_GRID)
+        if (i === at + 1) [a, b, c, d] = [b, c, d, value(i + 2)]
+        else if (i !== at) [a, b, c, d] = [value(i - 1), value(i), value(i + 1), value(i + 2)]
+        at = i
+        const f = x / NOISE_GRID - i
+        return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)))
+    }
 }
 
 /** The points of one course at most (a safety limit). */
@@ -585,21 +652,6 @@ function sideFactor(phi: number, amount: number, seed: number): number {
     return Math.pow(SIDE_RANGE, amount * (2 * h - 1))
 }
 
-/**
- * The centerline of one ribbon at each course, oldest first. The ribbon is a meander curve built from its direction:
- * along the ribbon the direction swings as `θ = A·sin φ + A³·(J_s·cos 3φ − J_f·sin 3φ)` (Kinoshita), so the bends
- * stand up, lean over and fill out like the bends of a ribbon in the air. Smooth noise along the ribbon changes the
- * bend angle `A`, the bend length and the lean, so no two swirls are alike. With Swing Variation each half-bend gets
- * its own length (`sideFactor`): a longer half-bend swings further out to its side. The ribbon steers back to its middle
- * line `y`, slowly, so it stays in its strip.
- *
- * From one course to the next the bends move on by `step` along the ribbon and grow: the courses are close copies
- * of each other, and stacked they read as one ribbon folding through space. The noise changes only slowly from the
- * oldest course to the newest, so the courses always stay in order.
- *
- * No course crosses itself: where a bend would close into a loop, its bend angle is lowered until it does not, in
- * every course alike.
- */
 /** Simplex noise turns about four times per unit; this makes one unit about one bend. */
 const NOISE_BENDS = 0.3
 
@@ -620,6 +672,21 @@ export function offsetPath(p: P, seed: number, t: number): [number, number] {
     return [along * Math.cos(angle) + wobble(211.7), -along * Math.sin(angle) + wobble(337.3)]
 }
 
+/**
+ * The centerline of one ribbon at each course, oldest first. The ribbon is a meander curve built from its direction:
+ * along the ribbon the direction swings as `θ = A·sin φ + A³·(J_s·cos 3φ − J_f·sin 3φ)` (Kinoshita), so the bends
+ * stand up, lean over and fill out like the bends of a ribbon in the air. Smooth noise along the ribbon changes the
+ * bend angle `A`, the bend length and the lean, so no two swirls are alike. With Swing Variation each half-bend gets
+ * its own length (`sideFactor`): a longer half-bend swings further out to its side. The ribbon steers back to its middle
+ * line `y`, slowly, so it stays in its strip.
+ *
+ * From one course to the next the bends move on by `step` along the ribbon and grow: the courses are close copies
+ * of each other, and stacked they read as one ribbon folding through space. The noise changes only slowly from the
+ * oldest course to the newest, so the courses always stay in order.
+ *
+ * No course crosses itself: where a bend would close into a loop, its bend angle is lowered until it does not, in
+ * every course alike.
+ */
 export function centerlines(p: P, frame: { w: number; h: number }, y: number, seed: number): Course[] {
     const lambda = p.size
     const k = (Math.PI * 2) / lambda
@@ -659,20 +726,30 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
         // is the same bend in every course (moved on by the course's step), so the bends of all courses line up.
         const start = bend
         let center = -1
+        // The noise varies over about two swirls, and a little from the oldest course to the newest. It goes with
+        // the bend phase, so each bend keeps its shape from course to course.
+        const angleNoise = noiseTrack(nz, t * 0.15)
+        const phaseNoise = noiseTrack(nz + 31.7, t * 0.1)
+        const leanNoise = noiseTrack(nz + 63.1, t * 0.1)
+        const [ox, oy] = offsetPath(p, seed, t)
+        // moves the middle point to the middle of the frame (known once the middle point is made)
+        let dx = 0
         while (bend - start < 2 * half * k && xs.length < MAX_POINTS) {
-            if (center < 0 && bend - start >= half * k) center = xs.length - 1
-            // The noise varies over about two swirls, and a little from the oldest course to the newest. It goes with
-            // the bend phase, so each bend keeps its shape from course to course.
+            if (center < 0 && bend - start >= half * k) {
+                center = xs.length - 1
+                dx = frame.w / 2 - xs[center] + ox
+            }
             const u = (bend - phase) / (4 * Math.PI)
-            const full = CURL_ANGLE * p.curl * Math.max(0.3, 1 + 0.4 * v * simplex3(u, nz, t * 0.15))
-            const a = Math.min(MAX_ANGLE, full * grow) * damp(bend)
+            const full = CURL_ANGLE * p.curl * Math.max(0.3, 1 + 0.4 * v * angleNoise(u))
+            const flatten = damp(bend)
+            const a = Math.min(MAX_ANGLE, full * grow) * flatten
             // A bend with a smaller angle reaches further across (by J0 of the angle): a course that has not grown yet
             // takes shorter steps, so its bends lie where the bends of the newest course lie, and the lines of the
             // courses keep even gaps.
-            const step = (ds * besselJ0(Math.min(MAX_ANGLE, full) * damp(bend))) / besselJ0(a)
+            const step = grow === 1 ? ds : (ds * besselJ0(Math.min(MAX_ANGLE, full) * flatten)) / besselJ0(a)
             bend += (k * step) / sideFactor(bend, p.sides, seed)
-            const phi = bend + 1.5 * v * simplex3(u * 0.6, nz + 31.7, t * 0.1)
-            const skew = SKEW * (p.lean + 1.2 * v * simplex3(u * 0.8, nz + 63.1, t * 0.1))
+            const phi = bend + 1.5 * v * phaseNoise(u * 0.6)
+            const skew = SKEW * (p.lean + 1.2 * v * leanNoise(u * 0.8))
             let theta = a * Math.sin(phi) + a ** 3 * (skew * Math.cos(3 * phi) - FLAT * Math.sin(3 * phi))
             // steer back to the middle line: by the drift of the average course over about one swirl
             mid += ((ys[ys.length - 1] - mid) * step) / lambda
@@ -684,11 +761,14 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
             xs.push(xs[xs.length - 1] + Math.cos(theta) * step)
             ys.push(ys[ys.length - 1] + Math.sin(theta) * step)
             ms.push(bend)
+            // past the far side of the frame: the rest would be cut off
+            if (center >= 0 && xs[xs.length - 1] + dx >= frame.w + reach) break
         }
         // the middle point of the ribbon sits at the middle of the frame; keep the run around it that spans the frame
-        if (center < 0) center = xs.length >> 1
-        const [ox, oy] = offsetPath(p, seed, t)
-        const dx = frame.w / 2 - xs[center] + ox
+        if (center < 0) {
+            center = xs.length >> 1
+            dx = frame.w / 2 - xs[center] + ox
+        }
         let i0 = center
         while (i0 > 0 && xs[i0] + dx > -reach) i0--
         let i1 = center
@@ -696,13 +776,23 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
         return [xs.slice(i0, i1 + 1).map((x) => x + dx), ys.slice(i0, i1 + 1).map((y) => y + oy), ms.slice(i0, i1 + 1)]
     }
     // Flatten the loops: while any course crosses itself, lower the bend angle around each loop and make the courses
-    // again. The bend phase marks the same place in every course, so all copies change alike and stay in order.
+    // again. The bend phase marks the same place in every course, so all copies change alike and stay in order. The
+    // courses are close copies, so most loops show in a sample of them, which takes far less time to make; all the
+    // courses are made and checked only when the sample has no loop left.
     const gap = loopGap(p.width, ds)
+    const every = Array.from({ length: count }, (_, g) => g)
+    const sample = every.filter((g) => g % FLATTEN_SAMPLE === 0 || g === count - 1)
+    let picked = sample
     let courses: number[][][] = []
-    for (let round = 0; round <= FLATTEN_ROUNDS; round++) {
-        courses = Array.from({ length: count }, (_, g) => course(g))
-        const found = courses.flatMap((c) => loops(c, gap, 2 * ds)).sort((a, b) => a[0] - b[0])
-        if (!found.length || round === FLATTEN_ROUNDS) break
+    for (let round = 0; ; round++) {
+        courses = picked.map(course)
+        const found =
+            round < FLATTEN_ROUNDS ? courses.flatMap((c) => loops(c, gap, 2 * ds)).sort((a, b) => a[0] - b[0]) : []
+        if (!found.length) {
+            if (picked === every) break
+            picked = every
+            continue
+        }
         // one stretch per loop, however many courses have it
         const merged: [number, number][] = []
         for (const [lo, hi] of found) {
