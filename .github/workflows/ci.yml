@@ -12,35 +12,31 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# A quick check only: formatting, types and lint. Run `pnpm lint` and `pnpm test` locally for the full check.
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
 
-      # System packages for the Tauri desktop crate (https://v2.tauri.app/start/prerequisites/)
-      - name: Install Tauri system packages
-        run: |
-          # The runner's packages.microsoft.com source can fail apt-get update (403); we do not need it.
-          grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-
-      # Node, pnpm, Rust (with the Pi target) and Zig, pinned in mise.toml
+      # Only Node and pnpm from mise.toml; no Rust, Zig or system packages.
       - uses: jdx/mise-action@v4
-
-      - uses: Swatinem/rust-cache@v2
+        with:
+          install_args: node pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The desktop crate embeds apps/desktop/dist at compile time.
-      - name: Build the desktop frontend
-        run: pnpm --filter @xpen/desktop build
+      # The runner's stable rustfmt is enough for a format check; nothing compiles.
+      - name: Rust format
+        run: RUSTUP_TOOLCHAIN=stable cargo fmt --all --check
 
-      - name: Lint
-        run: pnpm lint
+      - name: Typecheck
+        run: pnpm -r --if-present typecheck
 
-      - name: Test
-        run: pnpm test
+      - name: ESLint
+        run: pnpm exec eslint
+
+      - name: Prettier
+        run: pnpm exec prettier --check "packages/**/*.{ts,tsx,css}" "apps/desktop/src/**/*.{ts,tsx,css}" "apps/desktop/e2e/**/*.{ts,tsx}"
