@@ -1,0 +1,339 @@
+import { ErrorNote } from '@xpen/ui'
+import {
+    getTool,
+    visibleParams,
+    type CanvasGesture,
+    type Handle,
+    type Mode,
+    type NumberSpec,
+    type ParamValue,
+    type Point,
+} from '@xpen/tools'
+import { reachablePolygon, type Matrix } from '@xpen/plot'
+import { EMPTY_GEOMETRY } from '@xpen/vector/packed'
+import type { PackedGeometry } from '@xpen/vector/packed'
+import type { Rect } from '@xpen/vector/geometry'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
+import { usePens } from '../../state/pens'
+import { designCalibration, useSettings } from '../../state/settings'
+import { currentParams, useStudio, type OffsetCopy } from '../../state/studio'
+import { artworkFrame } from './frame'
+import { ExportPanel } from './ExportPanel'
+import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
+import { layerPensForFile } from './match-pens'
+import { OffsetCopyPanel } from './OffsetCopyPanel'
+import { ParamPanel } from './ParamPanel'
+import { PlotPanel } from './PlotPanel'
+import { PresetMenu } from './PresetMenu'
+import { createPrepareRunner, type AnyTool, type PrepareRunner, type WorkerLike } from './prepare-runner'
+import type { FrameArt } from './render-frame'
+import { StudioCanvas } from './StudioCanvas'
+import { StudioHeader } from './StudioHeader'
+import { useToolOutput } from './use-tool-output'
+
+const createToolWorker =
+    typeof Worker === 'undefined'
+        ? null
+        : () => new Worker(new URL('./tool-worker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike
+/** One runner (and its two workers) for the app's lifetime; inline where workers do not exist (tests). */
+const defaultRunner = createPrepareRunner(createToolWorker)
+/** Each offset copy's own runner: in a shared one, a copy and the original would replace each other's requests. */
+const defaultCopyRunners = [
+    createPrepareRunner(createToolWorker),
+    createPrepareRunner(createToolWorker),
+    createPrepareRunner(createToolWorker),
+]
+const NO_COPIES: OffsetCopy[] = []
+
+/**
+ * One offset copy's line art: `geometry` is the last one (it stays on screen while a draft is computed), `finished`
+ * only finished line art (to plot). Both null when there is no `copy`.
+ */
+function useOffsetCopy(
+    tool: AnyTool,
+    params: Record<string, ParamValue>,
+    rect: Rect,
+    runner: Pick<PrepareRunner, 'run'>,
+    copy: OffsetCopy | undefined,
+    strength: number
+) {
+    const seed = copy?.seed
+    const copyParams = useMemo(
+        () => (seed === undefined ? params : offsetParams(tool, params, seed, strength)),
+        [tool, params, seed, strength]
+    )
+    const output = useToolOutput(tool, copyParams, rect, runner, seed !== undefined)
+    const [shown, setShown] = useState<PackedGeometry | null>(null)
+    const geometry = seed === undefined ? null : (output.geometry ?? shown)
+    if (geometry !== shown) setShown(geometry)
+    return {
+        geometry,
+        finished: seed === undefined ? null : output.geometry,
+        computing: output.computing,
+        error: output.error,
+    }
+}
+
+/**
+ * The tool's preview gestures for these values, keeping only the visible number params they set (a drag keeps its
+ * visible axes), with those params' specs and values.
+ */
+export function canvasGestures(
+    tool: AnyTool,
+    params: Record<string, ParamValue>,
+    mode: Mode,
+    frame: { w: number; h: number },
+    data: unknown
+): { gestures: CanvasGesture[]; specs: Record<string, NumberSpec>; values: Record<string, number> } {
+    const visible = new Set(visibleParams(tool.params, params, mode).filter((k) => tool.params[k].kind === 'number'))
+    const specs: Record<string, NumberSpec> = {}
+    const values: Record<string, number> = {}
+    const keep = (key: string) => {
+        if (!visible.has(key)) return false
+        specs[key] = tool.params[key] as NumberSpec
+        values[key] = params[key] as number
+        return true
+    }
+    const gestures: CanvasGesture[] = []
+    for (const g of tool.canvas?.(params, frame, data) ?? []) {
+        if (g.kind !== 'drag') {
+            if (keep(g.key)) gestures.push(g)
+            continue
+        }
+        const x = g.x && keep(g.x.key) ? g.x : undefined
+        const y = g.y && keep(g.y.key) ? g.y : undefined
+        if (x || y) gestures.push({ ...g, x, y })
+    }
+    return { gestures, specs, values }
+}
+
+/** The true-scale preview on the left, the tool's parameters on the right. */
+export function StudioScreen({
+    runner = defaultRunner,
+    copyRunners = defaultCopyRunners,
+}: { runner?: Pick<PrepareRunner, 'run'>; copyRunners?: Pick<PrepareRunner, 'run'>[] } = {}) {
+    const toolId = useStudio((s) => s.toolId)
+    const mode = useStudio((s) => s.mode)
+    const layout = useStudio((s) => s.layout)
+    const params = useStudio(currentParams)
+    const tool = getTool(toolId)!
+
+    const sheet = useSettings((s) => s.sheet)
+    const marginMm = useSettings((s) => s.marginMm)
+    const paperColor = useSettings((s) => s.paperColor)
+    const plotter = useServer(selectedPlotter)
+    const status = useServer((s) => (plotter ? s.status[plotter.id] : undefined))
+    const limits = status?.limits ?? null
+    const stored = calibrationFor(plotter, status?.paperMode ?? null)
+    const calibration = stored ? designCalibration(stored.matrix as Matrix, sheet) : null
+
+    const frame = artworkFrame({ sheet, marginMm, layout, limits, calibration })
+    const reachable = useMemo(
+        () => (limits && calibration ? reachablePolygon(limits, calibration, sheet) : null),
+        [limits, calibration, sheet]
+    )
+    const handlesKey = Object.keys(tool.params).find((k) => tool.params[k].kind === 'handles')
+    const points = visibleParams(tool.params, params, mode)
+        .filter((k) => tool.params[k].kind === 'point')
+        .map((k) => ({ key: k, label: tool.params[k].label, value: params[k] as Point }))
+
+    const output = useToolOutput(tool, params, frame.rect, runner)
+
+    // A newly chosen import file starts with each layer on the pen nearest its color (once, when its data arrives).
+    const pens = usePens()
+    const handledFile = useRef<unknown>(toolId === 'import' ? params.file : null)
+    const lastTool = useRef(toolId)
+    const importFile = toolId === 'import' ? params.file : undefined
+    const importDataFile = output.dataParams.file
+    const importLayers = (output.data as { drawing?: { layers: { id: string; key: string }[] } | null } | undefined)
+        ?.drawing?.layers
+    useEffect(() => {
+        // The file already in the store when Import is entered counts as handled: its layer pens are the user's.
+        if (lastTool.current !== toolId) {
+            lastTool.current = toolId
+            handledFile.current = importFile ?? null
+            return
+        }
+        if (importFile === undefined) return
+        const next = layerPensForFile(handledFile.current, importFile, importDataFile, importLayers, pens)
+        if (!next) return
+        handledFile.current = next.handled
+        useStudio.getState().setParam('import', 'layerPens', next.layerPens)
+    }, [toolId, importFile, importDataFile, importLayers, pens])
+
+    // The offset copies follow the params: the same nudges (seed) applied to the current values.
+    const offsetCopies = useStudio((s) => s.offsetCopies[s.toolId]) ?? NO_COPIES
+    const offsetStrength = useStudio((s) => s.offsetStrength)
+    const copy1 = useOffsetCopy(tool, params, frame.rect, copyRunners[0], offsetCopies[0], offsetStrength)
+    const copy2 = useOffsetCopy(tool, params, frame.rect, copyRunners[1], offsetCopies[1], offsetStrength)
+    const copy3 = useOffsetCopy(tool, params, frame.rect, copyRunners[2], offsetCopies[2], offsetStrength)
+    const copies = [copy1, copy2, copy3]
+    // The copies' pens: each pen of the original maps to a copy pen.
+    // The original's last pens stay while a draft (no line art yet) is computed.
+    const [pensShown, setPensShown] = useState<Uint8Array>(new Uint8Array())
+    const originalPens = output.geometry?.pens ?? pensShown
+    if (originalPens !== pensShown) setPensShown(originalPens)
+    const copyMaps = useMemo(() => {
+        const used = new Set(originalPens)
+        // A copy's default pens avoid the original's pens and the pens of the copies before it.
+        const avoid = new Set(used)
+        return offsetCopies.map((c, i) => {
+            const g = [copy1.geometry, copy2.geometry, copy3.geometry][i]
+            const map = copyPenMap(used, c.pens, g?.pens ?? [], new Set(avoid))
+            for (const to of Object.values(map)) avoid.add(to)
+            return map
+        })
+    }, [originalPens, offsetCopies, copy1.geometry, copy2.geometry, copy3.geometry])
+    // Shown: each copy's last line art. Plotted: finished line art only (a draft has none). Both on the mapped pens.
+    const mappedCopy = useMemo(
+        () =>
+            joinGeometry(
+                [copy1.geometry, copy2.geometry, copy3.geometry].flatMap((g, i) =>
+                    g && copyMaps[i] ? [remapPens(g, copyMaps[i])] : []
+                )
+            ),
+        [copy1.geometry, copy2.geometry, copy3.geometry, copyMaps]
+    )
+    const plotCopies = useMemo(
+        () =>
+            [copy1.finished, copy2.finished, copy3.finished].flatMap((g, i) =>
+                g && copyMaps[i] ? [remapPens(g, copyMaps[i])] : []
+            ),
+        [copy1.finished, copy2.finished, copy3.finished, copyMaps]
+    )
+    const copyErrors = copies.flatMap(({ error: e }, i) =>
+        e ? [offsetCopies.length > 1 ? `Offset copy ${i + 1}: ${e}` : `Offset copy: ${e}`] : []
+    )
+    const copyComputing = copies.some((c) => c.computing)
+    const { w: frameW, h: frameH } = frame.rect
+    const gestures = useMemo(
+        () => canvasGestures(tool, params, mode, { w: frameW, h: frameH }, output.data),
+        [tool, params, mode, frameW, frameH, output.data]
+    )
+    const art: FrameArt = {
+        mode,
+        tool,
+        params: output.dataParams,
+        frame: frame.rect,
+        dataFrame: output.dataFrame,
+        data: output.data,
+        geometry: output.geometry,
+        pens,
+        paper: paperColor,
+    }
+    // Only a coarse draft has no geometry, and it is never ready to plot or export (`computing`).
+    const geometry = output.geometry ?? EMPTY_GEOMETRY
+    const exportReady =
+        !output.computing &&
+        !(mode === 'color' && tool.prepare && output.data === undefined) &&
+        !output.error &&
+        (mode === 'color' || geometry.ends.length > 0)
+
+    return (
+        <div className="grid h-full grid-cols-[1fr_25rem]">
+            <section aria-label="Preview" className="flex min-h-0 min-w-0 flex-col gap-3 p-4">
+                <StudioHeader />
+                <div className="min-h-0 flex-1">
+                    <StudioCanvas
+                        sheet={sheet}
+                        frame={frame}
+                        reachable={reachable}
+                        art={art}
+                        computing={output.computing || copyComputing}
+                        copy={mappedCopy}
+                        handles={
+                            handlesKey
+                                ? {
+                                      value: params[handlesKey] as Handle[],
+                                      onChange: (h) => useStudio.getState().setParam(toolId, handlesKey, h),
+                                      onEditStart: () => useStudio.getState().beginEdit(),
+                                      onEditEnd: () => useStudio.getState().endEdit(),
+                                  }
+                                : undefined
+                        }
+                        gestures={{
+                            ...gestures,
+                            onChange: (key, value) => useStudio.getState().setParam(toolId, key, value),
+                            onEditStart: () => useStudio.getState().beginEdit(),
+                            onEditEnd: () => useStudio.getState().endEdit(),
+                        }}
+                        points={{
+                            value: points,
+                            onChange: (key, value) => useStudio.getState().setParam(toolId, key, value),
+                            onEditStart: () => useStudio.getState().beginEdit(),
+                            onEditEnd: () => useStudio.getState().endEdit(),
+                        }}
+                    />
+                </div>
+            </section>
+            <aside
+                aria-label="Controls"
+                className="flex min-h-0 flex-col gap-3 overflow-y-auto border-l border-line p-3"
+            >
+                {(output.error || copyErrors.length > 0 || output.messages.length > 0) && (
+                    <div className="flex flex-col gap-1.5">
+                        {output.error && <ErrorNote>{output.error}</ErrorNote>}
+                        {copyErrors.map((e) => (
+                            <ErrorNote key={e}>{e}</ErrorNote>
+                        ))}
+                        {output.messages.map((m, i) =>
+                            typeof m === 'string' ? (
+                                <p key={i} className="text-sm text-muted">
+                                    {m}
+                                </p>
+                            ) : (
+                                <ErrorNote key={i}>{m.text}</ErrorNote>
+                            )
+                        )}
+                    </div>
+                )}
+                <PresetMenu key={toolId} toolId={toolId} params={params} />
+                <ParamPanel
+                    tool={tool}
+                    values={params}
+                    mode={mode}
+                    data={output.data}
+                    onChange={(key, value) => useStudio.getState().setParam(toolId, key, value)}
+                    onEditStart={() => useStudio.getState().beginEdit()}
+                    onEditEnd={() => useStudio.getState().endEdit()}
+                    onReset={() => useStudio.getState().resetParams(toolId)}
+                />
+                <OffsetCopyPanel
+                    available={canOffset(tool, params)}
+                    strength={offsetStrength}
+                    onStrength={(v) => useStudio.getState().setOffsetStrength(v)}
+                    pens={pens}
+                    copies={copyMaps}
+                    onNew={(i) => useStudio.getState().newOffsetCopy(toolId, i)}
+                    onRemove={(i) => {
+                        // The pens shown stay: removing a copy does not move the default pens of the others.
+                        useStudio.getState().keepOffsetPens(toolId, copyMaps)
+                        useStudio.getState().removeOffsetCopy(toolId, i)
+                    }}
+                    onPen={(i, from, to) => {
+                        // The pens shown stay: picking one pen does not move the default pens of the other copies.
+                        useStudio.getState().keepOffsetPens(toolId, copyMaps)
+                        useStudio.getState().setOffsetPen(toolId, i, from, to)
+                    }}
+                />
+                <PlotPanel
+                    toolName={tool.name}
+                    mode={mode}
+                    geometry={geometry}
+                    frame={frame.rect}
+                    copies={plotCopies}
+                    computing={output.computing || copyComputing}
+                    error={output.error ?? copyErrors[0] ?? null}
+                />
+                <ExportPanel
+                    toolName={tool.name}
+                    mode={mode}
+                    art={{ ...art, geometry }}
+                    sheet={sheet}
+                    ready={exportReady}
+                />
+            </aside>
+        </div>
+    )
+}

@@ -1,0 +1,4 @@
+packages/api-client/src/generated/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/icons/

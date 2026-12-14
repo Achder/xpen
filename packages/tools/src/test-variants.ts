@@ -1,0 +1,43 @@
+import type { Geometry } from '@xpen/vector/geometry'
+import type { ParamSpec, ParamValue, Tool } from './define'
+import { defaultParams } from './params'
+
+/**
+ * For tests: number params whose key or label matches are set to their max in the dense variant. The same rule as
+ * the preview benchmark (`apps/desktop/src/bench/cases.ts`), which this package cannot import.
+ */
+const DENSE = /count|lines|density|rows|cols|rings|layers|steps|detail|slices|amount|number/i
+
+export interface Variant {
+    name: 'default' | 'dense'
+    params: Record<string, ParamValue>
+}
+
+/** The default params of a tool and, when some param matches the dense rule, the dense params. */
+export function variantsOf(tool: Tool<any, any>): Variant[] {
+    const out: Variant[] = [{ name: 'default', params: defaultParams(tool.params) }]
+    const dense = defaultParams(tool.params)
+    let changed = false
+    for (const [key, spec] of Object.entries<ParamSpec>(tool.params)) {
+        if (spec.kind === 'number' && (DENSE.test(key) || DENSE.test(spec.label))) {
+            dense[key] = spec.max
+            changed = true
+        }
+    }
+    if (changed) out.push({ name: 'dense', params: dense })
+    return out
+}
+
+/** Where two line arts first differ (pen, point count or the exact value of a coordinate), or null when equal. */
+export function firstDifference(a: Geometry, b: Geometry): string | null {
+    if (a.length !== b.length) return `${a.length} lines vs ${b.length}`
+    for (let i = 0; i < a.length; i++) {
+        if (a[i].pen !== b[i].pen) return `line ${i}: pen ${a[i].pen} vs ${b[i].pen}`
+        const [p, q] = [a[i].points, b[i].points]
+        if (p.length !== q.length) return `line ${i}: ${p.length} values vs ${q.length}`
+        for (let k = 0; k < p.length; k++) {
+            if (!Object.is(p[k], q[k])) return `line ${i} value ${k}: ${p[k]} vs ${q[k]}`
+        }
+    }
+    return null
+}

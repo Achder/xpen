@@ -1,0 +1,27 @@
+{
+    "name": "@xpen/vector",
+    "version": "0.1.0",
+    "private": true,
+    "license": "MIT",
+    "type": "module",
+    "main": "src/index.ts",
+    "types": "src/index.ts",
+    "exports": {
+        ".": "./src/index.ts",
+        "./geometry": "./src/geometry.ts",
+        "./line-art-svg": "./src/line-art-svg.ts",
+        "./packed": "./src/packed.ts",
+        "./types": "./src/types.ts"
+    },
+    "scripts": {
+        "test": "vitest run",
+        "typecheck": "tsc --noEmit"
+    },
+    "devDependencies": {
+        "typescript": "^5.9.0",
+        "vitest": "^5.0.0"
+    },
+    "dependencies": {
+        "earcut": "^3.2.4"
+    }
+}

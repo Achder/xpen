@@ -1,0 +1,6 @@
+{
+  "scripts": {
+    "setup": "mise trust && mise install && pnpm install",
+    "run": "mise run dev"
+  }
+}

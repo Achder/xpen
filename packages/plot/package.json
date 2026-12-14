@@ -1,0 +1,26 @@
+{
+    "name": "@xpen/plot",
+    "version": "0.1.0",
+    "private": true,
+    "license": "MIT",
+    "type": "module",
+    "main": "src/index.ts",
+    "types": "src/index.ts",
+    "scripts": {
+        "test": "vitest run",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "@xpen/api-client": "workspace:*",
+        "@xpen/vector": "workspace:*",
+        "flatbush": "^4.7.0",
+        "lineclip": "^2.0.0",
+        "simplify-js": "^1.2.4"
+    },
+    "devDependencies": {
+        "@types/lineclip": "^2.0.0",
+        "@types/node": "^24.19.2",
+        "typescript": "^5.9.0",
+        "vitest": "^5.0.0"
+    }
+}

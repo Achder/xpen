@@ -1,0 +1,189 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { gridTool, type ParamValue } from '@xpen/tools'
+import type { Size } from '@xpen/vector/types'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { ServerInfo } from '../../lib/server'
+import { resetServerStore, useServer } from '../../state/server'
+import { useSettings } from '../../state/settings'
+import { resetStudioStore, useStudio } from '../../state/studio'
+import { FakeClient } from '../../test/fake-client'
+import { createPrepareRunner, type AnyTool } from './prepare-runner'
+import { StudioScreen } from './StudioScreen'
+
+const info: ServerInfo = { url: 'http://fake', embedded: false, simulate: false }
+const initialSettings = useSettings.getInitialState()
+
+/** Small grid params keep the inline prepare fast; set before render, so not undoable. */
+function lightGrid() {
+    const s = useStudio.getState()
+    useStudio.setState({ params: { ...s.params, grid: { ...s.params.grid, xShapes: 4, yShapes: 4, octaves: 1 } } })
+    useStudio.temporal.getState().clear()
+}
+
+beforeEach(async () => {
+    resetServerStore()
+    resetStudioStore()
+    useSettings.setState(initialSettings, true)
+    lightGrid()
+    await act(() => useServer.getState().connect(info, new FakeClient()))
+})
+afterEach(() => {
+    resetServerStore()
+    resetStudioStore()
+    vi.restoreAllMocks()
+})
+
+test('the Tool select lists Grid and Import', async () => {
+    render(<StudioScreen />)
+    const toolSelect = screen.getByRole('combobox', { name: 'Tool' })
+    expect(toolSelect).toHaveTextContent('Grid')
+    await userEvent.click(toolSelect)
+    expect(await screen.findByRole('option', { name: 'Grid' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Import' })).toBeInTheDocument()
+})
+
+test('Save SVG is disabled while line art has nothing to export', async () => {
+    render(<StudioScreen />)
+    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Import' }))
+    expect(screen.getByRole('button', { name: 'Save SVG…' })).toBeDisabled()
+})
+
+test('switching to Import hides Mode', async () => {
+    render(<StudioScreen />)
+    expect(screen.getByRole('radiogroup', { name: 'Mode' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Import' }))
+    expect(screen.queryByRole('radiogroup', { name: 'Mode' })).toBeNull()
+    expect(screen.getByRole('radiogroup', { name: 'Frame' })).toBeInTheDocument()
+    expect(
+        within(screen.getByRole('complementary', { name: 'Controls' })).getByText('Open an SVG or HPGL file to start.')
+    ).toBeInTheDocument()
+})
+
+test('an import error shows as an error note, a hint as plain text', async () => {
+    useStudio.getState().setTool('import')
+    useStudio.getState().setParam('import', 'file', { name: 'logo.png', text: 'x' })
+    render(<StudioScreen />)
+    const controls = within(screen.getByRole('complementary', { name: 'Controls' }))
+    expect(await controls.findByRole('alert')).toHaveTextContent('Unsupported file type: .png (use SVG or HPGL).')
+
+    act(() => useStudio.getState().setParam('import', 'file', null))
+    await waitFor(() => expect(controls.queryByRole('alert')).toBeNull())
+    expect(controls.getByText('Open an SVG or HPGL file to start.').tagName).toBe('P')
+})
+
+test('a new import file matches its stroke layers to pens once, and a removed file clears them', async () => {
+    const svg = (stroke: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="${stroke}"/></svg>`
+    useStudio.getState().setTool('import')
+    useStudio.getState().setParam('import', 'layerPens', { 'layer-9': 4 })
+    render(<StudioScreen />)
+    const layerPens = () => useStudio.getState().params.import.layerPens
+    expect(layerPens()).toEqual({ 'layer-9': 4 })
+
+    act(() => useStudio.getState().setParam('import', 'file', { name: 'a.svg', text: svg('#ff0000') }))
+    await waitFor(() => expect(layerPens()).toEqual({ 'layer-1': expect.any(Number) }))
+
+    // A user choice stays while the file stays.
+    act(() => useStudio.getState().setParam('import', 'layerPens', { 'layer-1': 6 }))
+    await act(async () => {})
+    expect(layerPens()).toEqual({ 'layer-1': 6 })
+
+    act(() => useStudio.getState().setParam('import', 'file', null))
+    await waitFor(() => expect(layerPens()).toEqual({}))
+})
+
+test('switching to Import keeps the layer pens of a file already chosen', async () => {
+    const text =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="#ff0000"/></svg>'
+    render(<StudioScreen />)
+    act(() => {
+        useStudio.getState().setParam('import', 'file', { name: 'a.svg', text })
+        useStudio.getState().setParam('import', 'layerPens', { 'layer-1': 7 })
+    })
+    act(() => useStudio.getState().setTool('import'))
+    await act(async () => {})
+    await new Promise((r) => setTimeout(r, 50))
+    expect(useStudio.getState().params.import.layerPens).toEqual({ 'layer-1': 7 })
+})
+
+test('shows the sheet caption and the not-calibrated note', () => {
+    render(<StudioScreen />)
+    expect(screen.getByText('Sheet · A4 210 × 297 mm · frame 180 × 267 mm')).toBeInTheDocument()
+    expect(screen.getByText('Not calibrated — the frame is the sheet minus the margin.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Artwork').tagName).toBe('CANVAS')
+})
+
+test('changing a slider then clicking Undo restores the value, Redo reapplies it', async () => {
+    render(<StudioScreen />)
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    const redo = screen.getByRole('button', { name: 'Redo' })
+    expect(undo).toBeDisabled()
+    expect(redo).toBeDisabled()
+    const slider = screen.getByLabelText<HTMLInputElement>('Noise Freq')
+    const before = slider.value
+    fireEvent.change(slider, { target: { value: '1.5' } })
+    expect(slider.value).toBe('1.5')
+    expect(undo).toBeEnabled()
+    await userEvent.click(undo)
+    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe(before)
+    expect(redo).toBeEnabled()
+    await userEvent.click(redo)
+    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe('1.5')
+})
+
+test('Mod+Z undoes and Mod+Shift+Z redoes', async () => {
+    render(<StudioScreen />)
+    const slider = screen.getByLabelText<HTMLInputElement>('Noise Freq')
+    const before = slider.value
+    fireEvent.change(slider, { target: { value: '1.5' } })
+    await userEvent.keyboard('{Control>}z{/Control}')
+    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe(before)
+    await userEvent.keyboard('{Meta>}{Shift>}z{/Shift}{/Meta}')
+    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe('1.5')
+})
+
+test('Mod+Z is ignored while typing in a text input', async () => {
+    render(
+        <>
+            <input aria-label="Name" />
+            <StudioScreen />
+        </>
+    )
+    const slider = screen.getByLabelText<HTMLInputElement>('Noise Freq')
+    fireEvent.change(slider, { target: { value: '1.5' } })
+    await userEvent.click(screen.getByLabelText('Name'))
+    await userEvent.keyboard('{Control>}z{/Control}')
+    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe('1.5')
+})
+
+test('color mode keeps drawing the shown data with the params it was prepared with', async () => {
+    // A 2D context that accepts anything, and a box with a size, so the canvas draws.
+    const ctx = new Proxy({}, { get: () => () => {}, set: () => true })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+        () => ctx as unknown as CanvasRenderingContext2D
+    )
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 460, height: 634 } as DOMRect)
+    const color = vi.spyOn(gridTool, 'color').mockImplementation(() => {})
+    // Prepares finish only when the test says so.
+    const inline = createPrepareRunner(null)
+    const pending: (() => void)[] = []
+    const runner = {
+        run: (tool: AnyTool, params: Record<string, ParamValue>, size: Size) =>
+            new Promise<void>((resolve) => pending.push(resolve)).then(() => inline.run(tool, params, size)),
+    }
+    useStudio.getState().setMode('color')
+    render(<StudioScreen runner={runner} />)
+    await act(async () => pending[0]())
+    expect(color.mock.lastCall?.[1]).toMatchObject({ xShapes: 4 })
+
+    act(() => useStudio.getState().setParam('grid', 'xShapes', 5))
+    expect(pending).toHaveLength(2)
+    expect(screen.getByText('Computing…')).toBeInTheDocument()
+    expect(color.mock.lastCall?.[1]).toMatchObject({ xShapes: 4 })
+
+    await act(async () => pending[1]())
+    expect(color.mock.lastCall?.[1]).toMatchObject({ xShapes: 5 })
+})

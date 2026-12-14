@@ -1,0 +1,19 @@
+{
+    "name": "xpen",
+    "private": true,
+    "license": "MIT",
+    "type": "module",
+    "scripts": {
+        "test": "cargo test --workspace && pnpm -r --if-present test && pnpm --filter @xpen/desktop test:e2e",
+        "lint": "cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && pnpm -r --if-present typecheck && eslint && prettier --check \"packages/**/*.{ts,tsx,css}\" \"apps/desktop/src/**/*.{ts,tsx,css}\" \"apps/desktop/e2e/**/*.{ts,tsx}\" && pnpm check:pi",
+        "check:pi": "cargo check -p print-server --target aarch64-unknown-linux-gnu",
+        "build:pi": "cargo zigbuild -p print-server --release --target aarch64-unknown-linux-gnu",
+        "gen:api": "cargo test -p plotter-api export_bindings"
+    },
+    "devDependencies": {
+        "eslint": "^10.15.0",
+        "eslint-plugin-react-hooks": "^7.1.1",
+        "prettier": "^3.10.1",
+        "typescript-eslint": "^8.73.0"
+    }
+}

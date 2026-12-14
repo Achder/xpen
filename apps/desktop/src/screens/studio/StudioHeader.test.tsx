@@ -1,0 +1,19 @@
+// @vitest-environment jsdom
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, expect, test } from 'vitest'
+import { resetStudioStore, useStudio } from '../../state/studio'
+import { StudioHeader } from './StudioHeader'
+
+beforeEach(() => resetStudioStore())
+
+test('Undo closes an open gesture so the next edit is recorded', async () => {
+    render(<StudioHeader />)
+    const s = useStudio.getState()
+    s.beginEdit()
+    s.setParam('grid', 'scale', 1)
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(useStudio.getState().params.grid.scale).toBe(0.59)
+    useStudio.getState().setParam('grid', 'scale', 1.5)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+})

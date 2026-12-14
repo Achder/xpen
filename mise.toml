@@ -1,0 +1,110 @@
+[tools]
+node = "24.22.3"
+rust = { version = "1.100.0", targets = "aarch64-unknown-linux-gnu" }
+pnpm = "12.16.1"
+zig = "0.17.1"
+"cargo:cargo-zigbuild" = "0.24.1"
+
+# Run with `mise run <task>` (or `mise <task>`). Tasks get the tools above on PATH.
+
+[tasks.dev]
+description = "Desktop app in dev mode (attaches to a running server, else embeds one)"
+run = "pnpm --filter @xpen/desktop tauri dev"
+
+[tasks."dev:sim"]
+description = "Desktop app in dev mode with simulated plotters"
+env = { XPEN_SIMULATE = "1" }
+run = "pnpm --filter @xpen/desktop tauri dev"
+
+[tasks.server]
+description = "Standalone print server on 127.0.0.1:7475 (pass extra flags after --)"
+run = "cargo run -p print-server --"
+
+[tasks."server:sim"]
+description = "Standalone print server with simulated plotters"
+run = "cargo run -p print-server -- --simulate"
+
+[tasks."build:app"]
+description = "Release macOS app -> target/release/bundle/macos/xpen.app"
+run = "pnpm --filter @xpen/desktop tauri build --bundles app"
+
+[tasks."install:app"]
+description = "Build the release macOS app and install it to /Applications/xpen.app (quits a running xpen first)"
+depends = ["build:app"]
+run = """
+set -euo pipefail
+app=target/release/bundle/macos/xpen.app
+test -d "$app" || { echo "Missing $app" >&2; exit 1; }
+osascript -e 'tell application "xpen" to quit' >/dev/null 2>&1 || true
+rm -rf /Applications/xpen.app
+cp -R "$app" /Applications/
+echo "Installed /Applications/xpen.app"
+"""
+
+[tasks."build:pi"]
+description = "Release print server for the Pi -> target/aarch64-unknown-linux-gnu/release/print-server"
+run = "cargo zigbuild -p print-server --release --target aarch64-unknown-linux-gnu"
+
+[tasks."install:pi"]
+description = "Build the Pi server, copy it to the Pi (ssh host from $XPEN_PI) and run it as a systemd user service that starts at boot"
+depends = ["build:pi"]
+run = """
+set -euo pipefail
+host="${XPEN_PI:?Set XPEN_PI to the Pi ssh host, for example XPEN_PI=pi@raspberrypi.local}"
+bin=target/aarch64-unknown-linux-gnu/release/print-server
+test -f "$bin" || { echo "Missing $bin" >&2; exit 1; }
+ssh "$host" 'mkdir -p ~/.local/bin ~/.config/systemd/user'
+# copy next to the old binary, then swap: a running executable cannot be overwritten
+scp -q "$bin" "$host":.local/bin/print-server.new
+ssh "$host" 'bash -s' <<'REMOTE'
+set -euo pipefail
+chmod +x ~/.local/bin/print-server.new
+mv ~/.local/bin/print-server.new ~/.local/bin/print-server
+cat > ~/.config/systemd/user/print-server.service <<'UNIT'
+[Unit]
+Description=xpen print server
+After=network.target
+
+[Service]
+ExecStart=%h/.local/bin/print-server --bind 0.0.0.0
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+UNIT
+# lingering starts the user's services at boot, without a login
+loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable print-server.service >/dev/null 2>&1
+systemctl --user restart print-server.service
+sleep 1
+systemctl --user is-active print-server.service
+REMOTE
+echo "Installed print server on $host (port 7475)"
+"""
+
+[tasks."bench:preview"]
+description = "Preview benchmark in the system WKWebView -> target/bench/preview/results/<label>.json (macOS)"
+usage = '''
+flag "--label <name>" required=#true help="Name of this run's results"
+flag "--compare <other>" help="Show another run's numbers and the ratio next to each value"
+flag "--only <toolId>" help="Run one tool only"
+flag "--snapshots" help="Write PNGs of the Canvas 2D and WebGL2 color frames to target/bench/preview/snapshots"
+'''
+run = """
+set -euo pipefail
+case "$usage_label" in *[!A-Za-z0-9._-]* | .*) echo "--label: use letters, digits, '.', '_' and '-'" >&2; exit 2 ;; esac
+case "${usage_compare:-}" in *[!A-Za-z0-9._-]* | .*) echo "--compare: use letters, digits, '.', '_' and '-'" >&2; exit 2 ;; esac
+dist=target/bench/preview/dist
+out="target/bench/preview/results/${usage_label}.json"
+pnpm --filter @xpen/desktop exec vite build --config vite.bench.config.ts --logLevel warn
+snapshots=""
+if [ "${usage_snapshots:-false}" = "true" ]; then snapshots=target/bench/preview/snapshots; fi
+swift scripts/bench/runner.swift "$dist" "$out" ${usage_only:+--only "$usage_only"} ${snapshots:+--snapshots "$snapshots"}
+node scripts/bench/report.mjs "$usage_label" ${usage_compare:+--compare "$usage_compare"}
+"""
+
+[tasks.build]
+description = "Build the macOS app and the Pi server"
+depends = ["build:app", "build:pi"]

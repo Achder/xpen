@@ -1,0 +1,40 @@
+id = "sekonic-spl450"
+name = "Sekonic SPL-450+"
+driver = "hpgl-serial"
+language = "hpgl"
+unitsPerMm = 40.0
+bufferSize = 5120
+pens = 8
+limits = { source = "query" }
+
+[serial]
+baud = 9600
+dataBits = 8
+parity = "none"
+stopBits = 1
+flowControl = "none"
+
+[speed]
+command = "VS"
+min = 1.0
+max = 40.0
+unit = "cm/s"
+# Max speed (40) starves fineliners on long strokes. Dense plots run at about 4 cm/s anyway (serial-bound).
+default = 10.0
+
+[capabilities]
+penSelect = true
+speed = true
+force = false
+dots = true
+queryPosition = true
+
+[[paperModes]]
+id = "a4"
+name = "A4"
+limits = { xmin = 0, ymin = 0, xmax = 11080, ymax = 7720 }
+
+[[paperModes]]
+id = "a3"
+name = "A3"
+limits = { xmin = 0, ymin = 0, xmax = 16160, ymax = 11080 }
