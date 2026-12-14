@@ -1,99 +1,68 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import { isMulti, penListParam } from '../border'
-import { colorParams, colorRamp } from '../color/mix'
 import { defineTool, type ParamValues } from '../define'
-import { simplex3 } from '../noise'
+import { occludeGeometry, packParts, unpackParts, type PackedParts } from '../occlude'
 import { spreadPens } from '../pens'
 
-const shape = 'River'
+const river = 'River'
 const time = 'Time'
 const color = 'Color'
 
 const params = {
-    bend: {
+    width: {
         kind: 'number',
-        label: 'Bend Size',
-        section: shape,
+        label: 'Channel Width',
+        section: river,
         unit: 'mm',
-        min: 3,
-        max: 40,
-        default: 9,
-        step: 0.5,
-        hint: 'The size of the loops: small values give many tight bends.',
+        min: 1,
+        max: 12,
+        default: 5,
+        step: 0.1,
+        hint: 'How wide the river is. The bends are about ten widths long, so a narrow river has many small bends.',
         visual: 'size',
     },
-    valley: {
+    rivers: {
         kind: 'number',
-        label: 'Valley Width',
-        section: shape,
-        unit: '%',
-        min: 10,
-        max: 100,
-        default: 75,
+        label: 'Rivers',
+        section: river,
+        min: 1,
+        max: 6,
+        default: 2,
         step: 1,
-        hint: 'How far the river can wander up and down, as a share of the frame height.',
-        visual: 'margin',
-    },
-    erosion: {
-        kind: 'number',
-        label: 'Erosion',
-        section: shape,
-        min: 0.05,
-        max: 1,
-        default: 0.4,
-        step: 0.01,
-        hint: 'How fast the outer banks wash away: high values make the bends grow and move faster.',
+        hint: 'How many rivers flow side by side across the frame.',
     },
     wander: {
         kind: 'number',
         label: 'Wander',
-        section: shape,
+        section: river,
         min: 0,
         max: 1,
-        default: 0.3,
+        default: 0.5,
         step: 0.01,
-        hint: 'Random pushes on the banks, so the bends are less even. At 0 the river still bends a little.',
+        hint: 'How uneven the bends are: at 0 they are nearly alike, at 1 they differ in size and shape.',
         visual: 'noise',
     },
-    seed: { kind: 'seed', label: 'Seed', section: shape, default: 0.3141, hint: 'Picks a different river.' },
+    seed: { kind: 'seed', label: 'Seed', section: river, default: 0.3141, hint: 'Picks a different river.' },
 
-    age: {
-        kind: 'number',
-        label: 'Age',
-        section: time,
-        min: 0,
-        max: 1500,
-        default: 400,
-        step: 10,
-        hint: 'How long the river flows before the first drawn line: an old river has big loops.',
-    },
     generations: {
         kind: 'number',
         label: 'Generations',
         section: time,
-        min: 1,
-        max: 40,
-        default: 12,
+        min: 5,
+        max: 300,
+        default: 60,
         step: 1,
-        hint: 'How many courses of the river are drawn on top of each other.',
+        hint: 'How many past courses of the river are drawn. More courses: the bends have grown further.',
     },
     gap: {
         kind: 'number',
         label: 'Generation Gap',
         section: time,
         min: 1,
-        max: 200,
-        default: 15,
+        max: 60,
+        default: 25,
         step: 1,
-        hint: 'How long the river flows between two drawn courses: large gaps spread them apart.',
+        hint: 'How long the river flows between two drawn courses: large gaps put the lines further apart.',
         visual: 'spacing',
-    },
-    oxbows: {
-        kind: 'toggle',
-        label: 'Oxbow Lakes',
-        section: time,
-        default: true,
-        hint: 'Draws the loops the river cuts off while the drawn courses form.',
     },
 
     background: {
@@ -101,24 +70,16 @@ const params = {
         label: 'Background',
         section: color,
         only: 'color',
-        default: '#f3ecd9',
-        hint: 'The color of the land behind the river.',
+        default: '#f7eab8',
+        hint: 'The color of the river bed between the lines.',
     },
-    oldColor: {
+    lineColor: {
         kind: 'color',
-        label: 'Oldest Course',
+        label: 'Line Color',
         section: color,
         only: 'color',
-        default: '#c9b48a',
-        hint: 'The color of the first drawn course.',
-    },
-    newColor: {
-        kind: 'color',
-        label: 'Newest Course',
-        section: color,
-        only: 'color',
-        default: '#1f5e8c',
-        hint: 'The color of the last drawn course.',
+        default: '#222222',
+        hint: 'The color of the lines.',
     },
     strokeWidth: {
         kind: 'number',
@@ -126,37 +87,37 @@ const params = {
         section: color,
         only: 'color',
         unit: 'mm',
-        min: 0.1,
-        max: 3,
-        default: 0.6,
-        step: 0.05,
-        hint: 'How thick each course is drawn.',
+        min: 0.05,
+        max: 1,
+        default: 0.15,
+        step: 0.01,
+        hint: 'How thick the lines are drawn.',
         visual: 'stroke',
     },
-    ...colorParams('oklch'),
-    pens: penListParam(
-        'The pens, spread evenly from the oldest course to the newest. Oxbow lakes take the pen of their course.'
-    ),
+    pens: penListParam('The pens, spread evenly from the oldest course to the newest.'),
 } as const
 
 type P = ParamValues<typeof params>
 
-/** Flat [x0, y0, x1, y1, ...] polylines in frame mm. */
 interface Data {
-    /** The courses of the river, oldest first. */
-    courses: number[][]
-    /** The cut-off loops, with the index of the course they formed before. */
-    oxbows: { course: number; points: number[] }[]
+    /** The visible lines; the part index is the course (0 is the oldest, `count - 1` the newest). */
+    lines: PackedParts
+    count: number
 }
 
-/** More points per step give smoother loops but a slower run. */
-const POINTS_PER_BEND = 12
-/** The run stops growing when the river has this many points (a safety limit). */
-const MAX_POINTS = 20_000
-/** How much each point moves toward the middle of its neighbors per step: kills short wiggles. */
-const TENSION = 0.3
-/** The length of the upstream curvature filter, in bend sizes: it sets the length of the loops that grow fastest. */
-const FILTER = 0.5
+/** Centerline points per channel width. */
+const POINTS_PER_WIDTH = 2
+/** Howard and Knutson (1984): weights of the local and of the upstream curvature on the bank migration. */
+const OMEGA = -1
+const GAMMA = 2.5
+/** How fast the weight of upstream curvature falls off, in channel widths (about the depth over twice the friction). */
+const DECAY_WIDTHS = 0.7
+/** Bank migration per step, in channel widths per unit of normalized curvature. */
+const RATE = 0.03
+/** Centerlines closer than this many channel widths cut through: the loop between them is left behind. */
+const CUTOFF_WIDTHS = 1.1
+/** The run stops growing when a river has this many points (a safety limit). */
+const MAX_POINTS = 30_000
 
 /** A small seeded random generator (mulberry32), 0..1. */
 function random(seed: number): () => number {
@@ -198,196 +159,214 @@ function resample(xs: number[], ys: number[], ds: number): [number[], number[]] 
     return [ox, oy]
 }
 
-/**
- * Removes the first loop where the river touches itself (a neck cutoff). Returns the cut-off loop (flat points) or
- * null. `reach`: closer than this the banks merge; `minGap`: the fewest points a loop needs.
- */
-function cutoff(xs: number[], ys: number[], reach: number, minGap: number): number[] | null {
-    const n = xs.length
-    const cells = new Map<number, number[]>()
-    const key = (cx: number, cy: number) => (cx + 50_000) * 100_000 + (cy + 50_000)
-    for (let i = 0; i < n; i++) {
-        const k = key(Math.floor(xs[i] / reach), Math.floor(ys[i] / reach))
-        const list = cells.get(k)
-        if (list) list.push(i)
-        else cells.set(k, [i])
-    }
-    const reach2 = reach * reach
-    for (let i = 0; i < n; i++) {
-        const cx = Math.floor(xs[i] / reach)
-        const cy = Math.floor(ys[i] / reach)
-        let far = -1
-        for (let gx = cx - 1; gx <= cx + 1; gx++) {
-            for (let gy = cy - 1; gy <= cy + 1; gy++) {
-                for (const j of cells.get(key(gx, gy)) ?? []) {
-                    if (j - i < minGap || j <= far) continue
-                    const dx = xs[j] - xs[i]
-                    const dy = ys[j] - ys[i]
-                    if (dx * dx + dy * dy < reach2) far = j
+/** Cuts through every neck where the centerline comes closer to itself than `reach` (the loop is dropped). */
+function cutoffs(xs: number[], ys: number[], reach: number, minGap: number) {
+    for (let cuts = 0; cuts < 16; cuts++) {
+        const n = xs.length
+        const cells = new Map<number, number[]>()
+        const key = (cx: number, cy: number) => (cx + 50_000) * 100_000 + (cy + 50_000)
+        for (let i = 0; i < n; i++) {
+            const k = key(Math.floor(xs[i] / reach), Math.floor(ys[i] / reach))
+            const list = cells.get(k)
+            if (list) list.push(i)
+            else cells.set(k, [i])
+        }
+        const reach2 = reach * reach
+        let found = false
+        for (let i = 0; i < n && !found; i++) {
+            const cx = Math.floor(xs[i] / reach)
+            const cy = Math.floor(ys[i] / reach)
+            let far = -1
+            for (let gx = cx - 1; gx <= cx + 1; gx++) {
+                for (let gy = cy - 1; gy <= cy + 1; gy++) {
+                    for (const j of cells.get(key(gx, gy)) ?? []) {
+                        if (j - i < minGap || j <= far) continue
+                        const dx = xs[j] - xs[i]
+                        const dy = ys[j] - ys[i]
+                        if (dx * dx + dy * dy < reach2) far = j
+                    }
                 }
             }
+            if (far < 0) continue
+            xs.splice(i + 1, far - i - 1)
+            ys.splice(i + 1, far - i - 1)
+            found = true
         }
-        if (far < 0) continue
-        const loop: number[] = []
-        for (let k = i; k <= far; k++) loop.push(xs[k], ys[k])
-        xs.splice(i + 1, far - i - 1)
-        ys.splice(i + 1, far - i - 1)
-        return loop
+        if (!found) return
     }
-    return null
 }
 
-/** One upstream-weighted low pass (an exponential moving average from the source down). */
-function lowPass(values: Float64Array, a: number) {
-    for (let i = 1; i < values.length; i++) values[i] = a * values[i - 1] + (1 - a) * values[i]
-}
-
-/**
- * Two rounds of Chaikin corner cutting, for smooth plotted curves. The ends stay. A closed loop (first point equal to
- * the last) stays closed.
- */
-function smooth(points: number[]): number[] {
-    let pts = points
+/** Two rounds of Chaikin corner cutting, for smooth drawn banks; the ends stay. */
+function smooth(xs: number[], ys: number[]): [number[], number[]] {
+    let [px, py] = [xs, ys]
     for (let round = 0; round < 2; round++) {
-        const n = pts.length / 2
-        if (n < 3) return pts
-        const out = [pts[0], pts[1]]
-        for (let i = 0; i < n - 1; i++) {
-            const [x0, y0, x1, y1] = [pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3]]
-            out.push(0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1, 0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1)
+        const ox = [px[0]]
+        const oy = [py[0]]
+        for (let i = 0; i < px.length - 1; i++) {
+            ox.push(0.75 * px[i] + 0.25 * px[i + 1], 0.25 * px[i] + 0.75 * px[i + 1])
+            oy.push(0.75 * py[i] + 0.25 * py[i + 1], 0.25 * py[i] + 0.75 * py[i + 1])
         }
-        out.push(pts[pts.length - 2], pts[pts.length - 1])
-        pts = out
+        ox.push(px[px.length - 1])
+        oy.push(py[py.length - 1])
+        ;[px, py] = [ox, oy]
     }
-    return pts
+    return [px, py]
+}
+
+/** Unit left normals of the centerline (from the neighbors). */
+function normals(xs: number[], ys: number[]): [Float64Array, Float64Array] {
+    const n = xs.length
+    const nx = new Float64Array(n)
+    const ny = new Float64Array(n)
+    for (let i = 0; i < n; i++) {
+        const a = Math.max(0, i - 1)
+        const b = Math.min(n - 1, i + 1)
+        const tx = xs[b] - xs[a]
+        const ty = ys[b] - ys[a]
+        const len = Math.hypot(tx, ty) || 1
+        nx[i] = -ty / len
+        ny[i] = tx / len
+    }
+    return [nx, ny]
+}
+
+/** The centerline moved `d` to its left (a negative `d` moves it right), as flat points. */
+function offset(xs: number[], ys: number[], nx: Float64Array, ny: Float64Array, d: number): number[] {
+    const out: number[] = []
+    for (let i = 0; i < xs.length; i++) out.push(xs[i] + nx[i] * d, ys[i] + ny[i] * d)
+    return out
+}
+
+/** The channel as a closed band: the left bank downstream, then the right bank back upstream. */
+function band(xs: number[], ys: number[], w: number): number[] {
+    const [nx, ny] = normals(xs, ys)
+    const out = offset(xs, ys, nx, ny, w / 2)
+    const right = offset(xs, ys, nx, ny, -w / 2)
+    for (let i = right.length - 2; i >= 0; i -= 2) out.push(right[i], right[i + 1])
+    out.push(out[0], out[1])
+    return out
 }
 
 /**
- * Runs the river. It starts as a nearly straight line across the frame, from left to right. Each step, every point
- * moves away from the center of its bend (the outer bank washes away), more where the bend upstream is sharp, so the
- * loops grow and drift downstream. Where a loop touches itself, the river cuts through the neck and the loop stays
- * behind as an oxbow lake. A copy of the river is kept every `gap` steps after `age` steps.
+ * Runs one river along the strip `y ± half` and returns its centerline at each drawn course, oldest first. The river starts as a nearly
+ * straight line from left to right; its upstream end stays put. Each step, every bank point moves outward by the
+ * Howard and Knutson rule: the curvature here pulls it in, the curvature upstream (weighted less with distance)
+ * pushes it out. So the bends grow, lean downstream and drift downstream. Where a bend closes on itself the river
+ * cuts through the neck and leaves the loop behind.
  */
-export function simulate(p: P, frame: { w: number; h: number }): Data {
-    const B = p.bend
-    const ds = B / POINTS_PER_BEND
-    const rand = random(p.seed)
-    const cy = frame.h / 2
-    const half = (frame.h * p.valley) / 200
-    // The ends sit outside the frame: the fixed ends pinch the river, and the frame clips that part away.
-    const x0 = -2 * B
-    const x1 = frame.w + 2 * B
+export function simulate(
+    p: P,
+    frame: { w: number; h: number },
+    y: number,
+    half: number,
+    seed: number
+): [number[], number[]][] {
+    const W = p.width
+    const ds = W / POINTS_PER_WIDTH
+    const rand = random(seed)
+    // The upstream end sits well outside the frame: near it the bends have no upstream bends to grow from.
+    const x0 = -frame.w * 0.6 - 10 * W
+    const x1 = frame.w + 10 * W
 
-    // a straight line with a small random wobble, so bends can start to grow
-    let xs: number[] = []
-    let ys: number[] = []
-    const waves = Array.from({ length: 4 }, () => ({
-        k: (0.5 + rand() * 1.5) / B,
+    const xs: number[] = []
+    const ys: number[] = []
+    // a few gentle waves of random length and a little roughness, so the bends start at different places
+    const waves = Array.from({ length: 3 }, () => ({
+        k: (Math.PI * 2) / (W * (8 + rand() * 12)),
         phase: rand() * Math.PI * 2,
-        amp: (rand() - 0.5) * B * 0.4,
+        amp: W * 0.1 * (0.2 + p.wander) * rand(),
     }))
-    for (let x = x0; x < x1; x += ds) {
-        const fade = Math.sin((Math.PI * (x - x0)) / (x1 - x0))
+    for (let x = x0; x <= x1; x += ds) {
+        const smooth = waves.reduce((s, w) => s + w.amp * Math.sin(w.k * x + w.phase), 0)
         xs.push(x)
-        ys.push(cy + fade * waves.reduce((s, w) => s + w.amp * Math.sin(w.k * x + w.phase), 0))
+        ys.push(y + smooth)
     }
-    xs.push(x1)
-    ys.push(cy)
+    let cx = xs
+    let cy = ys
 
-    const reach = B * 0.45
-    const minGap = Math.ceil((4 * reach) / ds)
-    const a = Math.exp(-ds / (B * FILTER))
-    const noiseZ = p.seed * 997
-    const steps = p.age + (p.generations - 1) * p.gap
+    const decay = Math.exp(-ds / (W * DECAY_WIDTHS))
+    const reach = W * CUTOFF_WIDTHS
+    const minGap = Math.ceil((3 * reach) / ds)
+    // grow the bends before the drawn courses start: less when the drawn courses already span a long time
+    const warmup = 0
+    const steps = warmup + (p.generations - 1) * p.gap
 
-    const courses: number[][] = []
-    const oxbows: Data['oxbows'] = []
+    const out: [number[], number[]][] = []
     for (let step = 0; step <= steps; step++) {
-        if (step >= p.age && (step - p.age) % p.gap === 0) courses.push(smooth(xs.flatMap((x, i) => [x, ys[i]])))
-        if (step === steps || xs.length > MAX_POINTS) break
+        if (step >= warmup && (step - warmup) % p.gap === 0) out.push(smooth(cx, cy))
+        if (step === steps || cx.length > MAX_POINTS) break
 
-        const n = xs.length
-        // signed curvature: positive where the river turns left
-        const k = new Float64Array(n)
+        const n = cx.length
+        // normalized signed curvature W·k (positive where the river turns left), from central differences
+        const r0 = new Float64Array(n)
         for (let i = 1; i < n - 1; i++) {
-            const ax = xs[i] - xs[i - 1]
-            const ay = ys[i] - ys[i - 1]
-            const bx = xs[i + 1] - xs[i]
-            const by = ys[i + 1] - ys[i]
-            // the wander noise bends the river a little here and there, without moving it as a whole
-            const noise = ((0.2 + p.wander) * simplex3((i * ds) / (B * 2), step * 0.02, noiseZ)) / (B * 2)
-            k[i] = Math.atan2(ax * by - ay * bx, ax * bx + ay * by) / ds + noise
+            const dx = (cx[i + 1] - cx[i - 1]) / 2
+            const dy = (cy[i + 1] - cy[i - 1]) / 2
+            const ddx = cx[i + 1] - 2 * cx[i] + cx[i - 1]
+            const ddy = cy[i + 1] - 2 * cy[i] + cy[i - 1]
+            r0[i] = (W * (dx * ddy - dy * ddx)) / Math.pow(dx * dx + dy * dy, 1.5)
         }
-        // the bank follows the bend upstream: two low passes, which also remove short wiggles
-        lowPass(k, a)
-        lowPass(k, a)
+        // r1 = Ω·r0 + Γ·(upstream average of r0, the weights falling off with distance)
+        const [nx, ny] = normals(cx, cy)
+        let sum = 0
+        let weight = 0
+        for (let i = 1; i < n; i++) {
+            sum = decay * (sum + r0[i - 1])
+            weight = decay * (weight + 1)
+            const r1 = OMEGA * r0[i] + (GAMMA * sum) / weight
+            // a left turn (r0 > 0) moves the bank to the right, outward; capped for stability
+            let move = Math.max(-0.2, Math.min(0.2, RATE * r1)) * W
+            // near the edge of its strip the bank is hard: it erodes outward less, and not at all past the edge
+            const side = (cy[i] - y) / half
+            if (side * -ny[i] * move > 0) move *= Math.max(0, 1 - side ** 4)
+            cx[i] -= nx[i] * move
+            cy[i] -= ny[i] * move
+        }
+        ;[cx, cy] = resample(cx, cy, ds)
+        cutoffs(cx, cy, reach, minGap)
+    }
+    return out
+}
 
-        const nx = new Float64Array(n)
-        const ny = new Float64Array(n)
-        for (let i = 1; i < n - 1; i++) {
-            let push = p.erosion * ds * Math.max(-1, Math.min(1, k[i] * B * 2))
-            const tx = xs[i + 1] - xs[i - 1]
-            const ty = ys[i + 1] - ys[i - 1]
-            const len = Math.hypot(tx, ty) || 1
-            // near the valley side the bank is hard rock: it erodes less, and not at all past the side
-            const side = (ys[i] - cy) / half
-            if (side * -tx * push > 0) push *= Math.max(0, 1 - side ** 4)
-            // the left normal is (-ty, tx); a left turn moves the point to the right (outward)
-            const mx = (xs[i - 1] + xs[i + 1]) / 2 - xs[i]
-            const my = (ys[i - 1] + ys[i + 1]) / 2 - ys[i]
-            nx[i] = xs[i] + (ty / len) * push + TENSION * mx
-            ny[i] = ys[i] - (tx / len) * push + TENSION * my
-        }
-        for (let i = 1; i < n - 1; i++) {
-            xs[i] = Math.max(x0, Math.min(x1, nx[i]))
-            ys[i] = ny[i]
-        }
-
-        ;[xs, ys] = resample(xs, ys, ds)
-        for (let cuts = 0; cuts < 8; cuts++) {
-            const loop = cutoff(xs, ys, reach, minGap)
-            if (!loop) break
-            if (step >= p.age) oxbows.push({ course: courses.length, points: smooth(loop) })
+function prepareRiver(p: P, frame: { w: number; h: number }): Data {
+    const runs = Array.from({ length: p.rivers }, (_, r) =>
+        simulate(p, frame, (frame.h * (r + 0.5)) / p.rivers, frame.h / p.rivers / 2, p.seed + r * 0.1234567)
+    )
+    const count = p.generations
+    // back to front, course by course: a newer course of any river hides the older courses of every river
+    const shapes = []
+    for (let c = 0; c < count; c++) {
+        for (const run of runs) {
+            const [xs, ys] = run[Math.min(c, run.length - 1)]
+            shapes.push({ lines: [band(xs, ys, p.width)], pen: c })
         }
     }
-    return { courses, oxbows }
+    // Every visible line ends on a newer line: nothing is removed after this, so no line ends in empty space.
+    return { lines: packParts(occludeGeometry(shapes, frame)), count }
 }
 
 export const riverTool = defineTool<typeof params, Data>({
     id: 'river',
     name: 'River',
     params,
-    // hundreds of steps over a few thousand points: off the main thread
+    // hundreds of migration steps, then hidden-line removal: off the main thread
     worker: true,
-    prepareDeps: ['bend', 'valley', 'erosion', 'wander', 'seed', 'age', 'generations', 'gap'],
+    prepareDeps: ['width', 'rivers', 'wander', 'seed', 'generations', 'gap'],
     prepareUsesFrame: true,
 
     prepare(p, { frame }) {
-        return simulate(p, frame)
+        return prepareRiver(p, frame)
     },
 
     color(target, p, { frame }, data) {
         target.rect(0, 0, frame.w, frame.h, { fill: p.background })
-        const ramp = colorRamp([p.oldColor, p.newColor], p.colorSpace)
-        const n = data.courses.length
-        const tOf = (course: number) => (n > 1 ? Math.min(course, n - 1) / (n - 1) : 1)
-        if (p.oxbows) {
-            for (const o of data.oxbows) {
-                target.path([o.points], false, { stroke: ramp(tOf(o.course)), strokeWidth: p.strokeWidth * 0.7 })
-            }
-        }
-        data.courses.forEach((points, i) => {
-            target.path([points], false, { stroke: ramp(tOf(i)), strokeWidth: p.strokeWidth })
-        })
+        const lines = unpackParts(data.lines, new Array<number>(data.count).fill(1))
+        const style = { stroke: p.lineColor, strokeWidth: p.strokeWidth }
+        for (const l of lines) target.path([l.points], false, style)
     },
 
     lineArt(p, _ctx, data) {
-        const n = data.courses.length
-        const pens = isMulti(p) ? spreadPens(p.pens, n) : new Array<number>(n).fill(1)
-        const out: Geometry = data.courses.map((points, i) => ({ pen: pens[i], points }))
-        if (p.oxbows) {
-            for (const o of data.oxbows) out.push({ pen: pens[Math.min(o.course, n - 1)], points: o.points })
-        }
-        return out
+        const pens = isMulti(p) ? spreadPens(p.pens, data.count) : new Array<number>(data.count).fill(1)
+        return unpackParts(data.lines, pens)
     },
 })

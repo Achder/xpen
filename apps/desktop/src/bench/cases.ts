@@ -38,7 +38,7 @@ const DRAG_PARAMS: Record<string, string> = {
     fabric: 'flowAngle',
     orb: 'bend',
     twist: 'twist',
-    river: 'erosion',
+    river: 'width',
 }
 
 /** The cases the scenarios run (the stage timings run every case). */
