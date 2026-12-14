@@ -64,7 +64,10 @@ describe('river', () => {
         const floating: string[] = []
         lines.forEach((l, li) => {
             const pts = l.points
-            for (const [x, y] of [[pts[0], pts[1]], [pts[pts.length - 2], pts[pts.length - 1]]]) {
+            for (const [x, y] of [
+                [pts[0], pts[1]],
+                [pts[pts.length - 2], pts[pts.length - 1]],
+            ]) {
                 if (x < 1 || y < 1 || x > frame.w - 1 || y > frame.h - 1) continue
                 let near = Infinity
                 for (let gx = Math.floor(x) - 2; gx <= Math.floor(x) + 2; gx++) {
