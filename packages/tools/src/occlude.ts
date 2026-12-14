@@ -5,12 +5,12 @@ import { isDraft } from './draft'
 /** Mask pixels at most; larger frames get coarser pixels. */
 const MAX_PIXELS = 16_000_000
 /** Visible pieces shorter than this are dropped: on paper they are only dots of the pen tip. */
-const MIN_PIECE_MM = 0.5
+export const MIN_PIECE_MM = 0.5
 /**
  * Mask pixel size (mm) in a draft: much faster to fill and to sample, and on the preview canvas (about 7 device px per
  * mm) a hidden line ends within a few pixels of where the full result ends it.
  */
-const DRAFT_RES = 0.5
+export const DRAFT_RES = 0.5
 
 /** A shape for `occlude`: the lines it draws and the closed contours it covers (nonzero rule); `fill` defaults to `lines`. */
 export interface OccludeShape {
@@ -32,17 +32,21 @@ export interface OccludeShape {
  * they are coarser.
  */
 export function occlude(shapes: readonly OccludeShape[], frame: Size, res = 0.1, draftRes = DRAFT_RES): number[][] {
-    return occludePieces(shapes, frame, res, draftRes).out
+    return occludePieces(shapes, frame, res, draftRes, MIN_PIECE_MM).out
 }
 
-/** `occlude` with each visible piece on the pen of the shape it came from (same pieces, same order). */
+/**
+ * `occlude` with each visible piece on the pen of the shape it came from (same pieces, same order). `minPiece` (mm):
+ * shorter pieces are dropped; 0 keeps all, for a caller that joins pieces first and drops the short ones after.
+ */
 export function occludeGeometry(
     shapes: readonly OccludeShape[],
     frame: Size,
     res = 0.1,
-    draftRes = DRAFT_RES
+    draftRes = DRAFT_RES,
+    minPiece = MIN_PIECE_MM
 ): Geometry {
-    const { out, pens } = occludePieces(shapes, frame, res, draftRes)
+    const { out, pens } = occludePieces(shapes, frame, res, draftRes, minPiece)
     return out.map((points, i) => ({ pen: pens[i], points }))
 }
 
@@ -51,7 +55,8 @@ function occludePieces(
     shapes: readonly OccludeShape[],
     frame: Size,
     res: number,
-    draftRes: number
+    draftRes: number,
+    minPiece: number
 ): { out: number[][]; pens: number[] } {
     if (res < draftRes && isDraft()) res = draftRes
     // The mask covers the frame and the lines past it, up to half its longer side further each way: the Position params can
@@ -99,7 +104,7 @@ function occludePieces(
     const pens: number[] = []
     let pen = 1
     const flush = (piece: number[] | null) => {
-        if (piece && longEnough(piece, MIN_PIECE_MM)) {
+        if (piece && longEnough(piece, minPiece)) {
             out.push(piece)
             pens.push(pen)
         }

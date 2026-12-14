@@ -14,7 +14,7 @@ import { orbTool as orb } from './orb/orb'
 import { twistTool as twist } from './twist/twist'
 import { wordyTool as wordy } from './wordy/wordy'
 import { textTool as text } from './text/text'
-import { riverTool as river } from './river/river'
+import { ribbonTool as ribbon } from './ribbon/ribbon'
 
 // The studio tools: each one with the shared border params (`border.ts`), and the shared Position params
 // (`placement.ts`) unless it places its art itself (Text: dragged positions and rotation; City: pan and rotation).
@@ -30,7 +30,7 @@ export const cityTool = withBorder(city)
 export const fabricTool = withBorder(withPlacement(fabric))
 export const orbTool = withBorder(withPlacement(orb))
 export const twistTool = withBorder(withPlacement(twist))
-export const riverTool = withBorder(withPlacement(river))
+export const ribbonTool = withBorder(withPlacement(ribbon))
 export const importTool = withBorder(withPlacement(importFile))
 
 // Tools are appended here as they are implemented.
@@ -47,7 +47,7 @@ export const tools: Tool<any, any>[] = [
     fabricTool,
     orbTool,
     twistTool,
-    riverTool,
+    ribbonTool,
     importTool,
 ]
 
