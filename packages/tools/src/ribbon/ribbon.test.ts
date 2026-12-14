@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultParams } from '../params'
 import { ribbonTool } from '../registry'
-import { centerlines } from './ribbon'
+import { centerlines, offsetPath } from './ribbon'
 
 const frame = { w: 180, h: 267 }
 const ctx = { frame }
@@ -205,6 +205,40 @@ describe('ribbon', () => {
             expect(inside).toEqual([])
         }
     }
+
+    it('shifts the older courses in the Shift Direction, spread by Shift Ease', () => {
+        const at = (t: number, over: Record<string, unknown>) =>
+            offsetPath(params({ shift: 100, ...over }), 0.3, t).map((v) => Math.round(v * 1e6) / 1e6 + 0)
+        expect(at(1, {})).toEqual([0, 0])
+        // 90° is up the page (-y), 0° to the right
+        expect(at(0, { shiftAngle: 90 })).toEqual([0, -100])
+        expect(at(0, { shiftAngle: 0 })).toEqual([100, 0])
+        expect(at(0.5, { shiftAngle: 0 })).toEqual([50, 0])
+        // above 0 the newer half stays close, below 0 it spreads far
+        expect(at(0.5, { shiftAngle: 0, shiftEase: 1 })[0]).toBeLessThan(20)
+        expect(at(0.5, { shiftAngle: 0, shiftEase: -1 })[0]).toBeGreaterThan(70)
+    })
+
+    it('wobbles the older courses gradually, and keeps the newest one in place', () => {
+        const n = 40
+        const path = (bends: number) =>
+            Array.from({ length: n }, (_, g) =>
+                offsetPath(params({ wobble: 30, wobbleBends: bends }), 0.3, g / (n - 1))
+            )
+        const few = path(3)
+        expect(Math.hypot(...few.at(-1)!)).toBe(0)
+        expect(Math.max(...few.map((o) => Math.hypot(...o)))).toBeGreaterThan(5)
+        const steps = (pts: [number, number][]) =>
+            pts.slice(1).map((o, g) => Math.hypot(o[0] - pts[g][0], o[1] - pts[g][1]))
+        for (const d of steps(few)) expect(d).toBeLessThan(6)
+        // more bends: a longer, wavier path
+        const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+        expect(sum(steps(path(12)))).toBeGreaterThan(1.5 * sum(steps(few)))
+        // the newest course is the same with or without the offset
+        const newest = (wobble: number) =>
+            centerlines(params({ wobble, shift: wobble, generations: n }), frame, 100, 0.3).at(-1)
+        expect(newest(30)).toEqual(newest(0))
+    })
 
     it('spreads the pens from the oldest course to the newest', () => {
         const { data, lines } = run({ penMode: 'multi', pens: [2, 5], generations: 10 })

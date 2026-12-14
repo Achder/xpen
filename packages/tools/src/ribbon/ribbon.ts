@@ -17,6 +17,7 @@ import { spreadPens } from '../pens'
 const ribbon = 'Ribbon'
 const swirl = 'Swirl'
 const courses = 'Courses'
+const offset = 'Offset'
 const color = 'Color'
 
 const params = {
@@ -139,6 +140,60 @@ const params = {
         default: 0.5,
         step: 0.01,
         hint: 'How much the swirls grow from the oldest course to the newest. At 0 all courses are the same.',
+    },
+
+    shift: {
+        kind: 'number',
+        label: 'Shift',
+        section: offset,
+        unit: 'mm',
+        min: 0,
+        max: 300,
+        default: 0,
+        step: 0.5,
+        hint: 'How far the oldest course lies from the newest one, in a straight line in the Shift Direction. The courses between are spread along this line.',
+    },
+    shiftAngle: {
+        kind: 'number',
+        label: 'Shift Direction',
+        section: offset,
+        unit: '°',
+        min: -180,
+        max: 180,
+        default: 90,
+        step: 1,
+        hint: 'Which way the older courses move: 0° is to the right, 90° is up, -90° is down.',
+    },
+    shiftEase: {
+        kind: 'number',
+        label: 'Shift Ease',
+        section: offset,
+        min: -1,
+        max: 1,
+        default: 0,
+        step: 0.01,
+        hint: 'How the courses are spread along the shift: at 0 evenly; above 0 the newer courses stay close and the older ones spread far apart; below 0 the other way round.',
+    },
+    wobble: {
+        kind: 'number',
+        label: 'Wobble',
+        section: offset,
+        unit: 'mm',
+        min: 0,
+        max: 300,
+        default: 0,
+        step: 0.5,
+        hint: 'How far the courses swing off the straight shift, irregularly but gradually, in any direction. The newest course stays in place.',
+    },
+    wobbleBends: {
+        kind: 'number',
+        label: 'Wobble Bends',
+        section: offset,
+        min: 1,
+        max: 12,
+        default: 3,
+        step: 0.5,
+        hint: 'About how many times the wobble changes direction from the newest course to the oldest: few bends make one wide sweep, many bends a wavy path.',
     },
 
     background: {
@@ -545,6 +600,26 @@ function sideFactor(phi: number, amount: number, seed: number): number {
  * No course crosses itself: where a bend would close into a loop, its bend angle is lowered until it does not, in
  * every course alike.
  */
+/** Simplex noise turns about four times per unit; this makes one unit about one bend. */
+const NOISE_BENDS = 0.3
+
+/**
+ * The offset of a course (`t` 0 is the oldest, 1 the newest) from where it would lie: a straight shift in one direction
+ * plus a wobble along a smooth noise path, so the copies drift apart irregularly but gradually. The newest course
+ * stays in place.
+ */
+export function offsetPath(p: P, seed: number, t: number): [number, number] {
+    // 0 at the newest course, 1 at the oldest
+    const s = 1 - t
+    const along = p.shift * s ** (3 ** p.shiftEase)
+    const angle = (p.shiftAngle * Math.PI) / 180
+    const nz = seed * 1000
+    const f = p.wobbleBends * NOISE_BENDS
+    const wobble = (z: number) => 0.5 * p.wobble * (simplex3(s * f, nz + z, 0) - simplex3(0, nz + z, 0))
+    // y runs down the page, so up is -y
+    return [along * Math.cos(angle) + wobble(211.7), -along * Math.sin(angle) + wobble(337.3)]
+}
+
 export function centerlines(p: P, frame: { w: number; h: number }, y: number, seed: number): Course[] {
     const lambda = p.size
     const k = (Math.PI * 2) / lambda
@@ -612,12 +687,13 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
         }
         // the middle point of the ribbon sits at the middle of the frame; keep the run around it that spans the frame
         if (center < 0) center = xs.length >> 1
-        const dx = frame.w / 2 - xs[center]
+        const [ox, oy] = offsetPath(p, seed, t)
+        const dx = frame.w / 2 - xs[center] + ox
         let i0 = center
         while (i0 > 0 && xs[i0] + dx > -reach) i0--
         let i1 = center
         while (i1 < xs.length - 1 && xs[i1] + dx < frame.w + reach) i1++
-        return [xs.slice(i0, i1 + 1).map((x) => x + dx), ys.slice(i0, i1 + 1), ms.slice(i0, i1 + 1)]
+        return [xs.slice(i0, i1 + 1).map((x) => x + dx), ys.slice(i0, i1 + 1).map((y) => y + oy), ms.slice(i0, i1 + 1)]
     }
     // Flatten the loops: while any course crosses itself, lower the bend angle around each loop and make the courses
     // again. The bend phase marks the same place in every course, so all copies change alike and stay in order.
@@ -686,6 +762,11 @@ export const ribbonTool = defineTool<typeof params, Data>({
         'generations',
         'step',
         'grow',
+        'shift',
+        'shiftAngle',
+        'shiftEase',
+        'wobble',
+        'wobbleBends',
     ],
     prepareUsesFrame: true,
 
