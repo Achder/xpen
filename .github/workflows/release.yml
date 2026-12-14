@@ -1,0 +1,95 @@
+name: Release
+
+# Builds the prebuilt files and attaches them to the GitHub release.
+# Runs when a release is published; run it by hand to rebuild the files of an existing release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the existing release to attach the files to
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  macos-app:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: jdx/mise-action@v4
+        with:
+          install_args: node pnpm rust
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the app
+        run: mise run build:app
+
+      # ditto keeps the bundle's symlinks and metadata; plain zip can break the app.
+      - name: Upload to the release
+        run: |
+          file="xpen-${TAG}-macos-arm64.zip"
+          ditto -c -k --keepParent target/release/bundle/macos/xpen.app "$file"
+          gh release upload "$TAG" "$file" --clobber
+
+  # Untested: nobody runs xpen on Windows yet. The installer is not code-signed.
+  windows-installer:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: jdx/mise-action@v4
+        with:
+          install_args: node pnpm rust
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the installer
+        run: pnpm --filter @xpen/desktop tauri build --bundles nsis
+
+      # Tauri names it xpen_<version>_x64-setup.exe; give it the release tag instead.
+      - name: Upload to the release
+        run: |
+          file="xpen-${TAG}-windows-x64-setup.exe"
+          cp target/release/bundle/nsis/*-setup.exe "$file"
+          gh release upload "$TAG" "$file" --clobber
+
+  pi-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: jdx/mise-action@v4
+        with:
+          install_args: rust zig cargo:cargo-zigbuild
+
+      - name: Build the print server
+        run: mise run build:pi
+
+      - name: Upload to the release
+        run: |
+          file="print-server-${TAG}-linux-arm64.tar.gz"
+          tar -czf "$file" -C target/aarch64-unknown-linux-gnu/release print-server
+          gh release upload "$TAG" "$file" --clobber

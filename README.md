@@ -16,7 +16,22 @@ result to a plotter through a small print server.
 
 xpen is a personal project, shared as is. It is tested on macOS with one plotter: the **Sekonic SPL-450+** (HP 7475A
 HP-GL emulation, RS-232 through an FTDI USB adapter). Other HP-GL plotters on a serial port can work with a new
-profile in `crates/plotter-core/profiles/`. The macOS app is not code-signed: build it from source.
+profile in `crates/plotter-core/profiles/`.
+
+## Download
+
+Each [GitHub release](https://github.com/Achder/xpen/releases) has prebuilt files:
+
+- `xpen-<tag>-macos-arm64.zip`: the macOS app (Apple silicon). It is not code-signed, so macOS blocks it at first
+  start. Unzip it, move `xpen.app` to `/Applications`, then run `xattr -dr com.apple.quarantine /Applications/xpen.app`.
+- `xpen-<tag>-windows-x64-setup.exe`: a Windows installer. **Untested**: it is built in CI, but nobody has run xpen
+  on Windows yet. It is not code-signed, so SmartScreen warns at first start (More info → Run anyway). Serial ports
+  are named `COM3` and similar on Windows.
+- `print-server-<tag>-linux-arm64.tar.gz`: the print server for a 64-bit Raspberry Pi (see
+  [Print server on a Raspberry Pi](#print-server-on-a-raspberry-pi)).
+
+The `Release` workflow (`.github/workflows/release.yml`) builds these files when a release is published. To rebuild
+the files of an existing release, run the workflow by hand with the release tag.
 
 ## Requirements
 
@@ -155,7 +170,7 @@ mise exec -- cargo run -p print-server -- --simulate   # simulated plotters, no 
 
 Quick way: `mise run install:pi` builds the server, copies it to `~/.local/bin/print-server` on the ssh host in `XPEN_PI` (for example `XPEN_PI=pi@raspberrypi.local mise run install:pi`; put it in an untracked `mise.local.toml` `[env]` to keep it), writes the user unit `~/.config/systemd/user/print-server.service` (`--bind 0.0.0.0`), turns on lingering so it starts at boot without a login, and restarts it. Logs: `ssh $XPEN_PI journalctl _SYSTEMD_USER_UNIT=print-server.service -f`. The user must be in the `dialout` group. The manual steps:
 
-1. Build for the Pi (64-bit, from any machine): `mise run build:pi` produces `target/aarch64-unknown-linux-gnu/release/print-server`. Alternatively run `cargo build --release -p print-server` on the Pi itself.
+1. Download `print-server-<tag>-linux-arm64.tar.gz` from a release and unpack it, or build for the Pi (64-bit, from any machine): `mise run build:pi` produces `target/aarch64-unknown-linux-gnu/release/print-server`. Alternatively run `cargo build --release -p print-server` on the Pi itself.
 2. Copy it over (`scp target/aarch64-unknown-linux-gnu/release/print-server pi@raspberrypi:`) and add the user to the `dialout` group so it can open `/dev/ttyUSB*`: `sudo usermod -aG dialout pi` (log in again afterwards).
 3. Run `./print-server --bind 0.0.0.0`.
 4. **No authentication**: when bound to a non-loopback address the server logs a warning, because anyone on the network can use the plotter. Only do this on a trusted LAN.
