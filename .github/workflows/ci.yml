@@ -21,6 +21,8 @@ jobs:
       # System packages for the Tauri desktop crate (https://v2.tauri.app/start/prerequisites/)
       - name: Install Tauri system packages
         run: |
+          # The runner's packages.microsoft.com source can fail apt-get update (403); we do not need it.
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
