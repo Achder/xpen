@@ -345,3 +345,32 @@ test('applyPreset: no offset keeps the copies; an offset with none removes them;
     expect(s().offsetCopies.grid).toHaveLength(3)
     expect(s().offsetStrength).toBe(100)
 })
+
+test('offset copies survive a reload; bad stored copies and unknown tools are dropped', async () => {
+    useStudio.getState().newOffsetCopy('grid', 0)
+    useStudio.getState().setOffsetPen('grid', 0, 1, 6)
+    const saved = useStudio.getState().offsetCopies.grid
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!).state.offsetCopies?.grid).toEqual(saved))
+    const raw = localStorage.getItem(KEY)!
+    resetStudioStore()
+    localStorage.setItem(KEY, raw)
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().offsetCopies.grid).toEqual(saved)
+
+    localStorage.setItem(
+        KEY,
+        JSON.stringify({
+            state: {
+                offsetCopies: {
+                    grid: [{ seed: 0.4, pens: { 1: 9, 2: 3 } }, { seed: 7 }],
+                    gone: [{ seed: 0.1, pens: {} }],
+                    import: [],
+                },
+            },
+            version: 1,
+        })
+    )
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().offsetCopies).toEqual({ grid: [{ seed: 0.4, pens: { 2: 3 } }] })
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
+})

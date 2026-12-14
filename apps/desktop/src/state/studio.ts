@@ -23,7 +23,7 @@ export interface StudioState {
     layout: Layout
     /** Per tool id, always sanitized. */
     params: Params
-    /** Per tool id: its offset copies, at most `MAX_OFFSET_COPIES`; absent = none. Not persisted, not undoable. */
+    /** Per tool id: its offset copies, at most `MAX_OFFSET_COPIES`; absent = none. Persisted, not undoable. */
     offsetCopies: Record<string, OffsetCopy[]>
     /** How far the offset copy moves its params, % (see `offsetParams`). Persisted, not undoable. */
     offsetStrength: number
@@ -165,7 +165,13 @@ function fromStorage(persisted: unknown) {
     const offsetStrength = validStrength(p.offsetStrength)
         ? Math.min(100, Math.max(0, p.offsetStrength))
         : DEFAULT_OFFSET_STRENGTH
-    return { toolId, mode: modeFor(toolId, mode), layout, params, offsetStrength }
+    const storedCopies = isRecord(p.offsetCopies) ? p.offsetCopies : {}
+    const offsetCopies: Record<string, OffsetCopy[]> = {}
+    for (const t of tools) {
+        const copies = sanitizeOffset({ copies: storedCopies[t.id], strength: 0 })?.copies
+        if (copies?.length) offsetCopies[t.id] = copies
+    }
+    return { toolId, mode: modeFor(toolId, mode), layout, params, offsetCopies, offsetStrength }
 }
 
 // Undo grouping. setParam flags its own sets; a flagged set within UNDO_MERGE_MS of the previous flagged set, with
@@ -332,6 +338,7 @@ export const useStudio = create<StudioState>()(
                 mode: s.mode,
                 layout: s.layout,
                 params: withoutFiles(s.params),
+                offsetCopies: s.offsetCopies,
                 offsetStrength: s.offsetStrength,
             }),
             // Any stored shape is sanitized in merge, so older versions need no migration.
