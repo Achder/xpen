@@ -53,9 +53,9 @@ test('probe failure shows a readable message', async () => {
     const client = await setup()
     render(<ConnectionPanel />)
     await waitFor(() => expect(client.calls.ports).toBe(1))
-    client.failNext = [new ApiRequestError(500, 'serial', 'Port busy: /dev/cu.usbserial-A22JE3ZT')]
+    client.failNext = [new ApiRequestError(500, 'serial', 'Port busy: /dev/cu.usbserial-XXXX')]
     await userEvent.click(screen.getByRole('button', { name: 'Probe' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Port busy: /dev/cu.usbserial-A22JE3ZT')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Port busy: /dev/cu.usbserial-XXXX')
 })
 
 test('choosing simulated saves the connection', async () => {

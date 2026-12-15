@@ -144,7 +144,7 @@ mise exec -- cargo run -p print-server -- --simulate   # simulated plotters, no 
 - Live events (JSON text frames): `websocat ws://127.0.0.1:7475/api/events`. A client that falls too far behind is disconnected (the stream cannot silently skip events); reconnect and refetch state via REST (`GET /api/plotters`, `.../status`, `.../jobs`).
 - **Hardware notes**
   - Close Inkscape (and anything else holding the serial port) first: the port is opened exclusively.
-  - The seeded instance uses the macOS port `/dev/cu.usbserial-A22JE3ZT`. Change it with, for example:
+  - The seeded instance uses the placeholder port `/dev/cu.usbserial-XXXX`. Set the port of your adapter with, for example:
     `curl -X PUT http://127.0.0.1:7475/api/plotters/spl450 -H 'content-type: application/json' -d '{"id":"spl450","name":"SPL-450+","profile":"sekonic-spl450","connection":{"kind":"serial","port":"/dev/cu.usbserial-XXXX","baud":null},"defaultSpeed":null,"pens":[],"calibrations":[]}'`
     (`GET /api/ports` lists the available ports).
   - `DELETE .../jobs/{job_id}` on a running job returns it still `sending`/`drawing`: the plotter is aborted asynchronously, so watch for state `cancelled` (via `GET .../jobs` or the event stream).

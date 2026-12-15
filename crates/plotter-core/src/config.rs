@@ -20,7 +20,7 @@ impl Config {
                 name: "SPL-450+".into(),
                 profile: "sekonic-spl450".into(),
                 connection: Connection::Serial {
-                    port: "/dev/cu.usbserial-A22JE3ZT".into(),
+                    port: "/dev/cu.usbserial-XXXX".into(),
                     baud: None,
                 },
                 default_speed: None,
@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(
             p.connection,
             Connection::Serial {
-                port: "/dev/cu.usbserial-A22JE3ZT".into(),
+                port: "/dev/cu.usbserial-XXXX".into(),
                 baud: None
             }
         );
