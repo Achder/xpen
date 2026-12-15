@@ -1,10 +1,10 @@
-// Extracts the Hershey fonts Wordy and Text use from the hersheytext devDependency into src/wordy/hershey.json.
-// Run once: node scripts/extract-hershey.mjs
+// Extracts the Hershey fonts Wordy and Text use from hersheytext.json (npm package hersheytext 2.0.0) into src/wordy/hershey.json.
+// See README.md in this directory for how to get the file. Run: node extract-hershey.mjs <path to hersheytext.json>
 import { readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 
-const require = createRequire(import.meta.url)
-const all = JSON.parse(readFileSync(require.resolve('hersheytext/hersheytext.json'), 'utf8'))
+const source = process.argv[2]
+if (!source) throw new Error('Usage: node extract-hershey.mjs <path to hersheytext.json>')
+const all = JSON.parse(readFileSync(source, 'utf8'))
 const out = {}
 for (const id of [
     'futural',
