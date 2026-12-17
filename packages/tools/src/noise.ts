@@ -53,8 +53,11 @@ for (let idx = 0; idx < offset + 289; idx++) {
     grad[idx * 3 + 2] = gz * norm
 }
 
+// Each point sums only the 4 corners of its own simplex, so a corner must fade out
+// before the simplex ends: the radius² is 0.5, not the 0.6 of the GLSL version,
+// whose kernels end at the simplex faces with a step and draw straight seams.
 function corner(x: number, y: number, z: number, hash: number) {
-    let m = 0.6 - (x * x + y * y + z * z)
+    let m = 0.5 - (x * x + y * y + z * z)
     if (m <= 0) {
         return 0
     }
@@ -91,8 +94,9 @@ export function simplex3(x: number, y: number, z: number) {
     const my = mod289(iy)
     const mz = mod289(iz)
 
+    // scales the 0.5 kernels back to about -1..1, the range of the GLSL version
     return (
-        42 *
+        108 *
         (corner(x0, y0, z0, hash(mx, my, mz)) +
             corner(x0 - i1x + 1 / 6, y0 - i1y + 1 / 6, z0 - i1z + 1 / 6, hash(mx + i1x, my + i1y, mz + i1z)) +
             corner(x0 - i2x + 1 / 3, y0 - i2y + 1 / 3, z0 - i2z + 1 / 3, hash(mx + i2x, my + i2y, mz + i2z)) +

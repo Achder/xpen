@@ -187,7 +187,11 @@ describe('ribbon', () => {
                 const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d
                 const u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d
                 if (t < 0 || t > 1 || u < 0 || u > 1) continue
-                if (ax > 10 && ax < frame.w - 10 && ay > 10 && ay < frame.h - 10) found.push([ax, ay, i, j])
+                if (ax <= 10 || ax >= frame.w - 10 || ay <= 10 || ay >= frame.h - 10) continue
+                // a third stretch of either ribbon over the crossing has its own front, which this check cannot judge
+                const third = (c: number[][], k: number) =>
+                    c[0].some((x, q) => Math.abs(q - k) > around && Math.hypot(x - ax, c[1][q] - ay) < 3 * p.width)
+                if (!third(a, i) && !third(b, j)) found.push([ax, ay, i, j])
             }
         }
         crossed += found.length
