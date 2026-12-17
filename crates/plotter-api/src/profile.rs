@@ -15,6 +15,10 @@ pub struct PlotterProfile {
     pub limits: LimitsSource,
     pub serial: Option<SerialSettings>,
     pub speed: Option<SpeedSpec>,
+    /// Measured motion timing, used only for plot-time estimates. Absent: constant speed, no pen timings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub timing: Option<TimingSpec>,
     pub capabilities: Capabilities,
     pub paper_modes: Vec<PaperMode>,
 }
@@ -78,6 +82,19 @@ pub struct SpeedSpec {
     /// speed, which starves the pen on long straight strokes.
     #[serde(default)]
     pub default: Option<f32>,
+}
+
+/// How the plotter moves, measured on real jobs. Every move starts and ends at rest: it accelerates at
+/// `acceleration_mm_per_s2` up to the plot speed, then brakes at the same rate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct TimingSpec {
+    pub acceleration_mm_per_s2: f64,
+    /// Per pen-down after a pen-up.
+    pub pen_lift_seconds: f64,
+    /// Per pen-select command, including the final return of the pen.
+    pub pen_select_seconds: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

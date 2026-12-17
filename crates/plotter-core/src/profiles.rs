@@ -32,6 +32,19 @@ mod tests {
     }
 
     #[test]
+    fn sekonic_has_measured_timing() {
+        let profiles = builtin_profiles();
+        let t = find_profile(&profiles, "sekonic-spl450")
+            .unwrap()
+            .timing
+            .clone()
+            .expect("timing");
+        assert_eq!(t.acceleration_mm_per_s2, 1600.0);
+        assert_eq!(t.pen_lift_seconds, 0.1);
+        assert_eq!(t.pen_select_seconds, 1.0);
+    }
+
+    #[test]
     fn detects_a4_from_oh() {
         let profiles = builtin_profiles();
         let p = find_profile(&profiles, "sekonic-spl450").unwrap();

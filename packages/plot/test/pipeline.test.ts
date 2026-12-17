@@ -3,6 +3,7 @@ import type { Geometry } from '@xpen/vector/geometry'
 import { CalibrationError } from '../src/affine'
 import { InvalidGeometryError } from '../src/encoders'
 import { NothingToPlotError, PlotRequestError, preparePlot, type PlotRequest } from '../src/pipeline'
+import { moveSeconds } from '../src/stats'
 import { A4_LIMITS, A4_MATRIX, A4_SHEET, FULL_SHEET, SEKONIC_PROFILE } from './fixtures'
 
 const line = (...points: number[]): Geometry => [{ pen: 1, points }]
@@ -78,6 +79,15 @@ describe('preparePlot', () => {
         // Max speed 40 cm/s = 400 mm/s.
         const { penDownMm, penUpMm, segments } = max.stats
         expect(max.stats.estimatedSeconds).toBeCloseTo((penDownMm + penUpMm) / 400 + segments * 0.1, 9)
+    })
+
+    it('estimate_uses_profile_timing', () => {
+        const timing = { accelerationMmPerS2: 1600, penLiftSeconds: 0.1, penSelectSeconds: 1 }
+        const r = preparePlot(a4(line(30, 20, 100, 20), { profile: { ...SEKONIC_PROFILE, timing }, speed: 10 }))
+        const { penDownMm, penUpMm } = r.stats
+        // Pen-up move at the max (400 mm/s), the 70 mm line at VS10 (100 mm/s), one lift, SP1 and SP0.
+        const expected = moveSeconds(penUpMm, 400, 1600) + moveSeconds(penDownMm, 100, 1600) + 0.1 + 2
+        expect(r.stats.estimatedSeconds).toBeCloseTo(expected, 9)
     })
 
     it('optimize_false_keeps_order', () => {
@@ -194,5 +204,41 @@ describe('preparePlot zero-length input', () => {
 
     it('plots_zero_length_input_as_dot_without_optimize', () => {
         expect(preparePlot(a4(line(100, 100, 100, 100), { optimize: false })).payload).toContain('PD;PU;')
+    })
+})
+
+describe('preparePlot simplification', () => {
+    // Dense vertices make the plot serial-bound and slow it below the set speed; see SIMPLIFY_UNITS.
+    const arc = (steps: number): number[] => {
+        const pts: number[] = []
+        for (let i = 0; i <= steps; i++) {
+            const a = (i / steps) * Math.PI
+            pts.push(100 + 40 * Math.cos(a), 100 + 40 * Math.sin(a))
+        }
+        return pts
+    }
+
+    it('drops collinear vertices', () => {
+        const pts: number[] = []
+        for (let i = 0; i <= 500; i++) pts.push(30 + i * 0.1, 50)
+        for (const optimize of [undefined, false] as const) {
+            const r = preparePlot(a4(line(...pts), { optimize }))
+            expect(r.device[0].points).toHaveLength(4)
+        }
+    })
+
+    it('keeps a dense curve within one device unit', () => {
+        const pts = arc(4000)
+        const out = preparePlot(a4(line(...pts), { optimize: false })).device[0].points
+        expect(out.length).toBeLessThan(pts.length / 10)
+        // The arc ends (angles 0 and pi) are kept, so the centre is their midpoint; radius 40 mm = 1600 units.
+        const n = out.length
+        const [cx, cy] = [(out[0] + out[n - 2]) / 2, (out[1] + out[n - 1]) / 2]
+        for (let i = 0; i + 3 < n; i += 2) {
+            expect(Math.hypot(out[i] - cx, out[i + 1] - cy)).toBeCloseTo(1600, 6)
+            // Largest gap between a chord and the arc (sagitta).
+            const half = Math.hypot(out[i + 2] - out[i], out[i + 3] - out[i + 1]) / 2
+            expect(1600 - Math.sqrt(1600 ** 2 - half ** 2)).toBeLessThanOrEqual(1)
+        }
     })
 })

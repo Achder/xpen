@@ -19,8 +19,16 @@ command = "VS"
 min = 1.0
 max = 40.0
 unit = "cm/s"
-# Max speed (40) starves fineliners on long strokes. Dense plots run at about 4 cm/s anyway (serial-bound).
+# Max speed (40) starves fineliners on long strokes. Dense plots run slower anyway: the plotter stops at every vertex.
 default = 10.0
+
+# Plot-time estimates only. Every move starts and ends at rest. Fitted on 2026-11-23 to five jobs at 40 cm/s (a 445 KB
+# job of 0.5 mm moves took 26 min; a 22 KB job of ~5 mm moves 4.5 min); predicts each within 6 %. The serial line was
+# never the limit (at most about 280 B/s of 960).
+[timing]
+accelerationMmPerS2 = 1600.0
+penLiftSeconds = 0.1
+penSelectSeconds = 1.0
 
 [capabilities]
 penSelect = true
