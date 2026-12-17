@@ -48,8 +48,8 @@ const GOLDEN: Record<string, string> = {
     'twist default 267x180': '5a30a6789b0e075f',
     'twist dense 180x267': '60f5587c02cf0359',
     'twist dense 267x180': '85c1da58a4d0829f',
-    'river default 180x267': '7b0effaaf1eae616',
-    'river default 267x180': 'd183495b7bd649f4',
+    'river default 180x267': '72285f3a0524d23f',
+    'river default 267x180': '4715e533501a7de8',
 }
 
 const FRAMES = [

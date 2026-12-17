@@ -63,6 +63,33 @@ describe('ribbon', () => {
         }
     })
 
+    it('moves the courses apart by even gaps, with no dense band', () => {
+        // same swirls in every course: each course is the one before, moved along the ribbon
+        const y = frame.h / 2
+        const courses = centerlines(params({ variation: 0, sides: 0, grow: 0, generations: 60 }), frame, y, 0.3)
+        // where each course crosses its middle line upward, nearest to where the course before crossed it
+        const ups = ([xs, ys]: number[][]) => {
+            const out: number[] = []
+            for (let i = 1; i < xs.length; i++)
+                if (ys[i - 1] < y && ys[i] >= y)
+                    out.push(xs[i - 1] + ((y - ys[i - 1]) / (ys[i] - ys[i - 1])) * (xs[i] - xs[i - 1]))
+            return out
+        }
+        let at = frame.w / 2
+        const gaps: number[] = []
+        courses.forEach((c, g) => {
+            const next = ups(c).reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a))
+            if (g > 0) gaps.push(next - at)
+            at = next
+        })
+        // before, the gap went from +0.75 mm through 0 to -0.55 mm and back: where it was near 0 the lines bunched
+        const mean = gaps.reduce((a, b) => a + b) / gaps.length
+        // about one Course Step (1 mm) apart across the frame
+        expect(mean).toBeGreaterThan(0.7)
+        expect(mean).toBeLessThan(1.2)
+        for (const gap of gaps) expect(Math.abs(gap - mean)).toBeLessThan(0.1 * mean)
+    })
+
     it('steers each ribbon back to its middle line', () => {
         const p = params({ variation: 1, curl: 1.5, generations: 10 })
         for (const seed of [0.1, 0.5, 0.9]) {

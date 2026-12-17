@@ -117,7 +117,7 @@ const params = {
         max: 10,
         default: 1,
         step: 0.05,
-        hint: 'How far the swirls move along the ribbon from one course to the next: large steps put the lines further apart.',
+        hint: 'About how far apart the courses lie, across the ribbon: the swirls move on along the ribbon by this much from one course to the next. Large steps put the lines further apart.',
         visual: 'spacing',
     },
     front: {
@@ -617,6 +617,31 @@ export function noiseTrack(y: number, z: number): (x: number) => number {
     }
 }
 
+/**
+ * The mean x of a centerline over one full swirl of bend phase (2π) around point `c`, weighted by bend phase. Each
+ * course moves its swirls on by the same bend phase, and for a curve that repeats with the bend phase this mean then
+ * moves by the same distance from one course to the next. (The x of point `c` alone moves by `step·cos θ` at that
+ * point: the gaps between the courses would grow, close and open again along the stack, and the lines bunch.)
+ */
+function swirlMeanX(xs: number[], ms: number[], c: number): number {
+    const lo = ms[c] - Math.PI
+    const hi = ms[c] + Math.PI
+    let sum = 0
+    let span = 0
+    for (let i = 1; i < xs.length; i++) {
+        const a = Math.max(lo, ms[i - 1])
+        const b = Math.min(hi, ms[i])
+        if (b <= a) continue
+        const d = ms[i] - ms[i - 1]
+        // x at the phases a and b, straight between the two points
+        const xa = xs[i - 1] + ((xs[i] - xs[i - 1]) * (a - ms[i - 1])) / d
+        const xb = xs[i - 1] + ((xs[i] - xs[i - 1]) * (b - ms[i - 1])) / d
+        sum += ((xa + xb) / 2) * (b - a)
+        span += b - a
+    }
+    return span > 0 ? sum / span : xs[c]
+}
+
 /** The points of one course at most (a safety limit). */
 const MAX_POINTS = 200_000
 
@@ -712,6 +737,9 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
     }
     // the largest turn from one point to the next
     const maxTurn = ds / (MIN_RADIUS * p.width)
+    // A ribbon that swings by the bend angle reaches only J0 of its length across (see `besselJ0`): each course moves
+    // its bends on by `step` / J0 along the ribbon, so the courses lie about `step` apart across the frame.
+    const courseStep = p.step / besselJ0(Math.min(MAX_ANGLE, CURL_ANGLE * p.curl))
     const course = (g: number): number[][] => {
         const t = count > 1 ? g / (count - 1) : 1
         const grow = 1 - p.grow * (1 - t)
@@ -719,7 +747,7 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
         const ys = [y]
         let mid = y
         // the bend phase runs faster or slower per half-bend; each course starts it a step further on
-        let bend = phase - k * p.step * g
+        let bend = phase - k * courseStep * g
         const ms = [bend]
         let heading = 0
         // The ribbon runs `half` of bend phase each way from the point that sits at the middle of the frame. That point
@@ -732,7 +760,8 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
         const phaseNoise = noiseTrack(nz + 31.7, t * 0.1)
         const leanNoise = noiseTrack(nz + 63.1, t * 0.1)
         const [ox, oy] = offsetPath(p, seed, t)
-        // moves the middle point to the middle of the frame (known once the middle point is made)
+        // moves the middle point near the middle of the frame (known once the middle point is made; see `swirlMeanX`
+        // for where it goes in the end)
         let dx = 0
         while (bend - start < 2 * half * k && xs.length < MAX_POINTS) {
             if (center < 0 && bend - start >= half * k) {
@@ -761,14 +790,12 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
             xs.push(xs[xs.length - 1] + Math.cos(theta) * step)
             ys.push(ys[ys.length - 1] + Math.sin(theta) * step)
             ms.push(bend)
-            // past the far side of the frame: the rest would be cut off
-            if (center >= 0 && xs[xs.length - 1] + dx >= frame.w + reach) break
+            // past the far side of the frame, and half a swirl past the middle point: the rest would be cut off
+            if (center >= 0 && xs[xs.length - 1] + dx >= frame.w + reach && bend >= ms[center] + Math.PI) break
         }
-        // the middle point of the ribbon sits at the middle of the frame; keep the run around it that spans the frame
-        if (center < 0) {
-            center = xs.length >> 1
-            dx = frame.w / 2 - xs[center] + ox
-        }
+        // the swirl around the middle point sits at the middle of the frame; keep the run around it that spans the frame
+        if (center < 0) center = xs.length >> 1
+        dx = frame.w / 2 - swirlMeanX(xs, ms, center) + ox
         let i0 = center
         while (i0 > 0 && xs[i0] + dx > -reach) i0--
         let i1 = center
