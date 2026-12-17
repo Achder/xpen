@@ -7,6 +7,7 @@ import { getEncoder, InvalidGeometryError } from './encoders'
 import { sheetToDevice } from './frames'
 import { validateLimits } from './limits'
 import { optimize, type OptimizeOptions } from './optimize'
+import { simplified } from './points'
 import { computeStats } from './stats'
 
 export interface PlotRequest {
@@ -45,7 +46,14 @@ export class PlotRequestError extends RangeError {
     name = 'PlotRequestError'
 }
 
+// Without measured profile timing: constant speed and a nominal lift.
 const PEN_LIFT_SECONDS = 0.1
+/**
+ * Device units a dropped vertex may be off the plotted line (the encoder rounds to whole units anyway). The plotter
+ * stops at every vertex (see `moveSeconds`), and generators and curve flattening emit one every 0.1-0.5 mm, often on
+ * nearly straight runs: such moves never reach the set speed. Fewer vertices mean fewer stops.
+ */
+const SIMPLIFY_UNITS = 1
 const DEFAULT_SPEED_MM_PER_S = 100
 
 function toMmPerS(value: number, unit: string): number {
@@ -92,9 +100,18 @@ export function deviceStats(device: Geometry, profile: PlotterProfile, limits: L
     const spec = profile.speed
     const speedMmPerS = spec ? toMmPerS(speed ?? spec.max, spec.unit) : DEFAULT_SPEED_MM_PER_S
     const k = 1 / profile.unitsPerMm
+    const timing = profile.timing
     return computeStats(
         mapPoints(device, (x, y) => [x * k, y * k]),
-        { speedMmPerS, penLiftSeconds: PEN_LIFT_SECONDS, start: [limits.xmin * k, limits.ymin * k] }
+        {
+            speedMmPerS,
+            // HP-GL VS sets the pen-down speed only; pen-up moves run at the plotter's max.
+            penUpSpeedMmPerS: spec ? toMmPerS(spec.max, spec.unit) : speedMmPerS,
+            accelerationMmPerS2: timing?.accelerationMmPerS2,
+            penLiftSeconds: timing?.penLiftSeconds ?? PEN_LIFT_SECONDS,
+            penSelectSeconds: profile.capabilities.penSelect ? timing?.penSelectSeconds : undefined,
+            start: [limits.xmin * k, limits.ymin * k],
+        }
     )
 }
 
@@ -123,7 +140,7 @@ export function preparePlot(req: PlotRequest): PlotResult {
         w: limits.xmax - limits.xmin,
         h: limits.ymax - limits.ymin,
     })
-    const device = deviceClip.geometry
+    const device = deviceClip.geometry.map((p) => ({ ...p, points: simplified(p.points, SIMPLIFY_UNITS) }))
     if (device.length === 0) throw new NothingToPlotError('nothing left to plot inside the sheet and device limits')
 
     const spec = profile.speed

@@ -1,7 +1,6 @@
 import Flatbush from 'flatbush'
-import simplify from 'simplify-js'
 import { isDot, type Geometry, type Polyline } from '@xpen/vector/geometry'
-import { collapseZeroLength } from './points'
+import { collapseZeroLength, simplified } from './points'
 
 export interface OptimizeOptions {
     joinTolerance?: number
@@ -18,15 +17,6 @@ function reversed(points: number[]): number[] {
         out[i] = points[n - 2 - i]
         out[i + 1] = points[n - 1 - i]
     }
-    return out
-}
-
-function simplified(points: number[], tolerance: number): number[] {
-    if (points.length <= 4) return points
-    const pts = []
-    for (let i = 0; i + 1 < points.length; i += 2) pts.push({ x: points[i], y: points[i + 1] })
-    const out: number[] = []
-    for (const p of simplify(pts, tolerance, true)) out.push(p.x, p.y)
     return out
 }
 

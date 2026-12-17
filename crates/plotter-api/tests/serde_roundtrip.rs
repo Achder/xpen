@@ -45,3 +45,32 @@ fn tagged_variant_fields_are_camel_case() {
     .unwrap();
     assert!(v.get("paperMode").is_some());
 }
+
+fn profile_json() -> serde_json::Value {
+    json!({
+        "id": "p", "name": "P", "driver": "d", "language": "hpgl", "unitsPerMm": 40.0, "bufferSize": null,
+        "pens": 1, "limits": {"source": "query"}, "serial": null, "speed": null,
+        "capabilities": {"penSelect": false, "speed": false, "force": false, "dots": false, "queryPosition": false},
+        "paperModes": []
+    })
+}
+
+#[test]
+fn profile_timing_is_camel_case_and_optional() {
+    let p: PlotterProfile = serde_json::from_value(profile_json()).unwrap();
+    assert!(p.timing.is_none());
+    assert_eq!(serde_json::to_value(&p).unwrap(), profile_json());
+
+    let mut j = profile_json();
+    j["timing"] = json!({"accelerationMmPerS2": 1600.0, "penLiftSeconds": 0.1, "penSelectSeconds": 1.0});
+    let p: PlotterProfile = serde_json::from_value(j.clone()).unwrap();
+    assert_eq!(
+        p.timing,
+        Some(TimingSpec {
+            acceleration_mm_per_s2: 1600.0,
+            pen_lift_seconds: 0.1,
+            pen_select_seconds: 1.0
+        })
+    );
+    assert_eq!(serde_json::to_value(&p).unwrap(), j);
+}

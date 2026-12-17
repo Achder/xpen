@@ -4,5 +4,10 @@ import type { LimitsSource } from "./LimitsSource";
 import type { PaperMode } from "./PaperMode";
 import type { SerialSettings } from "./SerialSettings";
 import type { SpeedSpec } from "./SpeedSpec";
+import type { TimingSpec } from "./TimingSpec";
 
-export type PlotterProfile = { id: string, name: string, driver: string, language: string, unitsPerMm: number, bufferSize: number | null, pens: number, limits: LimitsSource, serial: SerialSettings | null, speed: SpeedSpec | null, capabilities: Capabilities, paperModes: Array<PaperMode>, };
+export type PlotterProfile = { id: string, name: string, driver: string, language: string, unitsPerMm: number, bufferSize: number | null, pens: number, limits: LimitsSource, serial: SerialSettings | null, speed: SpeedSpec | null, 
+/**
+ * Measured motion timing, used only for plot-time estimates. Absent: constant speed, no pen timings.
+ */
+timing?: TimingSpec, capabilities: Capabilities, paperModes: Array<PaperMode>, };
