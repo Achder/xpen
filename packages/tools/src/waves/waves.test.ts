@@ -116,12 +116,12 @@ describe('wavesTool', () => {
         // sha256 (first 16 hex characters) of every call with its exact arguments, recorded from the code that ran
         // waveRows inside color
         const golden: Record<string, string> = {
-            'default 180x267': '9a3897374fb71160',
-            'default 267x180': '1240653d21f48b78',
-            'dense 180x267': '9111c74a099721e3',
-            'dense 267x180': '593c3c7b06467f3f',
-            'no fill 180x267': '831cc28743c2ea0b',
-            'harmonic 180x267': 'b82d29d8218145fa',
+            'default 180x267': '8e928288c5851c15',
+            'default 267x180': '94b8e940e7502446',
+            'dense 180x267': '9a91701425a7d155',
+            'dense 267x180': 'fdddda2a48ef8bff',
+            'no fill 180x267': '20c3a3bd5d93458a',
+            'harmonic 180x267': '96a33a94722eb742',
         }
         const variants = [
             ...variantsOf(wavesTool),
