@@ -53,3 +53,15 @@ describe('hatch', () => {
         expect(hatch([square(0, 0, 10)], 0, 0)).toEqual([])
     })
 })
+
+it('uses evenodd for holes wound the same way', () => {
+    const rows = hatch([square(0, 0, 10), square(3, 3, 4)], 1, 0, 'evenodd')
+    expect(rows.filter((r) => r[1] > 3 && r[1] < 7)).toHaveLength(8)
+    expect(hatch([square(0, 0, 10), square(3, 3, 4)], 1, 0)).toHaveLength(10)
+})
+
+it('bounds work for extreme imported coordinates and spacing', () => {
+    expect(() => hatch([square(0, 0, 1e12)], 0.3, 0)).toThrow('Hatch is too large')
+    expect(hatch([square(0, 0, 10)], Infinity, 0)).toEqual([])
+    expect(hatch([square(0, 0, 10)], 1, NaN)).toEqual([])
+})

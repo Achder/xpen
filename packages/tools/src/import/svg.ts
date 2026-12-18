@@ -295,6 +295,10 @@ function flattenCommands(commands: SVGCommand[], m: Matrix): number[][] {
 
 interface Context {
     m: Matrix
+    fill: string
+    rule: 'nonzero' | 'evenodd'
+    fillOpacity: string
+    opacity: number
     // Inherited stroke as written, or null when no ancestor sets one.
     stroke: string | null
     // Nearest Inkscape layer group.
@@ -314,7 +318,7 @@ function inkscapeAttr(el: Element, name: string): string | null {
     return el.getAttributeNS(INKSCAPE_NS, name) ?? el.getAttribute(`inkscape:${name}`)
 }
 
-function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Counts): void {
+function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Counts, fills?: LayerCollector): void {
     for (const el of Array.from(parent.children)) {
         const style = inlineStyle(el)
         if (isHidden(el, style)) continue
@@ -325,6 +329,14 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
         if (!CONTAINERS.has(name) && !DRAWN.has(name)) continue
 
         const stroke = ownStroke(el, style) ?? ctx.stroke
+        const inherited = (name: string, fallback: string) => {
+            const value = property(el, style, name)
+            return !value || value === 'inherit' ? fallback : value
+        }
+        const fill = inherited('fill', ctx.fill)
+        const rule = inherited('fill-rule', ctx.rule) === 'evenodd' ? 'evenodd' : 'nonzero'
+        const fillOpacity = inherited('fill-opacity', ctx.fillOpacity)
+        const opacity = ctx.opacity * Number(property(el, style, 'opacity') ?? 1)
         let m = multiply(ctx.m, parseTransform(el.getAttribute('transform') ?? ''))
 
         if (CONTAINERS.has(name)) {
@@ -337,7 +349,7 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
                 m = multiply(m, [1, 0, 0, 1, userLength(el, 'x') || 0, userLength(el, 'y') || 0])
                 if (el.hasAttribute('viewBox')) counts.nestedViewBox = true
             }
-            walk(el, { m, stroke, layer }, layers, counts)
+            walk(el, { m, stroke, layer, fill, rule, fillOpacity, opacity }, layers, counts, fills)
             continue
         }
 
@@ -351,7 +363,25 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
         if (!commands) continue
         const color = stroke === null || stroke.toLowerCase() === 'none' ? null : normalizeColor(stroke)
         const target = ctx.layer ?? (color ? { key: `stroke:${color}`, name: color } : { key: 'none', name: NO_STROKE })
-        for (const points of flattenCommands(commands, m)) layers.add(target.key, target.name, points)
+        const contours = flattenCommands(commands, m)
+        for (const points of contours) layers.add(target.key, target.name, points)
+        if (
+            fills &&
+            name !== 'line' &&
+            opacity !== 0 &&
+            Number(fillOpacity) !== 0 &&
+            !/^(none|transparent|url\()/i.test(fill)
+        ) {
+            const color = normalizeColor(fill)
+            const fillTarget = ctx.layer
+                ? { key: ctx.layer.key, name: `Fill ${ctx.layer.name}` }
+                : { key: `fill:${color}`, name: `Fill ${color}` }
+            // SVG fills implicitly close open subpaths, without changing their strokes.
+            const closed = contours
+                .filter((c) => c.length >= 6)
+                .map((c) => (c[0] === c[c.length - 2] && c[1] === c[c.length - 1] ? c : [...c, c[0], c[1]]))
+            fills.addFill(fillTarget.key, fillTarget.name, closed, rule)
+        }
     }
 }
 
@@ -370,20 +400,34 @@ function parseDocument(text: string): Element {
 }
 
 // Parses SVG text into drawing-mm layers. Throws ImportError when the text is not a readable SVG document.
-export function parseSvg(text: string): ImportedDrawing {
+export function parseSvg(text: string, includeFills = false): ImportedDrawing {
     const root = parseDocument(text)
     const warnings: string[] = []
-    const ctx: Context = { m: documentMatrix(root, warnings), stroke: ownStroke(root, inlineStyle(root)), layer: null }
+    const style = inlineStyle(root)
+    const ctx: Context = {
+        m: documentMatrix(root, warnings),
+        stroke: ownStroke(root, style),
+        layer: null,
+        fill: property(root, style, 'fill') ?? 'black',
+        rule: property(root, style, 'fill-rule') === 'evenodd' ? 'evenodd' : 'nonzero',
+        fillOpacity: property(root, style, 'fill-opacity') ?? '1',
+        opacity: Number(property(root, style, 'opacity') ?? 1),
+    }
     const counts: Counts = { text: 0, image: 0, use: 0, badPath: 0, nestedViewBox: false, inkscapeLayers: 0 }
     const layers = new LayerCollector()
-    walk(root, ctx, layers, counts)
+    const fills = includeFills ? new LayerCollector() : undefined
+    walk(root, ctx, layers, counts, fills)
 
     if (counts.nestedViewBox) warnings.push('Nested <svg> viewBox ignored.')
     if (counts.text) warnings.push(`${counts.text} text element(s) skipped — convert text to paths in your editor.`)
     if (counts.image) warnings.push(`${counts.image} <image> element(s) skipped.`)
     if (counts.use) warnings.push(`${counts.use} <use> element(s) skipped.`)
     if (counts.badPath) warnings.push(`${counts.badPath} <path> element(s) with unreadable data skipped.`)
-    const result = layers.layers
+    const result = [...layers.layers, ...(fills?.layers ?? []).map((l) => ({ ...l, id: `fill-${l.id}` }))]
+    if (includeFills && root.querySelector('linearGradient, radialGradient, pattern, clipPath, mask, style'))
+        warnings.push(
+            'This SVG contains gradients, patterns, clipping, masks or CSS stylesheets that the import does not apply.'
+        )
     if (result.length === 0) warnings.push(NO_SHAPES_WARNING)
     return { format: 'svg', layers: result, warnings }
 }

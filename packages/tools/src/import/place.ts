@@ -60,10 +60,10 @@ export function placeDrawing(geometry: Geometry, placement: Placement, frame: Si
 }
 
 // Parses a file by its extension (case-insensitive).
-export function readDrawing(file: ImportFile): ImportedDrawing {
+export function readDrawing(file: ImportFile, includeFills = false): ImportedDrawing {
     const dot = file.name.lastIndexOf('.')
     const ext = dot > 0 || (dot === 0 && file.name.length > 1) ? file.name.slice(dot).toLowerCase() : ''
-    if (ext === '.svg') return parseSvg(file.text)
+    if (ext === '.svg') return parseSvg(file.text, includeFills)
     if (ext === '.hpgl' || ext === '.plt' || ext === '.hpg') return parseHpgl(file.text)
     if (!ext || ext === '.') throw new ImportError('Unsupported file type (use SVG or HPGL).')
     throw new ImportError(`Unsupported file type: ${ext} (use SVG or HPGL).`)

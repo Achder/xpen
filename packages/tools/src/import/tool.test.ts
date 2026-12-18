@@ -118,3 +118,78 @@ describe('importTool', () => {
         })
     })
 })
+
+describe('SVG fill hatching', () => {
+    const file = {
+        name: 'fill.svg',
+        text: '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path fill="#f00" fill-rule="evenodd" d="M0 0H10V10H0Z M3 3H7V7H3Z"/></svg>',
+    }
+    const settings = {
+        file,
+        fit: 'actual',
+        align: 'top-left',
+        fillStyle: 'hatch',
+        hatchSpacing: 1,
+        hatchAngle: 0,
+        drawOutlines: false,
+    }
+
+    it('hatches a colored shape and leaves evenodd holes empty', async () => {
+        const r = await run(settings)
+        expect(r.lineArt).toHaveLength(14)
+        for (const { points: p } of r.lineArt.filter((g) => g.points[1] > 3 && g.points[1] < 7)) {
+            expect(Math.max(p[0], p[2]) <= 3 || Math.min(p[0], p[2]) >= 7).toBe(true)
+        }
+        expect(r.options.layerPens.some((l) => l.label.includes('Fill #ff0000'))).toBe(true)
+    })
+
+    it('keeps output spacing at 1 mm when scaled, rotated or fitted', async () => {
+        for (const placement of [{ fit: 'scale', scalePct: 200 }, { fit: 'fit' }, { rotation: '90' }]) {
+            const r = await run({ ...settings, ...placement })
+            const ys = [...new Set(r.lineArt.map((g) => g.points[1]))].sort((a, b) => a - b)
+            for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeCloseTo(1)
+        }
+    })
+
+    it('adds perpendicular lines for cross hatch and optional original contours', async () => {
+        const single = await run(settings)
+        const cross = await run({ ...settings, fillStyle: 'cross' })
+        expect(cross.lineArt.length).toBe(single.lineArt.length * 2)
+        const outline = await run({ ...settings, drawOutlines: true })
+        expect(outline.lineArt.length).toBe(single.lineArt.length + 2)
+        const angled = await run({ ...settings, hatchAngle: 45 })
+        for (const { points: p } of angled.lineArt) expect(p[3] - p[1]).toBeCloseTo(p[2] - p[0])
+    })
+
+    it('assigns fill pens and hides fill layers independently', async () => {
+        const r = await run({ ...settings, layerPens: { 'fill-layer-1': 4 } })
+        expect(new Set(r.lineArt.map((g) => g.pen))).toEqual(new Set([4]))
+        expect((await run({ ...settings, hiddenLayers: ['fill-layer-1'] })).lineArt).toEqual([])
+    })
+
+    it('does not change HPGL when SVG hatch settings are enabled', async () => {
+        const r = await run({ ...settings, file: { name: 'a.plt', text: 'IN;SP2;PU0,0;PD400,0;' } })
+        expect(r.lineArt).toEqual([{ pen: 2, points: [0, 0, 10, 0] }])
+    })
+})
+
+it('keeps hatch spacing and direction through the global placement wrapper', async () => {
+    const tool = getTool('import')!
+    const p = {
+        ...defaultParams(tool.params),
+        file: { name: 'sq.svg', text: square },
+        fit: 'actual',
+        fillStyle: 'hatch',
+        hatchSpacing: 1,
+        hatchAngle: 0,
+        drawOutlines: false,
+        placeScale: 200,
+        placeRotation: 45,
+    }
+    const data = await tool.prepare!(p, ctx)
+    const geometry = tool.lineArt(p, ctx, data)
+    const ys = [...new Set(geometry.map((g) => Math.round(g.points[1] * 1e6) / 1e6))].sort((a, b) => a - b)
+    expect(ys.length).toBeGreaterThan(100)
+    for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeCloseTo(1)
+    for (const { points } of geometry) expect(points[1]).toBeCloseTo(points[3])
+})

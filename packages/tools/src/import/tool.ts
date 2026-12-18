@@ -1,4 +1,5 @@
 import type { Geometry } from '@xpen/vector/geometry'
+import { hatch } from '../text/hatch'
 import { isMulti } from '../border'
 import { defineTool, type ParamValue, type ToolMessage } from '../define'
 import { ImportError, type ImportedDrawing } from './drawing'
@@ -6,6 +7,9 @@ import { placeDrawing, readDrawing, type Align } from './place'
 
 const file = 'File'
 const placement = 'Placement'
+const isSvg = (p: Record<string, ParamValue>) =>
+    typeof p.file === 'object' && p.file !== null && 'name' in p.file && /\.svg$/i.test(String(p.file.name))
+const hasHatch = (p: Record<string, ParamValue>) => isSvg(p) && p.fillStyle !== 'off'
 
 const aligns: { value: Align; label: string }[] = [
     { value: 'top-left', label: 'Top left' },
@@ -26,6 +30,54 @@ const params = {
         section: file,
         accept: ['.svg', '.hpgl', '.plt', '.hpg'],
         hint: 'The SVG or HPGL drawing to plot.',
+    },
+    fillStyle: {
+        kind: 'select',
+        label: 'Fill',
+        section: 'SVG Fill',
+        default: 'off',
+        visibleWhen: isSvg,
+        options: [
+            { value: 'off', label: 'Outlines only' },
+            { value: 'hatch', label: 'Hatch', glyph: 'hatch' },
+            { value: 'cross', label: 'Cross-Hatch', glyph: 'cross' },
+        ],
+        hint: 'Fills solid SVG colors with plotter lines.',
+    },
+    hatchSpacing: {
+        kind: 'number',
+        label: 'Hatch Spacing',
+        section: 'SVG Fill',
+        unit: 'mm',
+        visual: 'spacing',
+        min: 0.3,
+        max: 5,
+        step: 0.05,
+        default: 0.8,
+        visibleWhen: hasHatch,
+        hint: 'Distance between lines on the finished sheet, independent of drawing scale.',
+    },
+    hatchAngle: {
+        kind: 'number',
+        label: 'Hatch Angle',
+        section: 'SVG Fill',
+        unit: '°',
+        visual: 'hatch',
+        control: 'dial',
+        min: 0,
+        max: 180,
+        step: 1,
+        default: 45,
+        visibleWhen: hasHatch,
+        hint: 'Direction of the hatch lines on the sheet.',
+    },
+    drawOutlines: {
+        kind: 'toggle',
+        label: 'Draw Outlines',
+        section: 'SVG Fill',
+        default: true,
+        visibleWhen: hasHatch,
+        hint: 'Draws the original SVG contours as well as the fill lines.',
     },
     fit: {
         kind: 'select',
@@ -106,14 +158,14 @@ export const importTool = defineTool<typeof params, Data>({
     canvas: () => [{ kind: 'scale', label: 'Drawing scale', key: 'scalePct' }],
     // DOMParser does not exist in workers.
     worker: false,
-    prepareDeps: ['file'],
+    prepareDeps: ['file', 'fillStyle'],
     // Oversized art keeps its full extent so the plot confirm can state how much will be cut.
     clipToFrame: false,
 
-    prepare({ file }) {
+    prepare({ file, fillStyle }) {
         if (!file) return { drawing: null, error: null }
         try {
-            return { drawing: readDrawing(file), error: null }
+            return { drawing: readDrawing(file, fillStyle !== 'off'), error: null }
         } catch (e) {
             if (e instanceof ImportError) return { drawing: null, error: e.message }
             return { drawing: null, error: `Could not read ${file.name}.` }
@@ -123,17 +175,40 @@ export const importTool = defineTool<typeof params, Data>({
     lineArt(p, { frame }, { drawing }) {
         if (!drawing) return []
         const hidden = hiddenSet(p.hiddenLayers)
-        const visible: Geometry = drawing.layers
-            .filter((l) => !hidden.has(l.id))
-            .flatMap((l) => {
-                const pen = p.layerPens[l.id] ?? l.defaultPen
-                return l.geometry.map((g) => ({ ...g, pen }))
-            })
-        return placeDrawing(
+        const visibleLayers = drawing.layers.filter((l) => !hidden.has(l.id))
+        const visible: Geometry = visibleLayers.flatMap((l) => {
+            const pen = p.layerPens[l.id] ?? l.defaultPen
+            return l.geometry.map((g) => ({ ...g, pen }))
+        })
+        const placed = placeDrawing(
             visible,
             { fit: p.fit as 'fit', scalePct: p.scalePct, rotation: Number(p.rotation) as 0, align: p.align as Align },
             frame
         )
+        if (drawing.format !== 'svg' || p.fillStyle === 'off') return placed
+        // withPlacement transforms the result afterwards. Compensate its scale and rotation
+        // so these controls describe the final sheet, not the pre-placement geometry.
+        const global = p as Record<string, ParamValue>
+        const spacing = p.hatchSpacing / ((Number(global.placeScale) || 100) / 100)
+        const angle = p.hatchAngle - (Number(global.placeRotation) || 0)
+        const result: Geometry = []
+        let offset = 0
+        for (const layer of visibleLayers) {
+            const geometry = placed.slice(offset, offset + layer.geometry.length)
+            offset += layer.geometry.length
+            if (!layer.fills) {
+                if (p.drawOutlines) result.push(...geometry)
+                continue
+            }
+            for (const fill of layer.fills) {
+                const contours = geometry.slice(fill.start, fill.start + fill.count).map((g) => g.points)
+                const lines = hatch(contours, spacing, angle, fill.rule)
+                if (p.fillStyle === 'cross') lines.push(...hatch(contours, spacing, angle + 90, fill.rule))
+                const pen = p.layerPens[layer.id] ?? layer.defaultPen
+                result.push(...lines.map((points) => ({ pen, points })))
+            }
+        }
+        return result
     },
 
     dynamicOptions: ({ drawing }) => ({

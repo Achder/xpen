@@ -8,6 +8,8 @@ export interface ImportLayer {
     key: string
     /** The pen slot the layer uses unless the user picks another: the file's own pen for HPGL, else 1. */
     defaultPen: number
+    /** Fill groups refer to consecutive contours in geometry. */
+    fills?: { start: number; count: number; rule: 'nonzero' | 'evenodd' }[]
     geometry: Geometry
 }
 
@@ -43,6 +45,14 @@ export class LayerCollector {
             this.byKey.set(key, layer)
         }
         layer.geometry.push({ pen: 1, points })
+    }
+
+    addFill(key: string, name: string, contours: number[][], rule: 'nonzero' | 'evenodd'): void {
+        if (!contours.length) return
+        const start = this.byKey.get(key)?.geometry.length ?? 0
+        for (const points of contours) this.add(key, name, points)
+        const layer = this.byKey.get(key)!
+        ;(layer.fills ??= []).push({ start, count: contours.length, rule })
     }
 
     get layers(): ImportLayer[] {
