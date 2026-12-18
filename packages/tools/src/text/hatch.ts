@@ -1,10 +1,15 @@
 /**
- * Parallel hatch lines inside closed contours (nonzero rule), `spacing` mm apart at `angleDeg` (0 = horizontal,
+ * Parallel hatch lines inside closed contours (nonzero or evenodd rule), `spacing` mm apart at `angleDeg` (0 = horizontal,
  * clockwise with y down). Rows run on a fixed grid, so the hatch does not move when the shape moves along the
  * lines. Every other row is reversed, so the pen zigzags instead of returning to the same side.
  */
-export function hatch(contours: readonly number[][], spacing: number, angleDeg: number): number[][] {
-    if (!(spacing > 0)) return []
+export function hatch(
+    contours: readonly number[][],
+    spacing: number,
+    angleDeg: number,
+    rule: 'nonzero' | 'evenodd' = 'nonzero'
+): number[][] {
+    if (!(spacing > 0) || !Number.isFinite(spacing) || !Number.isFinite(angleDeg)) return []
     const rad = (angleDeg * Math.PI) / 180
     const cos = Math.cos(rad)
     const sin = Math.sin(rad)
@@ -14,6 +19,7 @@ export function hatch(contours: readonly number[][], spacing: number, angleDeg: 
     let vMin = Infinity
     let vMax = -Infinity
     for (const c of contours) {
+        if (!c.every(Number.isFinite)) continue
         for (let i = 0; i + 3 < c.length; i += 2) {
             const v0 = -c[i] * sin + c[i + 1] * cos
             const v1 = -c[i + 2] * sin + c[i + 3] * cos
@@ -28,6 +34,13 @@ export function hatch(contours: readonly number[][], spacing: number, angleDeg: 
     const out: number[][] = []
     const hits: { u: number; w: number }[] = []
     let row = 0
+    // Bound work for untrusted imported coordinates and very small spacing.
+    if (
+        (vMax - vMin) / spacing > 100_000 ||
+        ((vMax - vMin) / spacing) * edges.length > 40_000_000 ||
+        Math.max(Math.abs(vMin), Math.abs(vMax)) * Number.EPSILON >= spacing
+    )
+        throw new RangeError('Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.')
     // half a step off the grid, so rows rarely pass exactly through a vertex
     for (let v = (Math.floor(vMin / spacing) + 0.5) * spacing; v < vMax; v += spacing, row++) {
         hits.length = 0
@@ -44,7 +57,7 @@ export function hatch(contours: readonly number[][], spacing: number, angleDeg: 
         let start = 0
         for (const h of hits) {
             const before = winding
-            winding += h.w
+            winding = rule === 'evenodd' ? 1 - winding : winding + h.w
             if (before === 0 && winding !== 0) start = h.u
             else if (before !== 0 && winding === 0 && h.u > start) spans.push([start, h.u])
         }
