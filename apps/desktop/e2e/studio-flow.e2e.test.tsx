@@ -260,8 +260,13 @@ test('studio node editor: add a Merge node, save and apply a preset, then plot S
     await user.type(screen.getByLabelText('Preset name'), 'with merge')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     const saved = rotation()
+    expect(saved).toBeDefined()
+    expect(saved).not.toBe(300)
     useStudio.getState().setParam('swirly', 'rotation', 300)
     expect(rotation()).toBe(300)
+    // Only the preset can bring the Merge node back.
+    useStudio.getState().removeElements('swirly', ['n1'], [])
+    expect(useStudio.getState().graphs.swirly.nodes.some((n) => n.type === 'merge')).toBe(false)
     await user.click(screen.getByRole('combobox', { name: 'Preset' }))
     await user.click(await screen.findByRole('option', { name: 'with merge' }))
     expect(rotation()).toBe(saved)
