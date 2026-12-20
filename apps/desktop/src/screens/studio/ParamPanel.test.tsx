@@ -391,3 +391,85 @@ test('penMap: one picker per option, defaulting to the option pen, writing the w
     await userEvent.click(within(outline).getByRole('button', { name: 'Pen 6' }))
     expect(onChange).toHaveBeenLastCalledWith('layerPens', { a: 6, b: 4 })
 })
+
+/** Two plain sliders and a pair of sliders drawn as one pad. */
+const pinTool = defineTool({
+    id: 'pins',
+    name: 'Pins',
+    params: {
+        a: { kind: 'number', label: 'Alpha', min: 0, max: 10, step: 1, default: 1 },
+        b: { kind: 'number', label: 'Beta', min: 0, max: 10, step: 1, default: 2 },
+        x: {
+            kind: 'number',
+            label: 'Pad X',
+            min: 0,
+            max: 10,
+            step: 1,
+            default: 3,
+            pair: { y: 'y', label: 'Pad', control: 'sphere' },
+        },
+        y: { kind: 'number', label: 'Pad Y', min: 0, max: 10, step: 1, default: 4 },
+    },
+    lineArt: () => [],
+}) as unknown as AnyTool
+
+test('with a schema the panel shows only its params', () => {
+    const schema = { a: pinTool.params.a, b: pinTool.params.b }
+    render(
+        <ParamPanel
+            tool={pinTool}
+            schema={schema}
+            values={defaultParams(pinTool.params)}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+        />
+    )
+    expect(screen.getByLabelText('Alpha')).toBeInTheDocument()
+    expect(screen.getByLabelText('Beta')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Pad X')).toBeNull()
+})
+
+test('a pin button toggles the keys of its item; a pair toggles both', async () => {
+    const toggle = vi.fn()
+    render(
+        <ParamPanel
+            tool={pinTool}
+            values={defaultParams(pinTool.params)}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+            pins={{ pinned: (k) => k === 'a' || k === 'x', toggle }}
+        />
+    )
+    expect(screen.getByRole('button', { name: 'Pin Alpha' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Pin Beta' })).toHaveAttribute('aria-pressed', 'false')
+    // The pair is pinned only when both its keys are.
+    expect(screen.getByRole('button', { name: 'Pin Pad X' })).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pin Beta' }))
+    expect(toggle).toHaveBeenLastCalledWith(['b'], true)
+    await userEvent.click(screen.getByRole('button', { name: 'Pin Alpha' }))
+    expect(toggle).toHaveBeenLastCalledWith(['a'], false)
+    await userEvent.click(screen.getByRole('button', { name: 'Pin Pad X' }))
+    expect(toggle).toHaveBeenLastCalledWith(['x', 'y'], true)
+})
+
+test('without pins there is no pin button', () => {
+    renderPanel(pinTool, defaultParams(pinTool.params), 'lineArt')
+    expect(screen.queryByRole('button', { name: /^Pin / })).toBeNull()
+})
+
+test('resetLabel names the reset button', () => {
+    render(
+        <ParamPanel
+            tool={pinTool}
+            values={defaultParams(pinTool.params)}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+            resetLabel="Reset to template"
+        />
+    )
+    expect(screen.getByRole('button', { name: 'Reset to template' })).toBeInTheDocument()
+})

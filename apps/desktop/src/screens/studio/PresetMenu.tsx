@@ -1,5 +1,5 @@
 import { withoutFiles, type Graph } from '@xpen/tools'
-import { Button, ConfirmDialog, Select, TextField } from '@xpen/ui'
+import { Button, ConfirmDialog, ErrorNote, Select, TextField } from '@xpen/ui'
 import { useState } from 'react'
 import { PRESET_NAME_MAX, presetName, usePresets, type Preset } from '../../state/presets'
 import { useStudio, type OffsetCopy, type PresetOffset } from '../../state/studio'
@@ -28,6 +28,8 @@ export function PresetMenu({ templateId, graph }: { templateId: string; graph: G
     const copies = useStudio((s) => s.offsetCopies[templateId])
     const strength = useStudio((s) => s.offsetStrength)
     const [pick, setPick] = useState<PresetPick | null>(null)
+    // Why the last pick was not applied: the node types of the preset that this version lacks.
+    const [refused, setRefused] = useState<string[] | null>(null)
     const selected =
         pick !== null && pick.graph === graph && pick.copies === copies && pick.strength === strength ? pick.name : null
     const [naming, setNaming] = useState(false)
@@ -41,7 +43,12 @@ export function PresetMenu({ templateId, graph }: { templateId: string; graph: G
     function apply(name: string) {
         const preset = presets.find((p) => p.name === name)
         if (!preset) return
-        useStudio.getState().applyPreset(templateId, preset.graph, preset.offset)
+        const result = useStudio.getState().applyPreset(templateId, preset.graph, preset.offset)
+        if (!result.applied) {
+            setRefused(result.missing)
+            return
+        }
+        setRefused(null)
         setPick(pickNow(templateId, name))
     }
 
@@ -77,6 +84,13 @@ export function PresetMenu({ templateId, graph }: { templateId: string; graph: G
                 onChange={apply}
                 disabled={presets.length === 0}
             />
+            {refused && (
+                <ErrorNote>
+                    This preset cannot be used here.
+                    {refused.length > 0 &&
+                        ` It needs a node type that this version does not have: ${refused.join(', ')}.`}
+                </ErrorNote>
+            )}
             <div className="flex gap-2">
                 <Button size="sm" onClick={() => setNaming(true)} disabled={naming}>
                     Save as…

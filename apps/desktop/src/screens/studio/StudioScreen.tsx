@@ -1,6 +1,10 @@
-import { ErrorNote } from '@xpen/ui'
+import { Button, ErrorNote } from '@xpen/ui'
 import {
-    getTemplate,
+    exposedKey,
+    nodeName,
+    panelSchema,
+    structureKey,
+    structureOf,
     visibleParams,
     type CanvasGesture,
     type Handle,
@@ -18,6 +22,7 @@ import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
 import { currentGraph, currentMode, currentParams, currentTool, useStudio, type OffsetCopy } from '../../state/studio'
+import { findTemplate, useTemplates } from '../../state/templates'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
@@ -112,14 +117,47 @@ export function canvasGestures(
 export function StudioScreen({
     runner = defaultRunner,
     copyRunners = defaultCopyRunners,
-}: { runner?: Pick<PrepareRunner, 'run'>; copyRunners?: Pick<PrepareRunner, 'run'>[] } = {}) {
+    initialSelectedNode,
+}: {
+    runner?: Pick<PrepareRunner, 'run'>
+    copyRunners?: Pick<PrepareRunner, 'run'>[]
+    /** The node whose params the panel starts with (the node editor selects nodes; tests use this). */
+    initialSelectedNode?: string
+} = {}) {
     const templateId = useStudio((s) => s.templateId)
     const mode = useStudio(currentMode)
     const layout = useStudio((s) => s.layout)
     const graph = useStudio(currentGraph)
     const params = useStudio(currentParams)
     const tool = useStudio(currentTool)
-    const toolName = getTemplate(templateId)!.name
+    // The templates store can hydrate after the studio store: a user template may be missing for a moment.
+    useTemplates((s) => s.templates)
+    const template = findTemplate(templateId)
+    const toolName = template?.name ?? 'Template'
+    // The panel shows the pinned params, or all params of the selected node (while the graph has that node).
+    const [selected, setSelected] = useState<string | null>(initialSelectedNode ?? null)
+    const selectedNode = selected !== null && graph.nodes.some((n) => n.id === selected) ? selected : null
+    const schema = useMemo(() => panelSchema(graph, selectedNode), [graph, selectedNode])
+    const pins = useMemo(() => {
+        const exposed = new Set(graph.exposed)
+        const keyOf = (key: string) => exposedKey(graph, key)
+        return {
+            pinned: (key: string) => exposed.has(keyOf(key) ?? ''),
+            toggle: (keys: string[], on: boolean) =>
+                useStudio.getState().setExposed(
+                    templateId,
+                    keys.flatMap((k) => keyOf(k) ?? []),
+                    on
+                ),
+        }
+    }, [graph, templateId])
+    const resetLabel = useMemo(
+        () =>
+            template && structureKey(structureOf(graph)) !== structureKey(structureOf(template.graph))
+                ? 'Reset to template'
+                : undefined,
+        [graph, template]
+    )
 
     const sheet = useSettings((s) => s.sheet)
     const marginMm = useSettings((s) => s.marginMm)
@@ -296,8 +334,21 @@ export function StudioScreen({
                     </div>
                 )}
                 <PresetMenu key={templateId} templateId={templateId} graph={graph} />
+                {selectedNode !== null && (
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate text-sm font-semibold text-text">
+                            {nodeName(graph, selectedNode)}
+                        </span>
+                        <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                            Show pinned
+                        </Button>
+                    </div>
+                )}
                 <ParamPanel
                     tool={tool}
+                    schema={schema}
+                    pins={selectedNode === null ? undefined : pins}
+                    resetLabel={resetLabel}
                     values={params}
                     mode={mode}
                     data={output.data}

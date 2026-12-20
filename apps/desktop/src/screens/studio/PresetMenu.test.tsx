@@ -126,3 +126,20 @@ test('a saved preset holds no image: not in the preset, not in storage', async (
         resetStudioStore()
     }
 })
+
+test('a preset with a node type this version lacks is not applied, and a note says which', async () => {
+    const before = useStudio.getState().graphs.grid
+    const future = { ...before, nodes: [...before.nodes, { id: 'f1', type: 'future', x: 0, y: 0, params: {} }] }
+    usePresets.setState({
+        presets: { grid: [{ name: 'Later', savedAt: '2026-12-20T00:00:00Z', graph: future as unknown as Graph }] },
+    })
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('combobox', { name: 'Preset' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Later' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+        'This preset cannot be used here. It needs a node type that this version does not have: future.'
+    )
+    expect(screen.getByRole('combobox', { name: 'Preset' })).toHaveTextContent('Choose a preset…')
+    expect(useStudio.getState().graphs.grid).toBe(before)
+})

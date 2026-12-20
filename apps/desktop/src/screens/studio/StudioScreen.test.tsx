@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { gridTool, valuesOf, withValue, type ParamValue } from '@xpen/tools'
+import { getTemplate, gridTool, valuesOf, withValue, type ParamValue } from '@xpen/tools'
 import type { Size } from '@xpen/vector/types'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ServerInfo } from '../../lib/server'
 import { resetServerStore, useServer } from '../../state/server'
 import { useSettings } from '../../state/settings'
 import { resetStudioStore, useStudio } from '../../state/studio'
+import { resetTemplatesStore } from '../../state/templates'
 import { FakeClient } from '../../test/fake-client'
 import { createPrepareRunner, type AnyTool } from './prepare-runner'
 import { StudioScreen } from './StudioScreen'
@@ -25,6 +26,7 @@ function lightGrid() {
 beforeEach(async () => {
     resetServerStore()
     resetStudioStore()
+    resetTemplatesStore()
     useSettings.setState(initialSettings, true)
     lightGrid()
     await act(() => useServer.getState().connect(info, new FakeClient()))
@@ -187,4 +189,60 @@ test('color mode keeps drawing the shown data with the params it was prepared wi
 
     await act(async () => pending[1]())
     expect(color.mock.lastCall?.[1]).toMatchObject({ xShapes: 5 })
+})
+
+const controls = () => within(screen.getByRole('complementary', { name: 'Controls' }))
+
+test('the panel shows the pinned params only', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen />)
+    expect(controls().getByLabelText('Stride')).toBeInTheDocument()
+    expect(controls().queryByRole('button', { name: 'Pin Stride' })).toBeNull()
+
+    act(() => useStudio.getState().setExposed('swirly', ['core.stride'], false))
+    expect(controls().queryByLabelText('Stride')).toBeNull()
+})
+
+test('a selected node shows all its params with pins; Show pinned goes back', async () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().setExposed('swirly', ['core.stride'], false)
+    render(<StudioScreen initialSelectedNode="core" />)
+    expect(controls().getByText('Swirly')).toBeInTheDocument()
+    const pin = controls().getByRole('button', { name: 'Pin Stride' })
+    expect(pin).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(pin)
+    expect(controls().getByRole('button', { name: 'Pin Stride' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useStudio.getState().graphs.swirly.exposed).toContain('core.stride')
+
+    await userEvent.click(controls().getByRole('button', { name: 'Show pinned' }))
+    expect(controls().getByLabelText('Stride')).toBeInTheDocument()
+    expect(controls().queryByRole('button', { name: 'Pin Stride' })).toBeNull()
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+test('a selected node that is removed gives back the pinned params', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen initialSelectedNode="place" />)
+    expect(controls().getByRole('button', { name: 'Show pinned' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().removeElements('swirly', ['place'], []))
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+    expect(controls().getByLabelText('Stride')).toBeInTheDocument()
+})
+
+test('the reset button says Reset to template once the structure differs from the template', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen />)
+    expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().addNode('swirly', 'merge', { x: 0, y: 0 }))
+    expect(controls().getByRole('button', { name: 'Reset to template' })).toBeInTheDocument()
+})
+
+test('a user template that the templates store does not have yet renders', () => {
+    const id = 'user:00000000-0000-4000-8000-000000000001'
+    useStudio.getState().selectTemplate({ id, name: 'Mine', graph: getTemplate('swirly')!.graph })
+    expect(() => render(<StudioScreen />)).not.toThrow()
+    expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
 })

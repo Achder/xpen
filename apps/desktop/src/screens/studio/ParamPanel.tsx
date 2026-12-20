@@ -29,7 +29,7 @@ import {
     type Point,
 } from '@xpen/tools'
 import type { PenStyle } from '@xpen/vector/line-art-svg'
-import { ChevronRight, FileUp, ImageUp, RotateCcw } from 'lucide-react'
+import { ChevronRight, FileUp, ImageUp, Pin, PinOff, RotateCcw } from 'lucide-react'
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePens } from '../../state/pens'
 import { decodeImage as realDecodeImage } from './decode-image'
@@ -49,6 +49,8 @@ export function randomHandle(rand: () => number = Math.random): Handle {
 
 export interface ParamPanelProps {
     tool: AnyTool
+    /** The params to show (flat keys of `tool`); default all of `tool.params`. */
+    schema?: ParamSchema
     values: Values
     mode: Mode
     /** The tool's prepared data (for checklist options). */
@@ -59,6 +61,10 @@ export interface ParamPanelProps {
     /** A drag ended. */
     onEditEnd?(): void
     onReset?(): void
+    /** The label of the reset button. */
+    resetLabel?: string
+    /** Gives each item a pin button; `keys` are the flat keys of the item. */
+    pins?: { pinned(key: string): boolean; toggle(keys: string[], on: boolean): void }
     /** Decodes a chosen image file; defaults to the real decoder. */
     decodeImage?(file: File): Promise<ImageValue>
 }
@@ -184,6 +190,7 @@ const same = (a: ParamValue, b: ParamValue) => JSON.stringify(a) === JSON.string
 /** The tool's visible params, grouped by section in first-seen order, laid out in two columns. */
 export function ParamPanel({
     tool,
+    schema: shown,
     values,
     mode,
     data,
@@ -191,9 +198,11 @@ export function ParamPanel({
     onEditStart,
     onEditEnd,
     onReset,
+    resetLabel = 'Reset parameters',
+    pins,
     decodeImage,
 }: ParamPanelProps) {
-    const schema = tool.params as ParamSchema
+    const schema = (shown ?? tool.params) as ParamSchema
     const defaults = useMemo(() => defaultParams(schema), [schema])
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
     const [hovered, setHovered] = useState<string | null>(null)
@@ -251,6 +260,20 @@ export function ParamPanel({
                     >
                         {sectionItems(schema, keys).map((item) => {
                             const key = item.type === 'palette' || item.type === 'switches' ? item.keys[0] : item.key
+                            const control = (
+                                <ItemControl
+                                    item={item}
+                                    section={name}
+                                    schema={schema}
+                                    values={values}
+                                    defaults={defaults}
+                                    options={options}
+                                    onChange={onChange}
+                                    onEditStart={onEditStart}
+                                    onEditEnd={onEditEnd}
+                                    decodeImage={decodeImage}
+                                />
+                            )
                             return (
                                 <div
                                     key={key}
@@ -268,18 +291,14 @@ export function ParamPanel({
                                         item.type === 'pair' && 'row-span-3'
                                     )}
                                 >
-                                    <ItemControl
-                                        item={item}
-                                        section={name}
-                                        schema={schema}
-                                        values={values}
-                                        defaults={defaults}
-                                        options={options}
-                                        onChange={onChange}
-                                        onEditStart={onEditStart}
-                                        onEditEnd={onEditEnd}
-                                        decodeImage={decodeImage}
-                                    />
+                                    {pins ? (
+                                        <div className="flex items-start gap-1">
+                                            <div className="grid min-w-0 flex-1">{control}</div>
+                                            <PinButton schema={schema} keys={itemKeys(item)} pins={pins} />
+                                        </div>
+                                    ) : (
+                                        control
+                                    )}
                                 </div>
                             )
                         })}
@@ -289,11 +308,40 @@ export function ParamPanel({
             <div className="flex justify-end px-4 py-3">
                 <Button variant="ghost" size="sm" onClick={onReset}>
                     <RotateCcw aria-hidden="true" className="size-3.5" />
-                    Reset parameters
+                    {resetLabel}
                 </Button>
             </div>
             <HelpLine schema={schema} helpKey={hovered ?? focused} />
         </div>
+    )
+}
+
+/** The flat keys of one grid item. */
+function itemKeys(item: Item): string[] {
+    if (item.type === 'palette' || item.type === 'switches') return item.keys
+    return item.type === 'pair' ? [item.key, item.y] : [item.key]
+}
+
+/** Pins or unpins all params of an item; pinned when all are. */
+function PinButton({
+    schema,
+    keys,
+    pins,
+}: {
+    schema: ParamSchema
+    keys: string[]
+    pins: NonNullable<ParamPanelProps['pins']>
+}) {
+    const pinned = keys.every((k) => pins.pinned(k))
+    const Icon = pinned ? Pin : PinOff
+    return (
+        <IconButton
+            label={`Pin ${schema[keys[0]].label}`}
+            aria-pressed={pinned}
+            icon={<Icon aria-hidden="true" className="size-3" />}
+            onClick={() => pins.toggle(keys, !pinned)}
+            className={cn('size-6 shrink-0', pinned && 'text-accent')}
+        />
     )
 }
 
