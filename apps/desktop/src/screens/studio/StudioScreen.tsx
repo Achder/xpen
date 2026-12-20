@@ -28,6 +28,7 @@ import {
     currentTool,
     EDITOR_MAX_HEIGHT,
     EDITOR_MIN_HEIGHT,
+    editorMaxHeight,
     useStudio,
     type OffsetCopy,
 } from '../../state/studio'
@@ -173,6 +174,23 @@ export function StudioScreen({
         [graph, template]
     )
 
+    // The editor may take the room that the preview and it share, less 200 px for the preview; the stored height stays
+    // (a larger window shows it again). Without ResizeObserver (tests) the room is not known.
+    const canvasBox = useRef<HTMLDivElement>(null)
+    const editorBox = useRef<HTMLElement>(null)
+    const [room, setRoom] = useState<number | null>(null)
+    useEffect(() => {
+        const canvas = canvasBox.current
+        const editor = editorBox.current
+        if (!editorOpen || !canvas || !editor || typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(() => setRoom(canvas.clientHeight + editor.offsetHeight))
+        observer.observe(canvas)
+        observer.observe(editor)
+        return () => observer.disconnect()
+    }, [editorOpen])
+    const maxHeight = room === null ? EDITOR_MAX_HEIGHT : editorMaxHeight(room)
+    const shownHeight = Math.min(editorHeight, maxHeight)
+
     const sheet = useSettings((s) => s.sheet)
     const marginMm = useSettings((s) => s.marginMm)
     const paperColor = useSettings((s) => s.paperColor)
@@ -293,7 +311,7 @@ export function StudioScreen({
         <div className="grid h-full grid-cols-[1fr_25rem]">
             <section aria-label="Preview" className="flex min-h-0 min-w-0 flex-col gap-3 p-4">
                 <StudioHeader />
-                <div className="min-h-0 flex-1">
+                <div ref={canvasBox} className="min-h-0 flex-1">
                     <StudioCanvas
                         sheet={sheet}
                         frame={frame}
@@ -328,16 +346,16 @@ export function StudioScreen({
                 {editorOpen && (
                     <>
                         <SplitHandle
-                            height={editorHeight}
+                            height={shownHeight}
                             min={EDITOR_MIN_HEIGHT}
-                            max={EDITOR_MAX_HEIGHT}
+                            max={maxHeight}
                             onChange={(h) => useStudio.getState().setEditorHeight(h)}
                         />
-                        {/* The canvas keeps at least 30% of the height. */}
                         <section
+                            ref={editorBox}
                             aria-label="Nodes"
-                            className="max-h-[70%] shrink-0 overflow-hidden rounded-sm border border-line"
-                            style={{ height: editorHeight }}
+                            className="shrink-0 overflow-hidden rounded-sm border border-line"
+                            style={{ height: shownHeight }}
                         >
                             <Suspense fallback={null}>
                                 <NodeEditor

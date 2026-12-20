@@ -15,7 +15,15 @@ import {
     type Template,
 } from '@xpen/tools'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { currentGraph, currentMode, currentParams, currentTool, resetStudioStore, useStudio } from './studio'
+import {
+    currentGraph,
+    currentMode,
+    currentParams,
+    currentTool,
+    editorMaxHeight,
+    resetStudioStore,
+    useStudio,
+} from './studio'
 import { resetTemplatesStore, useTemplates } from './templates'
 
 /** The name of the stored graphs; an older build keeps its own data under `OLD_KEY`. */
@@ -615,6 +623,13 @@ test('the chosen mode comes back when an undo brings the color mode back', () =>
     expect(currentMode(s())).toBe('lineArt')
     undo()
     expect(currentMode(s())).toBe('color')
+})
+
+test('editorMaxHeight leaves the preview 200 px, inside the editor limits', () => {
+    expect(editorMaxHeight(1000)).toBe(600)
+    expect(editorMaxHeight(700)).toBe(500)
+    expect(editorMaxHeight(300)).toBe(160)
+    expect(editorMaxHeight(0)).toBe(160)
 })
 
 test('connect replaces the wire into a socket; removeElements never removes the Plot node', () => {

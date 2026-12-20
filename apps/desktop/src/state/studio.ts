@@ -123,6 +123,10 @@ export const EDITOR_MIN_HEIGHT = 160
 export const EDITOR_MAX_HEIGHT = 600
 const DEFAULT_EDITOR_HEIGHT = 280
 const clampHeight = (h: number) => Math.min(EDITOR_MAX_HEIGHT, Math.max(EDITOR_MIN_HEIGHT, h))
+/** The room the preview keeps above the node editor, px. */
+const PREVIEW_MIN_HEIGHT = 200
+/** The highest the node editor may be shown when it and the preview share `room` px. */
+export const editorMaxHeight = (room: number) => clampHeight(room - PREVIEW_MIN_HEIGHT)
 /** One offset copy: its seed (see `offsetParams`) and the copy pen chosen for each original pen (see `copyPenMap`). */
 export interface OffsetCopy {
     seed: number
