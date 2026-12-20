@@ -39,7 +39,7 @@ export type PresetResult = { applied: true } | { applied: false; missing: string
 
 export interface StudioState {
     templateId: string
-    /** The chosen mode: read it with `currentMode` (an undo can leave the tool without it). */
+    /** The chosen mode: read it with `currentMode` (an edit or an undo can leave the tool without it). */
     mode: Mode
     layout: Layout
     /**
@@ -445,11 +445,7 @@ export const useStudio = create<StudioState>()(
                         const copies = o ? { ...s.offsetCopies, [templateId]: o.copies } : s.offsetCopies
                         if (o && o.copies.length === 0) delete copies[templateId]
                         const graphs = { ...s.graphs, [templateId]: keepFiles(graph, current) }
-                        return {
-                            graphs,
-                            mode: modeFor(graphs[s.templateId], s.mode),
-                            ...(o ? { offsetCopies: copies, offsetStrength: o.strength } : {}),
-                        }
+                        return { graphs, ...(o ? { offsetCopies: copies, offsetStrength: o.strength } : {}) }
                     })
                     return { applied: true }
                 },
@@ -509,8 +505,8 @@ export const useStudio = create<StudioState>()(
 )
 
 /**
- * Replaces a working graph by `edit` of it: one undo step, none when the graph stays the same. The mode falls back to
- * the tool's first mode if the current tool lacks it.
+ * Replaces a working graph by `edit` of it: one undo step, none when the graph stays the same. The chosen mode stays
+ * (`currentMode` falls back while the tool lacks it), so an undo that brings the mode back shows it again.
  */
 function editGraph(templateId: string, edit: (graph: Graph) => Graph) {
     const s = useStudio.getState()
@@ -518,7 +514,7 @@ function editGraph(templateId: string, edit: (graph: Graph) => Graph) {
     const next = graph && edit(graph)
     if (!next || next === graph) return
     const graphs = { ...s.graphs, [templateId]: next }
-    useStudio.setState({ graphs, mode: modeFor(graphs[s.templateId], s.mode) })
+    useStudio.setState({ graphs })
 }
 
 export function currentGraph(s: StudioState): Graph {

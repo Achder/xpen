@@ -595,8 +595,26 @@ test('an edit that removes the color mode: the current mode stays one of the too
     modeOk()
     undo()
     modeOk()
+    s().setMode('color')
     redo()
     modeOk()
+})
+
+test('the chosen mode comes back when an undo brings the color mode back', () => {
+    const s = () => useStudio.getState()
+    s().setMode('color')
+    s().addNode('grid', 'import', { x: 0, y: 200 })
+    s().connect('grid', { from: 'n1', to: 'place', input: 'art' })
+    expect(currentMode(s())).toBe('lineArt')
+    undo()
+    expect(currentMode(s())).toBe('color')
+    // A preset that removes the color mode, the same.
+    s().addNode('grid', 'import', { x: 0, y: 200 })
+    const wired = graph('grid').wires.map((w) => (w.from === 'core' ? { ...w, from: 'n1' } : w))
+    s().applyPreset('grid', { ...graph('grid'), wires: wired })
+    expect(currentMode(s())).toBe('lineArt')
+    undo()
+    expect(currentMode(s())).toBe('color')
 })
 
 test('connect replaces the wire into a socket; removeElements never removes the Plot node', () => {
