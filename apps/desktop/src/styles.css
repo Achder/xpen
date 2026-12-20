@@ -30,7 +30,7 @@
         --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 8%, transparent);
         --xy-selection-border: 1px dotted var(--color-accent);
         --xy-minimap-background-color: var(--color-surface);
-        --xy-minimap-node-background-color: var(--color-surface-2);
+        --xy-minimap-node-background-color: var(--color-muted);
         --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-bg) 60%, transparent);
         --xy-controls-button-background-color: var(--color-surface);
         --xy-controls-button-background-color-hover: var(--color-surface-2);

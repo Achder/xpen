@@ -59,7 +59,7 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
                 <div
                     role="dialog"
                     aria-label="Add node"
-                    className="absolute top-full left-0 z-10 mt-1 flex max-h-72 w-56 flex-col gap-2 overflow-y-auto rounded-sm border border-line bg-surface p-2 shadow-xl"
+                    className="absolute top-full left-0 z-10 mt-1 flex max-h-[min(18rem,calc(100cqh-4rem))] w-56 flex-col gap-2 overflow-y-auto rounded-sm border border-line bg-surface p-2 shadow-xl"
                     onKeyDown={(e) => {
                         if (e.key === 'Escape') {
                             e.stopPropagation()

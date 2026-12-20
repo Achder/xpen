@@ -17,7 +17,7 @@ import {
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import { useStudio } from '../../../state/studio'
 import { AddNodeMenu } from './AddNodeMenu'
-import { deleteAllowed, flowEdges, flowNodes, wireOf, type FlowNode } from './flow-model'
+import { deleteAllowed, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode } from './flow-model'
 import { flowNodeTypes } from './GraphNodeView'
 import { TemplateActions } from './TemplateActions'
 
@@ -43,8 +43,21 @@ function withSelection(nodes: FlowNode[], id: string | null): FlowNode[] {
     return nodes.map((n) => (!!n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))
 }
 
-/** The add-node menu; a new node goes to the centre of the visible flow area. */
-function AddNode({ templateId, container }: { templateId: string; container: RefObject<HTMLDivElement | null> }) {
+/**
+ * The add-node menu; a new node goes to the centre of the visible flow area (below the nodes there), and is selected, so
+ * that the panel and the delete key act on it.
+ */
+function AddNode({
+    templateId,
+    graph,
+    container,
+    onSelect,
+}: {
+    templateId: string
+    graph: Graph
+    container: RefObject<HTMLDivElement | null>
+    onSelect(id: string): void
+}) {
     const { screenToFlowPosition } = useReactFlow()
     return (
         <AddNodeMenu
@@ -54,7 +67,9 @@ function AddNode({ templateId, container }: { templateId: string; container: Ref
                     x: rect ? rect.left + rect.width / 2 : 0,
                     y: rect ? rect.top + rect.height / 2 : 0,
                 })
-                useStudio.getState().addNode(templateId, type, at)
+                useStudio.getState().addNode(templateId, type, freeSpot(graph, at))
+                const nodes = useStudio.getState().graphs[templateId]?.nodes ?? []
+                if (nodes.length > graph.nodes.length) onSelect(nodes[nodes.length - 1].id)
             }}
         />
     )
@@ -155,8 +170,9 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
         [onSelect]
     )
 
+    // A size container (its height comes from the section around it): the Add node list fits its height (cqh).
     return (
-        <div ref={container} className="size-full">
+        <div ref={container} className="size-full [container-type:size]">
             <ReactFlow<FlowNode, Edge>
                 nodes={nodes}
                 edges={edges}
@@ -174,10 +190,11 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
                 forceColorMode="dark"
             >
                 {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}
-                <Panel position="top-left">
-                    <AddNode templateId={templateId} container={container} />
+                {/* Above the zoom controls and the minimap (all panels have z-index 5). */}
+                <Panel position="top-left" className="z-10">
+                    <AddNode templateId={templateId} graph={graph} container={container} onSelect={onSelect} />
                 </Panel>
-                <Panel position="top-right">
+                <Panel position="top-right" className="z-10">
                     <TemplateActions templateId={templateId} graph={graph} />
                 </Panel>
                 <Background />

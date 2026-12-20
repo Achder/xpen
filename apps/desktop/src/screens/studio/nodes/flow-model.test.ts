@@ -1,6 +1,6 @@
 import { getTemplate, type Graph } from '@xpen/tools'
 import { describe, expect, test } from 'vitest'
-import { edgeId, flowEdges, flowNodes, wireOf } from './flow-model'
+import { edgeId, flowEdges, flowNodes, freeSpot, wireOf } from './flow-model'
 
 const grid = getTemplate('grid')!.graph
 const withMerge: Graph = {
@@ -115,5 +115,22 @@ describe('wireOf', () => {
     test('a connection without a target handle is no wire', () => {
         expect(wireOf({ source: 'a', target: 'b', targetHandle: null })).toBeNull()
         expect(wireOf({ source: 'a', target: 'b' })).toBeNull()
+    })
+})
+
+describe('freeSpot', () => {
+    const at = (x: number, y: number): Graph => ({ ...grid, nodes: [{ id: 'a', type: 'merge', x, y, params: {} }] })
+    test('keeps a spot that no node overlaps', () => {
+        expect(freeSpot(at(0, 0), { x: 160, y: 0 })).toEqual({ x: 160, y: 0 })
+        expect(freeSpot(at(0, 0), { x: 0, y: 48 })).toEqual({ x: 0, y: 48 })
+    })
+    test('moves down by 56 while a node (taken as 160 x 48 too) overlaps a 160 x 48 box there', () => {
+        expect(freeSpot(at(0, 0), { x: 100, y: 10 })).toEqual({ x: 100, y: 66 })
+        expect(freeSpot(at(0, 0), { x: -100, y: -40 })).toEqual({ x: -100, y: 72 })
+        const stacked: Graph = {
+            ...grid,
+            nodes: [0, 56, 112].map((y, i) => ({ id: `n${i}`, type: 'merge', x: 0, y, params: {} })),
+        }
+        expect(freeSpot(stacked, { x: 0, y: 0 })).toEqual({ x: 0, y: 168 })
     })
 })

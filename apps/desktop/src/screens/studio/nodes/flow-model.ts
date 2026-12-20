@@ -45,6 +45,20 @@ export function flowEdges(prev: readonly Edge[], graph: Graph): Edge[] {
     })
 }
 
+/** The box a new node keeps free, px; a node of the graph counts as a box of this size too. */
+const SPOT_W = 160
+const SPOT_H = 48
+const SPOT_STEP = 56
+
+/** `at`, moved down by 56 px while a node of the graph overlaps a 160 x 48 box there: a new node does not hide one. */
+export function freeSpot(graph: Graph, at: { x: number; y: number }): { x: number; y: number } {
+    let y = at.y
+    const taken = (n: { x: number; y: number }) =>
+        n.x < at.x + SPOT_W && at.x < n.x + SPOT_W && n.y < y + SPOT_H && y < n.y + SPOT_H
+    while (graph.nodes.some(taken)) y += SPOT_STEP
+    return { x: at.x, y }
+}
+
 /** The wire of a library connection; null when it has no target handle. */
 export function wireOf(c: { source: string; target: string; targetHandle?: string | null }): Wire | null {
     return c.targetHandle ? { from: c.source, to: c.target, input: c.targetHandle } : null
