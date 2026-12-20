@@ -1,10 +1,17 @@
 import type { Graph } from '@xpen/tools'
 import { Button, ConfirmDialog, TextField } from '@xpen/ui'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePresets } from '../../../state/presets'
 import { deleteUserTemplate } from '../../../state/template-actions'
 import { useStudio } from '../../../state/studio'
-import { TEMPLATE_NAME_MAX, allTemplates, isUserTemplateId, templateName, useTemplates } from '../../../state/templates'
+import {
+    MAX_USER_TEMPLATES,
+    TEMPLATE_NAME_MAX,
+    allTemplates,
+    isUserTemplateId,
+    templateName,
+    useTemplates,
+} from '../../../state/templates'
 
 export interface TemplateActionsProps {
     templateId: string
@@ -19,6 +26,7 @@ export function TemplateActions({ templateId, graph }: TemplateActionsProps) {
     const [draft, setDraft] = useState('')
     const [error, setError] = useState<string | undefined>()
     const [deleting, setDeleting] = useState(false)
+    const form = useRef<HTMLFormElement>(null)
     const current = isUserTemplateId(templateId) ? templates.find((t) => t.id === templateId) : undefined
 
     function close() {
@@ -27,17 +35,25 @@ export function TemplateActions({ templateId, graph }: TemplateActionsProps) {
         setError(undefined)
     }
 
+    // The name field has the focus when the form opens.
+    useEffect(() => {
+        if (naming) form.current?.querySelector('input')?.focus()
+    }, [naming])
+
     function submit() {
         const trimmed = draft.trim()
         if (trimmed.length === 0) return setError('Enter a name.')
         if (trimmed.length > TEMPLATE_NAME_MAX) return setError(`Use ${TEMPLATE_NAME_MAX} characters or fewer.`)
+        if (useTemplates.getState().stored.length >= MAX_USER_TEMPLATES)
+            return setError(`You have ${MAX_USER_TEMPLATES} templates. Delete one first.`)
         const name = templateName(
             trimmed,
             allTemplates(templates).map((t) => t.name)
         )
         const saved = name === null ? null : useTemplates.getState().save(name, graph)
         if (saved === null) return setError('A template with this name already exists.')
-        useStudio.getState().selectTemplate(saved)
+        // The new template's working graph keeps the files of this graph (the saved template has none).
+        useStudio.getState().selectTemplate(saved, graph)
         close()
     }
 
@@ -55,12 +71,17 @@ export function TemplateActions({ templateId, graph }: TemplateActionsProps) {
             </div>
             {naming && (
                 <form
+                    ref={form}
                     className="flex w-56 flex-col gap-2 rounded-sm border border-line bg-surface p-2 shadow-xl"
                     onSubmit={(e) => {
                         e.preventDefault()
                         submit()
                     }}
-                    onKeyDown={(e) => e.key === 'Escape' && close()}
+                    onKeyDown={(e) => {
+                        if (e.key !== 'Escape') return
+                        e.stopPropagation()
+                        close()
+                    }}
                 >
                     <TextField
                         label="Template name"

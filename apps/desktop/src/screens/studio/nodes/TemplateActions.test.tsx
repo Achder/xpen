@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { getTemplate } from '@xpen/tools'
+import { getTemplate, valuesOf, withValue } from '@xpen/tools'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test } from 'vitest'
 import { resetPresetsStore, usePresets } from '../../../state/presets'
 import { currentGraph, resetStudioStore, useStudio } from '../../../state/studio'
-import { resetTemplatesStore, useTemplates } from '../../../state/templates'
+import { MAX_USER_TEMPLATES, resetTemplatesStore, useTemplates } from '../../../state/templates'
 import { TemplateActions } from './TemplateActions'
 
 const grid = getTemplate('grid')!
@@ -48,6 +48,35 @@ test('saving adds the template, selects it and closes the form', async () => {
     expect(useStudio.getState().templateId).toBe(saved.id)
     expect(currentGraph(useStudio.getState())).toEqual(saved.graph)
     expect(screen.queryByRole('textbox', { name: 'Template name' })).toBeNull()
+})
+
+test('the name field has the focus when the form opens', async () => {
+    render(<TemplateActions templateId="grid" graph={grid.graph} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Save as template…' }))
+    expect(screen.getByRole('textbox', { name: 'Template name' })).toHaveFocus()
+})
+
+test('at the template limit, the error says so', async () => {
+    useTemplates.setState({ stored: Array.from({ length: MAX_USER_TEMPLATES }, () => ({})) })
+    render(<TemplateActions templateId="grid" graph={grid.graph} />)
+    await save('My rings')
+    expect(screen.getByText(`You have ${MAX_USER_TEMPLATES} templates. Delete one first.`)).toBeInTheDocument()
+    expect(useTemplates.getState().templates).toHaveLength(0)
+})
+
+test('the new template keeps the import file of the graph it was saved from; storage never gets it', async () => {
+    const file = { name: 'art.svg', text: '<svg>only-in-memory</svg>' }
+    const graph = withValue(getTemplate('import')!.graph, 'file', file)
+    render(<TemplateActions templateId="import" graph={graph} />)
+    await save('My import')
+    const [saved] = useTemplates.getState().templates
+    expect(valuesOf(saved.graph).file).toBeNull()
+    expect(valuesOf(currentGraph(useStudio.getState())).file).toEqual(file)
+    // The stores write to storage a moment later.
+    await new Promise((resolve) => setTimeout(resolve))
+    for (let i = 0; i < localStorage.length; i++)
+        expect(localStorage.getItem(localStorage.key(i)!)).not.toContain('only-in-memory')
+    expect(localStorage.getItem('xpen-templates')).toContain('My import')
 })
 
 test('Delete template is absent for a built-in template', () => {

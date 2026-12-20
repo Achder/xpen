@@ -59,9 +59,10 @@ export interface StudioState {
     setTemplate(id: string): void
     /**
      * Selects `t`; the mode falls back to the tool's first mode if it lacks the current one. A missing working graph is
-     * made from `t.graph`, which is not an undo step.
+     * made from `t.graph` (with the files, images and layer pens of `from`, the graph `t` was saved from), which is not
+     * an undo step.
      */
-    selectTemplate(t: Template): void
+    selectTemplate(t: Template, from?: Graph): void
     /** Ignored if the current tool lacks the mode. */
     setMode(m: Mode): void
     setLayout(l: Layout): void
@@ -288,21 +289,22 @@ export const useStudio = create<StudioState>()(
                     const t = findTemplate(id)
                     if (t) get().selectTemplate(t)
                 },
-                selectTemplate(t) {
+                selectTemplate(t, from) {
                     if (!workingGraph(get().graphs, t.id)) {
                         // Not an undo step; every step of the history gets the graph too, so that no undo or redo
                         // leaves the template without one.
+                        const graph = from ? keepFiles(t.graph, from) : t.graph
                         const history = useStudio.temporal
                         history.getState().pause()
                         try {
-                            set((s) => ({ graphs: { ...s.graphs, [t.id]: t.graph } }))
+                            set((s) => ({ graphs: { ...s.graphs, [t.id]: graph } }))
                         } finally {
                             history.getState().resume()
                         }
                         const add = (step: Partial<{ graphs: Record<string, Graph> }>) =>
                             step.graphs && workingGraph(step.graphs, t.id)
                                 ? step
-                                : { ...step, graphs: { ...step.graphs, [t.id]: t.graph } }
+                                : { ...step, graphs: { ...step.graphs, [t.id]: graph } }
                         history.setState((h) => ({
                             pastStates: h.pastStates.map(add),
                             futureStates: h.futureStates.map(add),
