@@ -1,5 +1,6 @@
 import type { Geometry, Rect } from '@xpen/vector/geometry'
 import type { Size, VectorTarget } from '@xpen/vector/types'
+import type { GraphStructure } from './graph/types'
 
 export type Mode = 'color' | 'lineArt'
 
@@ -293,6 +294,10 @@ export interface Tool<S extends ParamSchema = ParamSchema, D = unknown> {
     dynamicOptions?: (data: D) => Record<string, { value: string; label: string; defaultPen?: number }[]>
     /** The controls on the preview, for these values and frame; `data` is absent until prepared. */
     canvas?: (p: ParamValues<S>, frame: Size, data: D | undefined) => CanvasGesture[]
+    /** Set on a compiled graph: what a worker needs to build the same tool. */
+    structure?: GraphStructure
+    /** Params an offset copy never changes. */
+    fixedInCopies?: ReadonlySet<string>
 }
 
 export function defineTool<const S extends ParamSchema, D = undefined>(tool: Tool<S, D>): Tool<S, D> {
