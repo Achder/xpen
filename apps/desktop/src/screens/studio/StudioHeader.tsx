@@ -1,16 +1,16 @@
 import { IconButton, Segmented, Select, cn } from '@xpen/ui'
-import { modesOf, templates, type Mode } from '@xpen/tools'
+import { modesOf, type Mode } from '@xpen/tools'
 import { Redo2, Undo2, Workflow } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { currentMode, currentTool, useStudio, type Layout } from '../../state/studio'
+import { allTemplates, findTemplate, useTemplates } from '../../state/templates'
 
 const MODE_LABELS: Record<Mode, string> = { color: 'Color', lineArt: 'Line art' }
 const LAYOUTS: { value: Layout; label: string }[] = [
     { value: 'reachable', label: 'Reachable' },
     { value: 'sheet', label: 'Sheet' },
 ]
-const TOOL_OPTIONS = templates.map((t) => ({ value: t.id, label: t.name }))
 const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'radio', 'range', 'reset', 'submit'])
 
 // Undo and redo close any open gesture first, so a later edit is not swallowed by it.
@@ -64,6 +64,11 @@ export function StudioHeader() {
     const canUndo = useStore(useStudio.temporal, (s) => s.pastStates.length > 0)
     const canRedo = useStore(useStudio.temporal, (s) => s.futureStates.length > 0)
     const editorOpen = useStudio((s) => s.editorOpen)
+    const userTemplates = useTemplates((s) => s.templates)
+    const options = useMemo(
+        () => allTemplates(userTemplates).map((t) => ({ value: t.id, label: t.name })),
+        [userTemplates]
+    )
     const modes = modesOf(tool)
     useUndoKeys()
 
@@ -71,10 +76,14 @@ export function StudioHeader() {
         <header className="flex flex-wrap items-end gap-4">
             <div className="w-44">
                 <Select
-                    label="Tool"
-                    value={templateId}
-                    options={TOOL_OPTIONS}
-                    onChange={(id) => useStudio.getState().setTemplate(id)}
+                    label="Template"
+                    value={options.some((o) => o.value === templateId) ? templateId : ''}
+                    placeholder="Template"
+                    options={options}
+                    onChange={(id) => {
+                        const t = findTemplate(id)
+                        if (t) useStudio.getState().selectTemplate(t)
+                    }}
                 />
             </div>
             {modes.length > 1 && (

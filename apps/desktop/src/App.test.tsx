@@ -52,7 +52,7 @@ test('navigating to Studio shows the Studio screen', async () => {
     const user = userEvent.setup()
     render(<App server={server} client={stubClient()} />)
     await user.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Studio' }))
-    expect(screen.getByRole('combobox', { name: 'Tool' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'Template' })).toBeVisible()
     expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Studio' })).toHaveAttribute(
         'aria-current',
         'page'

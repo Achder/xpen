@@ -1,0 +1,98 @@
+import { nodeTypes } from '@xpen/tools'
+import { Button, TextField } from '@xpen/ui'
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+export interface AddNodeMenuProps {
+    onAdd(type: string): void
+}
+
+const GROUPS = [
+    { category: 'source', title: 'Sources' },
+    { category: 'modify', title: 'Modifiers' },
+] as const
+
+/** The node types that can be added (all but the output node), by name. */
+const addable = [...nodeTypes.values()]
+    .filter((t) => t.output !== null)
+    .map((t) => ({ type: t.type, name: t.name, category: t.category }))
+
+/** A button that opens a searchable list of node types; picking one (or Enter on the first match) adds it. */
+export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
+    const [open, setOpen] = useState(false)
+    const [query, setQuery] = useState('')
+    const root = useRef<HTMLDivElement>(null)
+    const matches = useMemo(() => {
+        const q = query.trim().toLowerCase()
+        return addable.filter((t) => t.name.toLowerCase().includes(q))
+    }, [query])
+
+    function close() {
+        setOpen(false)
+        setQuery('')
+    }
+
+    function add(type: string) {
+        onAdd(type)
+        close()
+    }
+
+    // The search field has the focus on open; a click outside closes.
+    useEffect(() => {
+        if (!open) return
+        root.current?.querySelector('input')?.focus()
+        const onDown = (e: PointerEvent) => {
+            if (e.target instanceof Node && !root.current?.contains(e.target)) {
+                setOpen(false)
+                setQuery('')
+            }
+        }
+        document.addEventListener('pointerdown', onDown)
+        return () => document.removeEventListener('pointerdown', onDown)
+    }, [open])
+
+    return (
+        <div ref={root} className="relative">
+            <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
+                Add node
+            </Button>
+            {open && (
+                <div
+                    role="dialog"
+                    aria-label="Add node"
+                    className="absolute top-full left-0 z-10 mt-1 flex max-h-72 w-56 flex-col gap-2 overflow-y-auto rounded-sm border border-line bg-surface p-2 shadow-xl"
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                            e.stopPropagation()
+                            close()
+                        } else if (e.key === 'Enter' && e.target instanceof HTMLInputElement && matches[0]) {
+                            e.preventDefault()
+                            add(matches[0].type)
+                        }
+                    }}
+                >
+                    <TextField label="Search nodes" value={query} onChange={setQuery} />
+                    {GROUPS.map(({ category, title }) => {
+                        const group = matches.filter((t) => t.category === category)
+                        return (
+                            group.length > 0 && (
+                                <div key={category} className="flex flex-col gap-0.5">
+                                    <h3 className="text-xs text-muted">{title}</h3>
+                                    {group.map((t) => (
+                                        <button
+                                            key={t.type}
+                                            type="button"
+                                            className="rounded-sm px-2 py-1 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                                            onClick={() => add(t.type)}
+                                        >
+                                            {t.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            )
+                        )
+                    })}
+                </div>
+            )}
+        </div>
+    )
+}

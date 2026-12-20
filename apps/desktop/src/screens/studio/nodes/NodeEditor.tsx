@@ -12,11 +12,14 @@ import {
     type OnBeforeDelete,
     type OnNodeDrag,
     type OnSelectionChangeFunc,
+    useReactFlow,
 } from '@xyflow/react'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import { useStudio } from '../../../state/studio'
-import { flowEdges, flowNodes, wireOf, type FlowNode } from './flow-model'
+import { AddNodeMenu } from './AddNodeMenu'
+import { deleteAllowed, flowEdges, flowNodes, wireOf, type FlowNode } from './flow-model'
 import { flowNodeTypes } from './GraphNodeView'
+import { TemplateActions } from './TemplateActions'
 
 export interface NodeEditorProps {
     templateId: string
@@ -40,6 +43,23 @@ function withSelection(nodes: FlowNode[], id: string | null): FlowNode[] {
     return nodes.map((n) => (!!n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))
 }
 
+/** The add-node menu; a new node goes to the centre of the visible flow area. */
+function AddNode({ templateId, container }: { templateId: string; container: RefObject<HTMLDivElement | null> }) {
+    const { screenToFlowPosition } = useReactFlow()
+    return (
+        <AddNodeMenu
+            onAdd={(type) => {
+                const rect = container.current?.getBoundingClientRect()
+                const at = screenToFlowPosition({
+                    x: rect ? rect.left + rect.width / 2 : 0,
+                    y: rect ? rect.top + rect.height / 2 : 0,
+                })
+                useStudio.getState().addNode(templateId, type, at)
+            }}
+        />
+    )
+}
+
 /**
  * The graph of a template as nodes and wires. The store owns the graph: the library only shows it and reports the
  * gestures, which become store actions; its own changes (selection, sizes, a drag in progress) stay in the view.
@@ -57,6 +77,10 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
         if (shown.graph !== graph) setEdges(flowEdges(edges, graph))
     }
 
+    const container = useRef<HTMLDivElement>(null)
+    // Set while a drag is open: a cancelled drag ends through onNodesChange and never calls onNodeDragStop.
+    const dragging = useRef(false)
+
     const onNodesChange = useCallback(
         (changes: NodeChangeset<FlowNode>) => {
             setNodes((nds) => changes.applyTo(nds))
@@ -64,15 +88,26 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
             const moves = changes
                 .getByType('position')
                 .flatMap((c) => (c.dragging === false && c.position ? [{ id: c.id, ...c.position }] : []))
-            if (moves.length > 0) useStudio.getState().moveNodes(templateId, moves)
+            if (moves.length > 0) {
+                const s = useStudio.getState()
+                s.moveNodes(templateId, moves)
+                if (dragging.current) {
+                    dragging.current = false
+                    s.endEdit()
+                }
+            }
         },
         [templateId]
     )
     const onEdgesChange = useCallback((changes: EdgeChangeset) => setEdges((eds) => changes.applyTo(eds)), [])
 
-    const onNodeDragStart = useCallback<OnNodeDrag<FlowNode>>(() => useStudio.getState().beginEdit(), [])
+    const onNodeDragStart = useCallback<OnNodeDrag<FlowNode>>(() => {
+        dragging.current = true
+        useStudio.getState().beginEdit()
+    }, [])
     const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>(
         (_event, _node, dragged) => {
+            dragging.current = false
             const s = useStudio.getState()
             s.moveNodes(
                 templateId,
@@ -101,6 +136,8 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
     // The library deletes nothing itself: the store removes the nodes and wires, and the view follows the graph.
     const onBeforeDelete = useCallback<OnBeforeDelete<FlowNode, Edge>>(
         async ({ nodes: gone, edges: cut }) => {
+            // Its delete key listens on the whole document: leave a key that was meant for a control elsewhere.
+            if (!deleteAllowed(container.current, document.activeElement)) return false
             const wires = cut.flatMap((e) => wireOf(e) ?? [])
             if (gone.length > 0 || wires.length > 0)
                 useStudio.getState().removeElements(
@@ -119,27 +156,34 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
     )
 
     return (
-        <ReactFlow<FlowNode, Edge>
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={flowNodeTypes}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDragStop={onNodeDragStop}
-            isValidConnection={isValidConnection}
-            onConnect={onConnect}
-            onBeforeDelete={onBeforeDelete}
-            onSelectionChange={onSelectionChange}
-            fitView
-            fitViewOptions={FIT_VIEW_OPTIONS}
-            forceColorMode="dark"
-        >
-            {/* The toolbar (add a node, save as template). */}
-            <Panel position="top-left" />
-            <Background />
-            <Controls showInteractive={false} />
-            <MiniMap position="bottom-right" width={120} height={80} pannable />
-        </ReactFlow>
+        <div ref={container} className="size-full">
+            <ReactFlow<FlowNode, Edge>
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={flowNodeTypes}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onNodeDragStart={onNodeDragStart}
+                onNodeDragStop={onNodeDragStop}
+                isValidConnection={isValidConnection}
+                onConnect={onConnect}
+                onBeforeDelete={onBeforeDelete}
+                onSelectionChange={onSelectionChange}
+                fitView
+                fitViewOptions={FIT_VIEW_OPTIONS}
+                forceColorMode="dark"
+            >
+                {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}
+                <Panel position="top-left">
+                    <AddNode templateId={templateId} container={container} />
+                </Panel>
+                <Panel position="top-right">
+                    <TemplateActions templateId={templateId} graph={graph} />
+                </Panel>
+                <Background />
+                <Controls showInteractive={false} />
+                <MiniMap position="bottom-right" width={120} height={80} pannable />
+            </ReactFlow>
+        </div>
     )
 }

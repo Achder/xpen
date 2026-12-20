@@ -39,7 +39,7 @@ afterEach(() => {
 
 test('the Tool select lists Grid and Import', async () => {
     render(<StudioScreen />)
-    const toolSelect = screen.getByRole('combobox', { name: 'Tool' })
+    const toolSelect = screen.getByRole('combobox', { name: 'Template' })
     expect(toolSelect).toHaveTextContent('Grid')
     await userEvent.click(toolSelect)
     expect(await screen.findByRole('option', { name: 'Grid' })).toBeInTheDocument()
@@ -48,7 +48,7 @@ test('the Tool select lists Grid and Import', async () => {
 
 test('Save SVG is disabled while line art has nothing to export', async () => {
     render(<StudioScreen />)
-    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Template' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Import' }))
     expect(screen.getByRole('button', { name: 'Save SVG…' })).toBeDisabled()
 })
@@ -56,7 +56,7 @@ test('Save SVG is disabled while line art has nothing to export', async () => {
 test('switching to Import hides Mode', async () => {
     render(<StudioScreen />)
     expect(screen.getByRole('radiogroup', { name: 'Mode' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Template' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Import' }))
     expect(screen.queryByRole('radiogroup', { name: 'Mode' })).toBeNull()
     expect(screen.getByRole('radiogroup', { name: 'Frame' })).toBeInTheDocument()

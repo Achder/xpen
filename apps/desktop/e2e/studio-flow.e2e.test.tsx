@@ -83,7 +83,7 @@ test('studio grid and import plots against the simulated plotter', async () => {
 
     // 3. Studio opens on the Grid tool.
     await user.click(screen.getByRole('button', { name: 'Studio' }))
-    expect(screen.getByRole('combobox', { name: 'Tool' })).toHaveTextContent('Grid')
+    expect(screen.getByRole('combobox', { name: 'Template' })).toHaveTextContent('Grid')
 
     // 4. A small grid keeps the job short.
     fireEvent.input(screen.getByRole('slider', { name: 'x - Shapes' }), { target: { value: '10' } })
@@ -100,7 +100,7 @@ test('studio grid and import plots against the simulated plotter', async () => {
     await newJobsDone(client, before, 1)
 
     // 6. Import the 100 mm square at actual size.
-    await user.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await user.click(screen.getByRole('combobox', { name: 'Template' }))
     await user.click(await screen.findByRole('option', { name: 'Import' }))
     const input = document.querySelector<HTMLInputElement>('input[type=file]')
     if (!input) throw new Error('file input not found')
@@ -147,7 +147,7 @@ test('studio Wordy line art and Swirly plot against the simulated plotter', asyn
     await user.click(screen.getByRole('button', { name: 'Studio' }))
 
     // Wordy in Hershey Sans line art.
-    await user.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await user.click(screen.getByRole('combobox', { name: 'Template' }))
     await user.click(await screen.findByRole('option', { name: 'Wordy' }))
     await user.click(screen.getByRole('radio', { name: 'Line art' }))
     await user.click(await screen.findByRole('combobox', { name: 'Line Font' }))
@@ -161,7 +161,7 @@ test('studio Wordy line art and Swirly plot against the simulated plotter', asyn
     expect(first[0].stats?.penDownMm).toBeGreaterThan(0)
 
     // Then Swirly (line art stays selected).
-    await user.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await user.click(screen.getByRole('combobox', { name: 'Template' }))
     await user.click(await screen.findByRole('option', { name: 'Swirly' }))
     await user.click(screen.getByRole('radio', { name: 'Line art' }))
     // Few, small swirls keep the job short: the simulated plotter takes 400 bytes of HPGL per second.

@@ -49,3 +49,11 @@ export function flowEdges(prev: readonly Edge[], graph: Graph): Edge[] {
 export function wireOf(c: { source: string; target: string; targetHandle?: string | null }): Wire | null {
     return c.targetHandle ? { from: c.source, to: c.target, input: c.targetHandle } : null
 }
+
+/**
+ * Whether the delete key may delete: the focus is in the editor or on nothing (the body, after a box selection). The
+ * library listens on the whole document, so a Backspace on a control elsewhere must not delete a selected node.
+ */
+export function deleteAllowed(container: Element | null, active: Element | null): boolean {
+    return active === null || active === document.body || (container !== null && container.contains(active))
+}
