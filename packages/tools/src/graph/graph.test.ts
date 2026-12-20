@@ -107,6 +107,69 @@ describe('sanitizeGraph', () => {
     })
 })
 
+describe('sanitizeGraph with hostile input', () => {
+    const raw = (patch: Record<string, unknown>) => ({ ...G(), ...patch })
+
+    it('refuses a node whose id or type is not a string', () => {
+        for (const bad of [undefined, null, ['a'], 5]) {
+            expect(clean(raw({ nodes: [...G().nodes, { ...node('b'), id: bad }] }))).toBeNull()
+            expect(clean(raw({ nodes: [...G().nodes, { ...node('b'), type: bad }] }))).toBeNull()
+        }
+    })
+
+    it('skips wires with a wrong shape', () => {
+        const wires = [
+            ...G().wires,
+            null,
+            'a',
+            [],
+            { to: 'i', input: 'art' },
+            { from: ['a'], to: 'i', input: 'art' },
+            { from: 'a', to: 'i', input: 5 },
+        ]
+        expect(clean(raw({ wires }))!.wires).toEqual(G().wires)
+    })
+
+    it('treats inherited names as plain names', () => {
+        const g = withNodes([node('constructor'), node('toString')])
+        g.nodes[3].params = { constructor: 1, __proto__: 1, toString: 1, n: 3 }
+        g.wires.push(
+            { from: 'constructor', to: 'toString', input: 'art' },
+            { from: 'a', to: 'i', input: '__proto__' },
+            { from: '__proto__', to: 'i', input: 'art' }
+        )
+        g.exposed = ['constructor.n', 'a.constructor', 'a.__proto__', '__proto__.n', 'toString.toString', 'a.n']
+        const got = clean(g)!
+        expect(got.nodes[3].params).toEqual({ n: 3, seed: 0, tone: '#000000', alpha: 0, multiOnly: false })
+        expect(got.wires).toEqual(G().wires)
+        expect(got.exposed).toEqual(['constructor.n', 'a.n'])
+        expect(clean(withNodes([node('__proto__')]))).toBeNull()
+    })
+
+    it('reads a huge wires array quickly and keeps only valid wires', () => {
+        const wires = Array.from({ length: 100_000 }, (_, k) => ({ from: 'a', to: 'i', input: 'x' + k }))
+        const start = performance.now()
+        const got = clean(raw({ wires: [...wires, ...G().wires] }))!
+        expect(performance.now() - start).toBeLessThan(1000)
+        expect(got.wires).toEqual([])
+        expect(clean(raw({ wires: [...G().wires, ...wires] }))!.wires).toEqual(G().wires)
+    })
+
+    it('refuses more than MAX_NODES nodes before looking at them', () => {
+        expect(clean(raw({ nodes: Array.from({ length: 5000 }, () => 7) }))).toBeNull()
+    })
+
+    it('ignores params and exposed of the wrong type', () => {
+        for (const params of [[1], 'x']) {
+            const g = G()
+            g.nodes[0].params = params as never
+            expect(clean(g)!.nodes[0].params.n).toBe(1)
+        }
+        expect(clean(raw({ exposed: 'a.n' }))!.exposed).toEqual([])
+        expect(clean(raw({ exposed: { 0: 'a.n' } }))!.exposed).toEqual([])
+    })
+})
+
 describe('structureKey', () => {
     it('ignores values, positions and wire order, not node order', () => {
         const a = G()

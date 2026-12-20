@@ -3,6 +3,8 @@ import { getNodeType } from './nodes'
 import type { Graph, GraphNode, GraphStructure, NodeLookup, Wire } from './types'
 
 export const MAX_NODES = 200
+/** Raw wires read from storage; a valid graph has far fewer. */
+const MAX_WIRES = 2000
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 const MAX_LABEL = 40
 
@@ -47,13 +49,19 @@ export function checkStructure(s: GraphStructure, types: NodeLookup): string | n
     }
     // Kahn: nodes left over after removing the ones without open inputs are on or behind a cycle.
     const open = new Map(s.nodes.map((n) => [n.id, 0]))
-    for (const w of s.wires) open.set(w.to, open.get(w.to)! + 1)
+    const next = new Map<string, string[]>()
+    for (const w of s.wires) {
+        open.set(w.to, open.get(w.to)! + 1)
+        next.set(w.from, [...(next.get(w.from) ?? []), w.to])
+    }
     const ready = s.nodes.filter((n) => open.get(n.id) === 0).map((n) => n.id)
     let done = 0
     for (let id = ready.pop(); id !== undefined; id = ready.pop()) {
         done++
-        for (const w of s.wires)
-            if (w.from === id && open.set(w.to, open.get(w.to)! - 1).get(w.to) === 0) ready.push(w.to)
+        for (const to of next.get(id) ?? []) {
+            open.set(to, open.get(to)! - 1)
+            if (open.get(to) === 0) ready.push(to)
+        }
     }
     return done === s.nodes.length ? null : 'The graph has a cycle'
 }
@@ -62,15 +70,22 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved. */
 export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType): Graph | null {
-    if (!isRecord(raw) || !Array.isArray(raw.nodes) || !raw.nodes.every(isRecord)) return null
+    if (!isRecord(raw) || !Array.isArray(raw.nodes) || raw.nodes.length > MAX_NODES || !raw.nodes.every(isRecord)) {
+        return null
+    }
     const nodes = raw.nodes
-    const named = nodes.map((n) => ({ id: String(n.id), type: String(n.type) }))
+    if (!nodes.every((n) => typeof n.id === 'string' && typeof n.type === 'string')) return null
+    const named = nodes.map((n) => ({ id: n.id as string, type: n.type as string }))
     if (checkStructure({ nodes: named, wires: [] }, types) !== null) return null
 
+    // A valid graph has at most one wire per input socket.
+    const sockets = named.reduce((sum, n) => sum + types(n.type)!.inputs.length, 0)
     const wires: Wire[] = []
-    for (const w of Array.isArray(raw.wires) ? raw.wires : []) {
-        if (!isRecord(w)) continue
-        const wire = { from: String(w.from), to: String(w.to), input: String(w.input) }
+    const rawWires = Array.isArray(raw.wires) ? raw.wires.slice(0, MAX_WIRES) : []
+    for (const w of rawWires) {
+        if (wires.length >= sockets) break
+        if (!isRecord(w) || ![w.from, w.to, w.input].every((v) => typeof v === 'string')) continue
+        const wire = { from: w.from as string, to: w.to as string, input: w.input as string }
         if (checkStructure({ nodes: named, wires: [...wires, wire] }, types) === null) wires.push(wire)
     }
 
@@ -86,14 +101,14 @@ export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType): Gr
         return node
     })
 
-    const exposed: string[] = []
+    const exposed = new Set<string>()
     for (const e of Array.isArray(raw.exposed) ? raw.exposed : []) {
-        if (typeof e !== 'string' || exposed.includes(e)) continue
+        if (typeof e !== 'string') continue
         const dot = e.indexOf('.')
         const node = out.find((n) => n.id === e.slice(0, dot))
-        if (dot > 0 && node && Object.hasOwn(types(node.type)!.params, e.slice(dot + 1))) exposed.push(e)
+        if (dot > 0 && node && Object.hasOwn(types(node.type)!.params, e.slice(dot + 1))) exposed.add(e)
     }
-    return { version: 1, nodes: out, wires, exposed }
+    return { version: 1, nodes: out, wires, exposed: [...exposed] }
 }
 
 /** The graph with every `file` and `image` value null: those are never saved. */
