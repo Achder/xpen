@@ -3,7 +3,7 @@ import { modesOf, templates, type Mode } from '@xpen/tools'
 import { Redo2, Undo2 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { currentTool, useStudio, type Layout } from '../../state/studio'
+import { currentMode, currentTool, useStudio, type Layout } from '../../state/studio'
 
 const MODE_LABELS: Record<Mode, string> = { color: 'Color', lineArt: 'Line art' }
 const LAYOUTS: { value: Layout; label: string }[] = [
@@ -59,7 +59,7 @@ function Labelled({ label, children }: { label: string; children: ReactNode }) {
 export function StudioHeader() {
     const templateId = useStudio((s) => s.templateId)
     const tool = useStudio(currentTool)
-    const mode = useStudio((s) => s.mode)
+    const mode = useStudio(currentMode)
     const layout = useStudio((s) => s.layout)
     const canUndo = useStore(useStudio.temporal, (s) => s.pastStates.length > 0)
     const canRedo = useStore(useStudio.temporal, (s) => s.futureStates.length > 0)

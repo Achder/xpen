@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { coreNode, coreTemplate, defineTool, nodeTypes, templates, valuesOf } from '@xpen/tools'
+import { coreNode, coreTemplate, defineTool, nodeTypes, templates, valuesOf, type Graph } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { resetPresetsStore, usePresets } from '../../state/presets'
 import { currentGraph, resetStudioStore, useStudio } from '../../state/studio'
@@ -38,7 +38,7 @@ test('saves, replaces after a confirm, applies and deletes a preset', async () =
 
     await saveAs('Wide')
     expect(names()).toEqual(['Wide'])
-    expect(valuesOf(usePresets.getState().presets.grid[0].graph)).toEqual(saved)
+    expect(valuesOf(usePresets.getState().presets.grid[0].graph as Graph)).toEqual(saved)
 
     await saveAs('wide')
     const replace = await screen.findByRole('alertdialog')
@@ -89,7 +89,7 @@ test('a saved preset holds no file: not in the preset, not in storage', async ()
     render(<TemplateHarness templateId="import" />)
     await saveAs('Mine')
 
-    const graph = usePresets.getState().presets.import[0].graph
+    const graph = usePresets.getState().presets.import[0].graph as Graph
     expect(graph.nodes.find((n) => n.type === 'import')!.params.file).toBeNull()
     expect(valuesOf(graph).fit).toBe('actual')
     await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
@@ -113,7 +113,7 @@ test('a saved preset holds no image: not in the preset, not in storage', async (
         render(<TemplateHarness templateId="photo" />)
         await saveAs('Mine')
 
-        const graph = usePresets.getState().presets.photo[0].graph
+        const graph = usePresets.getState().presets.photo[0].graph as Graph
         expect(graph.nodes.find((n) => n.id === 'core')!.params.image).toBeNull()
         await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
         expect(localStorage.getItem('xpen-presets-2')).not.toContain('secret')

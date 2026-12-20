@@ -1,4 +1,4 @@
-import { getTemplate, valuesOf, withValue } from '@xpen/tools'
+import { getTemplate, valuesOf, withValue, type Graph } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { presetName, resetPresetsStore, usePresets } from './presets'
 
@@ -33,7 +33,7 @@ test('names are sorted, replaced case-insensitively, and removable', () => {
     save('grid', 'b', gridWith(3))
     expect(usePresets.getState().presets.grid.filter((p) => p.name === 'b')).toHaveLength(1)
     expect(names()).toEqual(['a', 'b'])
-    expect(valuesOf(usePresets.getState().presets.grid[1].graph).xShapes).toBe(3)
+    expect(valuesOf(usePresets.getState().presets.grid[1].graph as Graph).xShapes).toBe(3)
     remove('grid', 'a')
     expect(names()).toEqual(['b'])
 })
@@ -70,7 +70,7 @@ test('old presets with flat params load as graphs; presets of unknown tools are 
     expect(presets.swirly[0]).not.toHaveProperty('params')
     expect(presets.swirly[0]).toMatchObject({ name: 'A', savedAt: 'x' })
     // The old value is sanitized onto the graph: 2 is above the max of Stride (1).
-    expect(valuesOf(presets.swirly[0].graph).stride).toBe(1)
+    expect(valuesOf(presets.swirly[0].graph as Graph).stride).toBe(1)
 })
 
 test('a preset with a graph loads as stored', async () => {
@@ -99,4 +99,26 @@ test('when both names hold presets, the presets of the new name win', async () =
     localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { grid: [entry('New')] } }, version: 2 }))
     await usePresets.persist.rehydrate()
     expect(names()).toEqual(['New'])
+})
+
+const USER_ID = 'user:00000000-0000-4000-8000-000000000001'
+
+test('removeAll deletes every preset of a template', () => {
+    const { save, removeAll } = usePresets.getState()
+    save('grid', 'A', gridWith(1))
+    save('grid', 'B', gridWith(2))
+    save('swirly', 'C', getTemplate('swirly')!.graph)
+    removeAll('grid')
+    expect(usePresets.getState().presets).not.toHaveProperty('grid')
+    expect(usePresets.getState().presets.swirly).toHaveLength(1)
+})
+
+test('presets of a user template survive a rehydrate', async () => {
+    usePresets.getState().save(USER_ID, 'Mine', gridWith(4))
+    await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
+    const raw = localStorage.getItem('xpen-presets-2')!
+    resetPresetsStore()
+    localStorage.setItem('xpen-presets-2', raw)
+    await usePresets.persist.rehydrate()
+    expect(usePresets.getState().presets[USER_ID].map((p) => p.name)).toEqual(['Mine'])
 })

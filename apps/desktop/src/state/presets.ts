@@ -5,8 +5,11 @@ import { settingsStorageFrom } from '../lib/storage'
 
 export interface Preset {
     name: string
-    /** Without file or image values. Untrusted after a load: sanitized on apply. */
-    graph: Graph
+    /**
+     * Without file or image values. Untrusted after a load: sanitized on apply, not on load, so that a graph with node
+     * types of a newer build stays stored.
+     */
+    graph: unknown
     /** The offset copies and strength when saved (untrusted: sanitized on apply). Absent in older presets. */
     offset?: unknown
     savedAt: string
@@ -26,6 +29,8 @@ export interface PresetsState {
     /** Replaces a preset of the same name (case-insensitive). */
     save(templateId: string, name: string, graph: Graph, offset?: unknown): void
     remove(templateId: string, name: string): void
+    /** Removes every preset of the template. */
+    removeAll(templateId: string): void
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -48,7 +53,8 @@ function fromStorage(persisted: unknown): Record<string, Preset[]> {
     const raw = isRecord(persisted) && isRecord(persisted.presets) ? persisted.presets : {}
     const out: Record<string, Preset[]> = {}
     for (const [templateId, list] of Object.entries(raw)) {
-        if (!Array.isArray(list)) continue
+        // A stored `__proto__` key would set the prototype of `out`.
+        if (!Array.isArray(list) || templateId === '__proto__') continue
         const presets = list.flatMap((entry) => presetOf(templateId, entry) ?? [])
         if (presets.length > 0) out[templateId] = presets
     }
@@ -82,6 +88,13 @@ export const usePresets = create<PresetsState>()(
                         [templateId]: (s.presets[templateId] ?? []).filter((p) => !same(p.name, name)),
                     },
                 }))
+            },
+            removeAll(templateId) {
+                set((s) => {
+                    const presets = { ...s.presets }
+                    delete presets[templateId]
+                    return { presets }
+                })
             },
         }),
         {

@@ -6,14 +6,17 @@ import {
     getTemplate,
     gridTool,
     importTool,
+    modesOf,
     nodeTypes,
     swirlyTool,
     templates,
     valuesOf,
     type Graph,
+    type Template,
 } from '@xpen/tools'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { currentParams, resetStudioStore, useStudio } from './studio'
+import { currentGraph, currentMode, currentParams, currentTool, resetStudioStore, useStudio } from './studio'
+import { resetTemplatesStore, useTemplates } from './templates'
 
 /** The name of the stored graphs; an older build keeps its own data under `OLD_KEY`. */
 const KEY = 'xpen-studio-2'
@@ -21,6 +24,7 @@ const OLD_KEY = 'xpen-studio'
 
 beforeEach(async () => {
     resetStudioStore()
+    resetTemplatesStore()
     // The reset is written to storage a moment later; wait for it so it does not hide stored data.
     await new Promise((resolve) => setTimeout(resolve))
     localStorage.clear()
@@ -28,6 +32,7 @@ beforeEach(async () => {
 afterEach(() => vi.useRealTimers())
 
 const undo = () => useStudio.temporal.getState().undo()
+const redo = () => useStudio.temporal.getState().redo()
 /** The working graph of a template, and its values. */
 const graph = (id: string) => useStudio.getState().graphs[id]
 const values = (id: string) => valuesOf(graph(id))
@@ -491,4 +496,223 @@ test('when both names hold data, the data of the new name wins', async () => {
     )
     await useStudio.persist.rehydrate()
     expect(useStudio.getState().templateId).toBe('import')
+})
+
+const USER_ID = 'user:00000000-0000-4000-8000-000000000001'
+const OTHER_ID = 'user:00000000-0000-4000-8000-000000000002'
+/** A user template on the Swirly graph. */
+const userTemplate = (id = USER_ID): Template => ({ id, name: 'Mine', graph: getTemplate('swirly')!.graph })
+const node = (templateId: string, id: string) => graph(templateId).nodes.find((n) => n.id === id)
+
+test('selectTemplate of a user template makes its working graph; a second call keeps the edited graph', () => {
+    const s = () => useStudio.getState()
+    const user = userTemplate()
+    s().selectTemplate(user)
+    expect(s().templateId).toBe(USER_ID)
+    expect(graph(USER_ID)).toBe(user.graph)
+    s().setParam(USER_ID, 'stride', 0.9)
+    s().selectTemplate(getTemplate('grid')!)
+    s().selectTemplate(user)
+    expect(values(USER_ID).stride).toBe(0.9)
+})
+
+test('setTemplate selects a saved user template', () => {
+    const saved = useTemplates.getState().save('Saved', getTemplate('swirly')!.graph)!
+    useStudio.getState().setTemplate(saved.id)
+    expect(useStudio.getState().templateId).toBe(saved.id)
+    expect(currentGraph(useStudio.getState())).toEqual(saved.graph)
+})
+
+test('selecting a user template adds no undo step; no undo or redo leaves it without a working graph', () => {
+    const s = () => useStudio.getState()
+    s().setParam('grid', 'xShapes', 20)
+    const user = userTemplate()
+    s().selectTemplate(user)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+    s().addNode(USER_ID, 'swirly', { x: 0, y: 200 })
+    undo()
+    // The first undo removes only the edit.
+    expect(graph(USER_ID)).toBe(user.graph)
+    expect(values('grid').xShapes).toBe(20)
+    undo()
+    expect(values('grid').xShapes).toBe(gridTool.params.xShapes.default)
+    expect(currentGraph(s())).toBe(user.graph)
+    // A template selected now is also kept by the redo steps recorded before it.
+    s().selectTemplate(userTemplate(OTHER_ID))
+    redo()
+    expect(currentGraph(s())).toBeDefined()
+    expect(graph(USER_ID)).toBe(user.graph)
+    redo()
+    expect(currentGraph(s())).toBeDefined()
+    expect(node(USER_ID, 'n1')).toBeDefined()
+    s().selectTemplate(user)
+    expect(node(USER_ID, 'n1')).toBeDefined()
+})
+
+test('addNode then undo removes the node; moves in a gesture are one undo step', () => {
+    vi.useFakeTimers()
+    const s = () => useStudio.getState()
+    s().addNode('grid', 'swirly', { x: 10, y: 20 })
+    expect(node('grid', 'n1')).toMatchObject({ type: 'swirly', x: 10, y: 20 })
+    undo()
+    expect(node('grid', 'n1')).toBeUndefined()
+    s().addNode('grid', 'nope', { x: 0, y: 0 })
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
+
+    const start = node('grid', 'core')!
+    s().beginEdit()
+    for (const x of [100, 200, 300]) {
+        s().moveNodes('grid', [{ id: 'core', x, y: 5 }])
+        vi.advanceTimersByTime(1000)
+    }
+    s().endEdit()
+    expect(node('grid', 'core')).toMatchObject({ x: 300, y: 5 })
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+    undo()
+    expect(node('grid', 'core')).toMatchObject({ x: start.x, y: start.y })
+})
+
+test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
+    const s = () => useStudio.getState()
+    s().setTemplate('swirly')
+    s().addNode('swirly', 'swirly', { x: 0, y: 200 })
+    s().setParam('swirly', 'n1.stride', 0.9)
+    expect(node('swirly', 'n1')!.params.stride).toBe(0.9)
+    expect(node('swirly', 'core')!.params.stride).toBe(swirlyTool.params.stride.default)
+    s().setParam('swirly', 'stride', 0.1)
+    expect(node('swirly', 'core')!.params.stride).toBe(0.1)
+    expect(node('swirly', 'n1')!.params.stride).toBe(0.9)
+})
+
+test('an edit that removes the color mode: the current mode stays one of the tool, after undo and redo too', () => {
+    const s = () => useStudio.getState()
+    const modeOk = () => expect(modesOf(currentTool(s()))).toContain(currentMode(s()))
+    s().setMode('color')
+    expect(currentMode(s())).toBe('color')
+    s().addNode('grid', 'import', { x: 0, y: 200 })
+    s().connect('grid', { from: 'n1', to: 'place', input: 'art' })
+    expect(modesOf(currentTool(s()))).toEqual(['lineArt'])
+    modeOk()
+    undo()
+    modeOk()
+    redo()
+    modeOk()
+})
+
+test('connect replaces the wire into a socket; removeElements never removes the Plot node', () => {
+    const s = () => useStudio.getState()
+    s().addNode('grid', 'import', { x: 0, y: 200 })
+    s().connect('grid', { from: 'n1', to: 'place', input: 'art' })
+    expect(graph('grid').wires.filter((w) => w.to === 'place')).toEqual([{ from: 'n1', to: 'place', input: 'art' }])
+    const steps = useStudio.temporal.getState().pastStates.length
+    s().removeElements('grid', ['plot', 'n1'], [{ from: 'place', to: 'border', input: 'art' }])
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(steps + 1)
+    expect(node('grid', 'plot')).toBeDefined()
+    expect(node('grid', 'n1')).toBeUndefined()
+    expect(graph('grid').wires).toEqual([{ from: 'border', to: 'plot', input: 'art' }])
+    const before = graph('grid')
+    s().removeElements('grid', ['plot'], [])
+    expect(graph('grid')).toBe(before)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(steps + 1)
+})
+
+test('setExposed is one undo step', () => {
+    useStudio.getState().setExposed('grid', ['core.xShapes', 'core.octaves'], false)
+    expect(graph('grid').exposed).not.toContain('core.xShapes')
+    expect(graph('grid').exposed).not.toContain('core.octaves')
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+    undo()
+    expect(graph('grid')).toBe(gridGraph)
+})
+
+test('applyPreset tells the node types this build lacks; a usable graph is applied', () => {
+    const s = () => useStudio.getState()
+    const before = s().graphs
+    const future = { ...gridGraph, nodes: gridGraph.nodes.map((n) => (n.id === 'core' ? { ...n, type: 'future' } : n)) }
+    expect(s().applyPreset('grid', future)).toEqual({ applied: false, missing: ['future'] })
+    expect(s().graphs).toBe(before)
+    expect(s().applyPreset('grid', presetGraph('grid', { xShapes: 7 }))).toEqual({ applied: true })
+    expect(values('grid').xShapes).toBe(7)
+})
+
+test('applyPreset works on the working graph of a user template', () => {
+    const s = () => useStudio.getState()
+    expect(s().applyPreset(USER_ID, gridGraph)).toEqual({ applied: false, missing: [] })
+    s().selectTemplate(userTemplate())
+    expect(s().applyPreset(USER_ID, gridGraph)).toEqual({ applied: true })
+    expect(graph(USER_ID)).toEqual(gridGraph)
+})
+
+test('dropTemplate removes a user template graph and its copies, selects the first template and clears the history', () => {
+    const s = () => useStudio.getState()
+    s().selectTemplate(userTemplate())
+    s().newOffsetCopy(USER_ID, 0)
+    s().addNode(USER_ID, 'swirly', { x: 0, y: 0 })
+    s().dropTemplate('grid')
+    expect(graph('grid')).toBe(gridGraph)
+    s().dropTemplate(USER_ID)
+    expect(s().graphs).not.toHaveProperty(USER_ID)
+    expect(s().offsetCopies).not.toHaveProperty(USER_ID)
+    expect(s().templateId).toBe(templates[0].id)
+    undo()
+    expect(s().graphs).not.toHaveProperty(USER_ID)
+})
+
+test('the editor height is kept inside its range', () => {
+    const s = () => useStudio.getState()
+    expect(s().editorOpen).toBe(false)
+    expect(s().editorHeight).toBe(280)
+    s().setEditorHeight(5000)
+    expect(s().editorHeight).toBe(600)
+    s().setEditorHeight(10)
+    expect(s().editorHeight).toBe(160)
+    s().setEditorHeight(Number.NaN)
+    expect(s().editorHeight).toBe(160)
+    s().setEditorOpen(true)
+    expect(s().editorOpen).toBe(true)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
+})
+
+test('the editor state and user template graphs survive a reload; bad keys and values are dropped', async () => {
+    const s = () => useStudio.getState()
+    s().selectTemplate(userTemplate())
+    s().setParam(USER_ID, 'stride', 0.9)
+    s().setEditorOpen(true)
+    s().setEditorHeight(400)
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!).state.editorHeight).toBe(400))
+    const raw = localStorage.getItem(KEY)!
+    resetStudioStore()
+    localStorage.setItem(KEY, raw)
+    await useStudio.persist.rehydrate()
+    expect(s().editorOpen).toBe(true)
+    expect(s().editorHeight).toBe(400)
+    expect(s().templateId).toBe(USER_ID)
+    expect(values(USER_ID).stride).toBe(0.9)
+
+    const swirly = getTemplate('swirly')!.graph
+    localStorage.setItem(
+        KEY,
+        JSON.stringify({
+            state: {
+                templateId: 'user:x',
+                editorOpen: 'yes',
+                editorHeight: 5000,
+                graphs: { [USER_ID]: swirly, 'user:x': swirly, ['__proto__']: swirly, constructor: swirly },
+            },
+            version: 2,
+        })
+    )
+    await useStudio.persist.rehydrate()
+    expect(s().editorOpen).toBe(false)
+    expect(s().editorHeight).toBe(600)
+    expect(s().templateId).toBe('grid')
+    expect(graph(USER_ID)).toEqual(swirly)
+    expect(Object.keys(s().graphs).filter((id) => id.startsWith('user'))).toEqual([USER_ID])
+    expect(Object.hasOwn(s().graphs, '__proto__')).toBe(false)
+    expect(Object.hasOwn(s().graphs, 'constructor')).toBe(false)
+    expect(Object.getPrototypeOf(s().graphs)).toBe(Object.prototype)
+
+    localStorage.setItem(KEY, JSON.stringify({ state: { editorHeight: 'tall' }, version: 2 }))
+    await useStudio.persist.rehydrate()
+    expect(s().editorHeight).toBe(280)
 })

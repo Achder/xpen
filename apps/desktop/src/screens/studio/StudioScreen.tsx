@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
-import { currentGraph, currentParams, currentTool, useStudio, type OffsetCopy } from '../../state/studio'
+import { currentGraph, currentMode, currentParams, currentTool, useStudio, type OffsetCopy } from '../../state/studio'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
@@ -114,7 +114,7 @@ export function StudioScreen({
     copyRunners = defaultCopyRunners,
 }: { runner?: Pick<PrepareRunner, 'run'>; copyRunners?: Pick<PrepareRunner, 'run'>[] } = {}) {
     const templateId = useStudio((s) => s.templateId)
-    const mode = useStudio((s) => s.mode)
+    const mode = useStudio(currentMode)
     const layout = useStudio((s) => s.layout)
     const graph = useStudio(currentGraph)
     const params = useStudio(currentParams)
