@@ -1,7 +1,7 @@
 import { LINE_ART_STROKE_MM } from '@xpen/vector/line-art-svg'
 import { mapPoints, type Rect } from '@xpen/vector/geometry'
 import type { Paint, Size, Style, VectorTarget } from '@xpen/vector/types'
-import type { CanvasGesture, ParamSchema, ParamValue, ParamValues, Tool } from './define'
+import type { CanvasGesture, ParamSchema, ParamValue, ParamValues } from './define'
 import { defineNode } from './graph/types'
 
 const section = 'Border'
@@ -84,11 +84,7 @@ const borderNodeParams = {
     },
 } satisfies ParamSchema
 
-/** Params every studio tool gets (see `withBorder`). Keys must not clash with a tool's own params. */
-export const borderParams = { ...plotParams, ...borderNodeParams } satisfies ParamSchema
-
-type BorderValues = ParamValues<typeof borderParams>
-type InsetValues = Pick<BorderValues, 'border' | 'borderInset'>
+type InsetValues = Pick<ParamValues<typeof borderNodeParams>, 'border' | 'borderInset'>
 
 /** The inset in use: at most a quarter of the short side, so the art keeps at least half the frame. */
 function insetOf(frame: Size, p: InsetValues): number {
@@ -145,59 +141,6 @@ function offsetTarget(target: VectorTarget, d: number): VectorTarget {
                 style(s)
             ),
         text: (content, x, y, rotation, font, s) => target.text(content, x + d, y + d, rotation, font, style(s)),
-    }
-}
-
-/**
- * The tool with the border params added. When on, the tool draws in the frame shrunk by the inset, and line art and
- * color mode both draw a rectangle on the edge of that inner frame, so the art ends at the border.
- */
-export function withBorder(tool: Tool<any, any>): Tool<any, any> {
-    for (const key of Object.keys(borderParams)) {
-        if (Object.hasOwn(tool.params, key)) throw new Error(`${tool.id}: param "${key}" clashes with the border`)
-    }
-    const { prepare, color, canvas } = tool
-    return {
-        ...tool,
-        params: { ...tool.params, ...borderParams },
-        clipRect: (p, frame) => borderClip(p as BorderValues, frame),
-        // The inner frame depends on the border, so a prepare that reads the frame also reads the border params.
-        prepareDeps:
-            prepare && tool.prepareUsesFrame
-                ? [...(tool.prepareDeps ?? []), 'border', 'borderInset']
-                : tool.prepareDeps,
-        // The tool's gestures live in the inner frame: centers move with the inset.
-        canvas: canvas
-            ? (p, frame, data) => {
-                  const inset = insetOf(frame, p as BorderValues)
-                  return insetGestures(canvas(p, innerFrame(frame, inset), data), inset)
-              }
-            : undefined,
-        prepare: prepare
-            ? (p, ctx) => prepare(p, { frame: innerFrame(ctx.frame, insetOf(ctx.frame, p as BorderValues)) })
-            : undefined,
-        lineArt: (p, ctx, data) => {
-            const inset = insetOf(ctx.frame, p as BorderValues)
-            const b = p as BorderValues
-            const art = tool.lineArt(p, { frame: innerFrame(ctx.frame, inset) }, data)
-            const single = b.penMode === 'single'
-            const penned = single ? art.map((l) => (l.pen === b.pen ? l : { ...l, pen: b.pen })) : art
-            if (!b.border) return penned
-            const moved = mapPoints(penned, (x, y) => [x + inset, y + inset])
-            return [...moved, { pen: single ? b.pen : b.borderPen, points: borderPoints(ctx.frame, inset) }]
-        },
-        color: color
-            ? (target, p, ctx, data) => {
-                  const b = p as BorderValues
-                  const inset = insetOf(ctx.frame, b)
-                  if (!b.border) return color(target, p, ctx, data)
-                  color(offsetTarget(target, inset), p, { frame: innerFrame(ctx.frame, inset) }, data)
-                  target.path([borderPoints(ctx.frame, inset)], false, {
-                      stroke: b.borderColor,
-                      strokeWidth: LINE_ART_STROKE_MM,
-                  })
-              }
-            : undefined,
     }
 }
 

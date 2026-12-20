@@ -58,7 +58,7 @@ test('geometry is the packed frame-local tool output', async () => {
     expect(result.current.error).toBeNull()
     expect(result.current.geometry!.ends.length).toBeGreaterThan(0)
     expect(result.current.geometry).toEqual(expectedGrid(params, frame))
-    expect(result.current.data).toHaveProperty('displacement')
+    expect(result.current.data).toHaveProperty('core.displacement')
 })
 
 test('the last geometry stays while a newer prepare runs', async () => {

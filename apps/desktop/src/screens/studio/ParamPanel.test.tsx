@@ -108,12 +108,9 @@ const layers = {
 }
 
 test('checklist: checked means visible, clicking toggles membership in the hidden list', async () => {
-    const { onChange } = renderPanel(
-        imp,
-        { ...defaultParams(imp.params), hiddenLayers: ['layer-1'] },
-        'lineArt',
-        layers
-    )
+    const { onChange } = renderPanel(imp, { ...defaultParams(imp.params), hiddenLayers: ['layer-1'] }, 'lineArt', {
+        core: layers,
+    })
     const first = screen.getByRole('checkbox', { name: 'Outline (0)' })
     const second = screen.getByRole('checkbox', { name: 'Fill (0)' })
     expect(first).not.toBeChecked()
@@ -125,7 +122,7 @@ test('checklist: checked means visible, clicking toggles membership in the hidde
 })
 
 test('checklist with no options renders nothing', () => {
-    renderPanel(imp, defaultParams(imp.params), 'lineArt', { drawing: null, error: null })
+    renderPanel(imp, defaultParams(imp.params), 'lineArt', { core: { drawing: null, error: null } })
     expect(screen.queryByText('Layers')).toBeNull()
     // Only the shared Border toggle: no layer checkboxes.
     expect(screen.getAllByRole('checkbox')).toEqual([screen.getByRole('checkbox', { name: 'Draw Border' })])

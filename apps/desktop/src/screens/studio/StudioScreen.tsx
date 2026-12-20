@@ -146,8 +146,11 @@ export function StudioScreen({
     const lastTool = useRef(toolId)
     const importFile = toolId === 'import' ? params.file : undefined
     const importDataFile = output.dataParams.file
-    const importLayers = (output.data as { drawing?: { layers: { id: string; key: string }[] } | null } | undefined)
-        ?.drawing?.layers
+    // The prepared data is per graph node: the layers are in the data of the import node.
+    const importNode = tool.structure?.nodes.find((n) => n.type === 'import')
+    const importData = output.data as
+        Record<string, { drawing?: { layers: { id: string; key: string }[] } | null } | undefined> | undefined
+    const importLayers = importNode && importData?.[importNode.id]?.drawing?.layers
     useEffect(() => {
         // The file already in the store when Import is entered counts as handled: its layer pens are the user's.
         if (lastTool.current !== toolId) {

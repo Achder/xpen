@@ -201,9 +201,9 @@ test('an error response rejects with its message and the queue moves on', async 
 test('without a worker factory a worker tool runs inline', async () => {
     const runner = createPrepareRunner(null)
     const values = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
-    const data = (await runner.run(gridTool, values, frame)).data as { displacement: Float32Array }
-    expect(data.displacement).toBeInstanceOf(Float32Array)
-    expect(data.displacement).toHaveLength(2 * 2 * 2)
+    const data = (await runner.run(gridTool, values, frame)).data as { core: { displacement: Float32Array } }
+    expect(data.core.displacement).toBeInstanceOf(Float32Array)
+    expect(data.core.displacement).toHaveLength(2 * 2 * 2)
 })
 
 test('dispose terminates both workers and rejects every pending request', async () => {

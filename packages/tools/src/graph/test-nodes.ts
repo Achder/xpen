@@ -137,7 +137,7 @@ export function graphOf(nodes: [string, string][], wires: [string, string, strin
 
 /**
  * `core` as a compiled chain `core → place → border → plot` (only the `mods` asked for), with the params in the order
- * the wrappers give them: the tool's, the position's, then the pen and border params.
+ * the studio tools have them: the tool's, the position's, then the pen and border params.
  */
 export function chainTool(
     core: Tool<any, any>,

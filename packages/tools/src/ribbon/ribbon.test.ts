@@ -13,8 +13,8 @@ function params(over: Record<string, unknown> = {}) {
 }
 function run(over: Record<string, unknown> = {}) {
     const p = params(over)
-    const data = ribbonTool.prepare!(p, ctx) as Data
-    return { data, lines: ribbonTool.lineArt(p, ctx, data) }
+    const data = ribbonTool.prepare!(p, ctx) as { core: Data }
+    return { data: data.core, lines: ribbonTool.lineArt(p, ctx, data) }
 }
 const length = (xs: number[], ys: number[]) => {
     let s = 0

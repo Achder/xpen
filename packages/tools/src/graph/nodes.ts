@@ -1,5 +1,20 @@
 import { borderNode, plotNode } from '../border'
+import { cityTool } from '../city/city'
+import { displaceTool } from '../displace/displace'
+import { fabricTool } from '../fabric/fabric'
+import { gridTool } from '../grid/grid'
+import { importTool } from '../import/tool'
+import { knotTool } from '../knot/knot'
+import { orbTool } from '../orb/orb'
 import { positionNode } from '../placement'
+import { ribbonTool } from '../ribbon/ribbon'
+import { squaddleTool } from '../squaddle/squaddle'
+import { swirlyTool } from '../swirly/swirly'
+import { textTool } from '../text/text'
+import { twistTool } from '../twist/twist'
+import { wavesTool } from '../waves/waves'
+import { wordyTool } from '../wordy/wordy'
+import { coreNode } from './core'
 import { defineNode, type NodeLookup, type NodeType } from './types'
 
 /** Draws the back art, then the front art over it. */
@@ -16,9 +31,27 @@ export const mergeNode = defineNode({
     lineArt: (_p, _ctx, inputs) => [...inputs.back, ...inputs.front],
 })
 
+/** The studio tools as source nodes: the node type is the tool id. */
+const coreNodes = [
+    gridTool,
+    swirlyTool,
+    squaddleTool,
+    wordyTool,
+    textTool,
+    wavesTool,
+    knotTool,
+    displaceTool,
+    cityTool,
+    fabricTool,
+    orbTool,
+    twistTool,
+    ribbonTool,
+    importTool,
+].map(coreNode)
+
 /** Every node type, by its permanent `type` name. */
 export const nodeTypes = new Map<string, NodeType<any, any>>(
-    [plotNode, borderNode, positionNode, mergeNode].map((t): [string, NodeType<any, any>] => [t.type, t])
+    [plotNode, borderNode, positionNode, mergeNode, ...coreNodes].map((t): [string, NodeType<any, any>] => [t.type, t])
 )
 
 export const getNodeType: NodeLookup = (type) => nodeTypes.get(type)

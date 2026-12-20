@@ -23,9 +23,16 @@ test('transferList collects the buffers of top-level typed arrays once each', ()
     const a = new Float32Array(4)
     const b = new Uint8Array(a.buffer)
     const c = new Float64Array(2)
-    expect(transferList({ a, b, c, n: 1, nested: { d: new Float32Array(1) } })).toEqual([a.buffer, c.buffer])
+    expect(transferList({ a, b, c, n: 1, nested: { deeper: { d: new Float32Array(1) } } })).toEqual([
+        a.buffer,
+        c.buffer,
+    ])
     expect(transferList(null)).toEqual([])
     expect(transferList('x')).toEqual([])
+})
+
+test('transferList also collects the typed arrays of each node in prepared graph data', () => {
+    expect(transferList({ core: { a: new Float64Array(2), n: 1 }, x: null })).toHaveLength(1)
 })
 
 test('the worker answers with the prepared data and its line art, and transfers their buffers', async () => {
@@ -34,15 +41,15 @@ test('the worker answers with the prepared data and its line art, and transfers 
     const calls = await send({ id: 7, toolId: 'grid', params, frame })
     expect(calls).toHaveLength(1)
     const [msg, options] = calls[0] as unknown as [
-        { id: number; ok: boolean; data: { displacement: Float32Array }; geometry: PackedGeometry },
+        { id: number; ok: boolean; data: { core: { displacement: Float32Array } }; geometry: PackedGeometry },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.id).toBe(7)
     expect(msg.ok).toBe(true)
-    expect(msg.data.displacement).toHaveLength(8)
+    expect(msg.data.core.displacement).toHaveLength(8)
     expect(msg.geometry).toEqual(lineArtGeometry(gridTool as AnyTool, params, frame, msg.data))
     expect(msg.geometry.ends.length).toBeGreaterThan(0)
-    expect(options.transfer).toEqual([msg.data.displacement.buffer, ...packedBuffers(msg.geometry)])
+    expect(options.transfer).toEqual([msg.data.core.displacement.buffer, ...packedBuffers(msg.geometry)])
 })
 
 test('a line-art error keeps the prepared data and says what went wrong', async () => {
@@ -52,14 +59,14 @@ test('a line-art error keeps the prepared data and says what went wrong', async 
     })
     const calls = await send({ id: 9, toolId: 'grid', params, frame: { w: 10, h: 10 } })
     const [msg, options] = calls[0] as unknown as [
-        { ok: boolean; data: { displacement: Float32Array }; geometry?: unknown; lineArtError: string },
+        { ok: boolean; data: { core: { displacement: Float32Array } }; geometry?: unknown; lineArtError: string },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
-    expect(msg.data.displacement).toHaveLength(8)
+    expect(msg.data.core.displacement).toHaveLength(8)
     expect(msg.geometry).toBeUndefined()
     expect(msg.lineArtError).toBe('No lines.')
-    expect(options.transfer).toEqual([msg.data.displacement.buffer])
+    expect(options.transfer).toEqual([msg.data.core.displacement.buffer])
 })
 
 test('the worker answers an unknown tool with an error', async () => {
@@ -71,13 +78,13 @@ test('a coarse draft is answered with its data only: the render worker makes its
     const params = defaultParams(gridTool.params)
     const calls = await send({ id: 10, toolId: 'grid', params, frame: { w: 180, h: 267 }, draft: true })
     const [msg, options] = calls[0] as unknown as [
-        { ok: boolean; coarse: boolean; data: { displacement: Float32Array }; geometry?: unknown },
+        { ok: boolean; coarse: boolean; data: { core: { displacement: Float32Array } }; geometry?: unknown },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
     expect(msg.coarse).toBe(true)
     expect(msg.geometry).toBeUndefined()
-    expect(options.transfer).toEqual([msg.data.displacement.buffer])
+    expect(options.transfer).toEqual([msg.data.core.displacement.buffer])
 })
 
 /** An OffscreenCanvas whose 2D context ignores every call and whose bitmaps are plain markers. */
@@ -168,7 +175,7 @@ test('a draw error is answered with its message', async () => {
         throw new Error('Gradient stops are invalid.')
     })
     const calls = await send(
-        renderRequest({ seq: 5, mode: 'color', dataId: 300, data: { displacement: new Float32Array(0) } })
+        renderRequest({ seq: 5, mode: 'color', dataId: 300, data: { core: { displacement: new Float32Array(0) } } })
     )
     expect(calls[0][0]).toEqual({ type: 'error', seq: 5, error: 'Gradient stops are invalid.' })
 })

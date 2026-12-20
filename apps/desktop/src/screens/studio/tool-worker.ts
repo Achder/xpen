@@ -9,13 +9,23 @@ import { lineArtGeometry } from './line-art'
 import type { AnyTool, PrepareRequest, PrepareResponse } from './prepare-runner'
 import { renderFrame, usesGl } from './render-frame'
 
-/** The buffers of the typed arrays at the top level of `data`, each once (they are moved, not copied). */
+const isPlainObject = (v: unknown): v is object =>
+    typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
+
+/**
+ * The buffers of the typed arrays at the top level of `data` and of each plain object in it (the data of each graph
+ * node), each once (they are moved, not copied).
+ */
 export function transferList(data: unknown): ArrayBuffer[] {
     if (typeof data !== 'object' || data === null) return []
     const buffers = new Set<ArrayBuffer>()
-    for (const value of Object.values(data)) {
-        if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer) buffers.add(value.buffer)
+    const add = (values: unknown[]) => {
+        for (const value of values) {
+            if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer) buffers.add(value.buffer)
+        }
     }
+    add(Object.values(data))
+    for (const value of Object.values(data)) if (isPlainObject(value)) add(Object.values(value))
     return [...buffers]
 }
 
