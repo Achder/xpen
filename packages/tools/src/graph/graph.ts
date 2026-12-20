@@ -68,8 +68,11 @@ export function checkStructure(s: GraphStructure, types: NodeLookup): string | n
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved. */
-export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType): Graph | null {
+/**
+ * Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved.
+ * With a `template`, a param that the stored node lacks (a later build added it) is pinned when the template pins it.
+ */
+export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType, template?: Graph): Graph | null {
     if (!isRecord(raw) || !Array.isArray(raw.nodes) || raw.nodes.length > MAX_NODES || !raw.nodes.every(isRecord)) {
         return null
     }
@@ -107,6 +110,17 @@ export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType): Gr
         const dot = e.indexOf('.')
         const node = out.find((n) => n.id === e.slice(0, dot))
         if (dot > 0 && node && Object.hasOwn(types(node.type)!.params, e.slice(dot + 1))) exposed.add(e)
+    }
+    if (template) {
+        const pinned = new Set(template.exposed)
+        out.forEach((node, i) => {
+            if (!template.nodes.some((t) => t.id === node.id && t.type === node.type)) return
+            const stored = isRecord(nodes[i].params) ? nodes[i].params : {}
+            for (const key of Object.keys(types(node.type)!.params)) {
+                const pin = `${node.id}.${key}`
+                if (!Object.hasOwn(stored, key) && pinned.has(pin) && exposed.size < MAX_EXPOSED) exposed.add(pin)
+            }
+        })
     }
     return { version: 1, nodes: out, wires, exposed: [...exposed] }
 }

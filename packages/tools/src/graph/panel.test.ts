@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+import { addNode, setExposed } from './edit'
+import { exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
+import { toolOf } from './values'
+import { getTemplate } from '../templates'
+
+const swirly = () => getTemplate('swirly')!.graph
+/** Swirly plus a second Swirly node `n1`, both with `stride` exposed. */
+const two = () => setExposed(addNode(swirly(), 'swirly', { x: 0, y: 0 }), ['core.stride', 'n1.stride'], true)
+
+describe('nodeName', () => {
+    it('is the type name, numbered from the second node of a type', () => {
+        const g = addNode(swirly(), 'swirly', { x: 0, y: 0 })
+        expect(nodeName(swirly(), 'core')).toBe('Swirly')
+        expect(nodeName(g, 'core')).toBe('Swirly')
+        expect(nodeName(g, 'n1')).toBe('Swirly 2')
+    })
+    it('prefers the label, counts labelled nodes of the type, and returns an unknown id', () => {
+        const g = addNode(swirly(), 'swirly', { x: 0, y: 0 })
+        const labelled = { ...g, nodes: g.nodes.map((n) => (n.id === 'core' ? { ...n, label: 'Rings' } : n)) }
+        expect(nodeName(labelled, 'core')).toBe('Rings')
+        expect(nodeName(labelled, 'n1')).toBe('Swirly 2')
+        expect(nodeName(g, 'nope')).toBe('nope')
+    })
+})
+
+describe('panelSchema', () => {
+    it('shows the exposed params in the order of the tool, as the tool specs', () => {
+        const g = swirly()
+        const schema = panelSchema(g, null)
+        const { params } = toolOf(g)
+        expect(Object.keys(schema)).toEqual(Object.keys(params))
+        for (const key of Object.keys(schema)) expect(schema[key]).toBe(params[key])
+    })
+    it('leaves out a param that is not exposed', () => {
+        const g = setExposed(swirly(), ['core.stride'], false)
+        expect(Object.keys(panelSchema(g, null))).not.toContain('stride')
+    })
+    it('shows all params of the selected node, exposed or not', () => {
+        const g = setExposed(swirly(), swirly().exposed, false)
+        expect(Object.keys(panelSchema(g, null))).toEqual([])
+        const keys = Object.keys(panelSchema(g, 'place'))
+        expect(keys).toHaveLength(4)
+        expect(keys.every((k) => toolOf(g).owners[k].node === 'place')).toBe(true)
+    })
+    it('ignores an unknown selection', () => {
+        expect(panelSchema(swirly(), 'nope')).toEqual(panelSchema(swirly(), null))
+    })
+    it('adds the node name to the section when two nodes of one type show params', () => {
+        const g = two()
+        const schema = panelSchema(g, null)
+        const { params } = toolOf(g)
+        const section = (params.stride as { section?: string }).section ?? 'Parameters'
+        expect((schema.stride as { section?: string }).section).toBe(`${section} · Swirly`)
+        expect((schema['n1.stride'] as { section?: string }).section).toBe(`${section} · Swirly 2`)
+        expect(schema.stride).toEqual({ ...params.stride, section: `${section} · Swirly` })
+        expect(schema.stride).not.toBe(params.stride)
+    })
+    it('keeps the sections when only one of two nodes of a type shows params', () => {
+        const g = setExposed(two(), ['n1.stride'], false)
+        expect(panelSchema(g, null).stride).toBe(toolOf(g).params.stride)
+    })
+})
+
+describe('exposedKey', () => {
+    it('is <node>.<param> of a flat key', () => {
+        const g = two()
+        expect(exposedKey(g, 'stride')).toBe('core.stride')
+        expect(exposedKey(g, 'n1.stride')).toBe('n1.stride')
+        expect(exposedKey(g, 'nope')).toBeNull()
+        expect(exposedKey(g, 'constructor')).toBeNull()
+    })
+})
+
+describe('missingNodeTypes', () => {
+    const raw = (...types: unknown[]) => ({ nodes: types.map((type, i) => ({ id: `n${i}`, type })) })
+    it('is empty for a valid graph and for a non-record', () => {
+        expect(missingNodeTypes(swirly())).toEqual([])
+        expect(missingNodeTypes(null)).toEqual([])
+        expect(missingNodeTypes('x')).toEqual([])
+        expect(missingNodeTypes({ nodes: 3 })).toEqual([])
+    })
+    it('lists unknown types once, cut to 40 characters, at most 5, strings only', () => {
+        expect(missingNodeTypes(raw('plot', 'future', 'future'))).toEqual(['future'])
+        expect(missingNodeTypes(raw('x'.repeat(100)))).toEqual(['x'.repeat(40)])
+        expect(missingNodeTypes(raw(...'abcdefghi'.split('')))).toHaveLength(5)
+        expect(missingNodeTypes(raw(7, null, 'future', undefined))).toEqual(['future'])
+        expect(missingNodeTypes({ nodes: [null, 'x', 4, { type: 'toString' }] })).toEqual(['toString'])
+    })
+})

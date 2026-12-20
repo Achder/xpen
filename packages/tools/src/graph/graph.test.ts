@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { checkStructure, sanitizeGraph, structureKey, structureOf, withoutFiles } from './graph'
 import { graphOf, testTypes } from './test-nodes'
+import { getNodeType } from './nodes'
+import { getTemplate } from '../templates'
 import { defineNode, type Graph, type NodeLookup } from './types'
 
 const G = () =>
@@ -242,5 +244,36 @@ describe('withoutFiles', () => {
         expect(got.nodes[3].params).toEqual({ f: null, im: null, k: false })
         expect(got.nodes[0]).toBe(g.nodes[0])
         expect(got.nodes[2]).toBe(g.nodes[2])
+    })
+})
+
+describe('sanitizeGraph new params', () => {
+    const template = () => structuredClone(getTemplate('swirly')!.graph)
+    /** A graph stored by an older build: `stride` unknown to it. */
+    const old = () => {
+        const raw = structuredClone(template())
+        delete raw.nodes[0].params.stride
+        raw.exposed = raw.exposed.filter((e) => e !== 'core.stride')
+        return raw
+    }
+
+    it('pins a param that the template exposes and the stored node lacks', () => {
+        expect(sanitizeGraph(old(), getNodeType, template())!.exposed).toContain('core.stride')
+        expect(sanitizeGraph(old(), getNodeType)!.exposed).not.toContain('core.stride')
+    })
+    it('leaves a param alone that the stored node has (the user unpinned it)', () => {
+        const raw = old()
+        raw.nodes[0].params.stride = 3
+        expect(sanitizeGraph(raw, getNodeType, template())!.exposed).not.toContain('core.stride')
+    })
+    it('ignores a node whose type differs from the template node', () => {
+        const other = template()
+        other.nodes[0] = { ...other.nodes[0], type: 'border' }
+        expect(sanitizeGraph(old(), getNodeType, other)!.exposed).not.toContain('core.stride')
+    })
+    it('treats params that are not a record as having no keys', () => {
+        const raw = old() as any
+        raw.nodes[0].params = 'x'
+        expect(sanitizeGraph(raw, getNodeType, template())!.exposed).toContain('core.stride')
     })
 })
