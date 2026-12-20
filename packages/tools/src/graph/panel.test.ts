@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addNode, setExposed } from './edit'
 import { exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { toolOf } from './values'
-import { getTemplate } from '../templates'
+import { getTemplate, templates } from '../templates'
 
 const swirly = () => getTemplate('swirly')!.graph
 /** Swirly plus a second Swirly node `n1`, both with `stride` exposed. */
@@ -25,12 +25,13 @@ describe('nodeName', () => {
 })
 
 describe('panelSchema', () => {
-    it('shows the exposed params in the order of the tool, as the tool specs', () => {
-        const g = swirly()
-        const schema = panelSchema(g, null)
-        const { params } = toolOf(g)
-        expect(Object.keys(schema)).toEqual(Object.keys(params))
-        for (const key of Object.keys(schema)) expect(schema[key]).toBe(params[key])
+    it('shows the exposed params of each built-in template in the order of the tool, as the tool specs', () => {
+        for (const { graph: g } of templates) {
+            const schema = panelSchema(g, null)
+            const { params } = toolOf(g)
+            expect(Object.keys(schema)).toEqual(Object.keys(params))
+            for (const key of Object.keys(schema)) expect(schema[key]).toBe(params[key])
+        }
     })
     it('leaves out a param that is not exposed', () => {
         const g = setExposed(swirly(), ['core.stride'], false)
@@ -55,6 +56,21 @@ describe('panelSchema', () => {
         expect((schema['n1.stride'] as { section?: string }).section).toBe(`${section} · Swirly 2`)
         expect(schema.stride).toEqual({ ...params.stride, section: `${section} · Swirly` })
         expect(schema.stride).not.toBe(params.stride)
+    })
+    it('adds the node name to the sections of two source nodes of different types that show params', () => {
+        const g = setExposed(addNode(getTemplate('grid')!.graph, 'swirly', { x: 0, y: 0 }), ['n1.stride'], true)
+        const schema = panelSchema(g, null)
+        const { params, owners } = toolOf(g)
+        const names: Record<string, string> = { core: 'Grid', n1: 'Swirly' }
+        for (const key of Object.keys(schema)) {
+            const section = (params[key] as { section?: string }).section ?? 'Parameters'
+            const name = names[owners[key].node]
+            expect((schema[key] as { section?: string }).section).toBe(name ? `${section} · ${name}` : section)
+        }
+        expect(Object.values(owners).some((o) => o.node === 'n1' && o.key === 'stride')).toBe(true)
+        // The position node is no source: its sections stay.
+        const place = Object.keys(schema).find((k) => owners[k].node === 'place')!
+        expect(schema[place]).toBe(params[place])
     })
     it('keeps the sections when only one of two nodes of a type shows params', () => {
         const g = setExposed(two(), ['n1.stride'], false)

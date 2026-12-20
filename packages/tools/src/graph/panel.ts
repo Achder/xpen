@@ -25,17 +25,24 @@ export function panelSchema(graph: Graph, selected: string | null): ParamSchema 
     const keys = Object.keys(params).filter((flat) =>
         all ? owners[flat].node === selected : exposed.has(`${owners[flat].node}.${owners[flat].key}`)
     )
-    // Nodes of one type that both show params get their name in the section.
-    const shown = new Map<string, string[]>()
+    // A node gets its name in its sections when another node of its type shows params, or when it is a source (no art
+    // input) and another source shows params: sources share sections and labels ("Background", "Bg Angle").
+    const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
+    const isSource = (type: string) => getNodeType(type)?.inputs.every((i) => i.type !== 'art') ?? false
+    const shownOf = new Map<string, Set<string>>()
+    const shownSources = new Set<string>()
     for (const flat of keys) {
-        const node = graph.nodes.find((n) => n.id === owners[flat].node)!
-        shown.set(node.type, [...(shown.get(node.type) ?? []), node.id])
+        const id = owners[flat].node
+        const type = typeOf.get(id)!
+        shownOf.set(type, (shownOf.get(type) ?? new Set()).add(id))
+        if (isSource(type)) shownSources.add(id)
     }
     const out: ParamSchema = {}
     for (const flat of keys) {
         const { node: id } = owners[flat]
-        const type = graph.nodes.find((n) => n.id === id)!.type
-        if (new Set(shown.get(type)).size < 2) {
+        const type = typeOf.get(id)!
+        const named = shownOf.get(type)!.size > 1 || (shownSources.has(id) && shownSources.size > 1)
+        if (!named) {
             out[flat] = params[flat]
         } else {
             const spec = params[flat]
