@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { gridTool, type ParamValue } from '@xpen/tools'
+import { gridTool, valuesOf, withValue, type ParamValue } from '@xpen/tools'
 import type { Size } from '@xpen/vector/types'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ServerInfo } from '../../lib/server'
@@ -17,7 +17,8 @@ const initialSettings = useSettings.getInitialState()
 /** Small grid params keep the inline prepare fast; set before render, so not undoable. */
 function lightGrid() {
     const s = useStudio.getState()
-    useStudio.setState({ params: { ...s.params, grid: { ...s.params.grid, xShapes: 4, yShapes: 4, octaves: 1 } } })
+    const grid = withValue(withValue(withValue(s.graphs.grid, 'xShapes', 4), 'yShapes', 4), 'octaves', 1)
+    useStudio.setState({ graphs: { ...s.graphs, grid } })
     useStudio.temporal.getState().clear()
 }
 
@@ -63,7 +64,7 @@ test('switching to Import hides Mode', async () => {
 })
 
 test('an import error shows as an error note, a hint as plain text', async () => {
-    useStudio.getState().setTool('import')
+    useStudio.getState().setTemplate('import')
     useStudio.getState().setParam('import', 'file', { name: 'logo.png', text: 'x' })
     render(<StudioScreen />)
     const controls = within(screen.getByRole('complementary', { name: 'Controls' }))
@@ -77,10 +78,10 @@ test('an import error shows as an error note, a hint as plain text', async () =>
 test('a new import file matches its stroke layers to pens once, and a removed file clears them', async () => {
     const svg = (stroke: string) =>
         `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="${stroke}"/></svg>`
-    useStudio.getState().setTool('import')
+    useStudio.getState().setTemplate('import')
     useStudio.getState().setParam('import', 'layerPens', { 'layer-9': 4 })
     render(<StudioScreen />)
-    const layerPens = () => useStudio.getState().params.import.layerPens
+    const layerPens = () => valuesOf(useStudio.getState().graphs.import).layerPens
     expect(layerPens()).toEqual({ 'layer-9': 4 })
 
     act(() => useStudio.getState().setParam('import', 'file', { name: 'a.svg', text: svg('#ff0000') }))
@@ -103,10 +104,10 @@ test('switching to Import keeps the layer pens of a file already chosen', async 
         useStudio.getState().setParam('import', 'file', { name: 'a.svg', text })
         useStudio.getState().setParam('import', 'layerPens', { 'layer-1': 7 })
     })
-    act(() => useStudio.getState().setTool('import'))
+    act(() => useStudio.getState().setTemplate('import'))
     await act(async () => {})
     await new Promise((r) => setTimeout(r, 50))
-    expect(useStudio.getState().params.import.layerPens).toEqual({ 'layer-1': 7 })
+    expect(valuesOf(useStudio.getState().graphs.import).layerPens).toEqual({ 'layer-1': 7 })
 })
 
 test('shows the sheet caption and the not-calibrated note', () => {

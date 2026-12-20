@@ -1,10 +1,18 @@
 import {
-    defaultParams,
-    getTool,
+    getNodeType,
+    getTemplate,
+    graphFromValues,
     isImageValue,
     modesOf,
+    sanitizeGraph,
     sanitizeParams,
-    tools,
+    templates,
+    toolOf,
+    valuesOf,
+    withoutFiles,
+    withValue,
+    type CompiledTool,
+    type Graph,
     type ImportFile,
     type Mode,
     type ParamValue,
@@ -15,25 +23,26 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { settingsStorage } from '../lib/storage'
 
 export type Layout = 'reachable' | 'sheet'
-type Params = Record<string, Record<string, ParamValue>>
 
 export interface StudioState {
-    toolId: string
+    templateId: string
     mode: Mode
     layout: Layout
-    /** Per tool id, always sanitized. */
-    params: Params
-    /** Per tool id: its offset copies, at most `MAX_OFFSET_COPIES`; absent = none. Persisted, not undoable. */
+    /** The working graph of each template, by template id; always sanitized. */
+    graphs: Record<string, Graph>
+    /** Per template id: its offset copies, at most `MAX_OFFSET_COPIES`; absent = none. Persisted, not undoable. */
     offsetCopies: Record<string, OffsetCopy[]>
     /** How far the offset copy moves its params, % (see `offsetParams`). Persisted, not undoable. */
     offsetStrength: number
     /** An unknown id is ignored; the mode falls back to the tool's first mode if it lacks the current one. */
-    setTool(id: string): void
+    setTemplate(id: string): void
     /** Ignored if the current tool lacks the mode. */
     setMode(m: Mode): void
     setLayout(l: Layout): void
-    setParam(toolId: string, key: string, value: ParamValue): void
-    resetParams(toolId: string): void
+    /** `key` is a flat param key of the template's tool (`toolOf` its working graph). */
+    setParam(templateId: string, key: string, value: ParamValue): void
+    /** The working graph becomes the template's graph. */
+    resetParams(templateId: string): void
     /** Gives the tool's copy `index` a new random seed (its pens stay); `index` = the count adds a copy, up to the limit. */
     newOffsetCopy(toolId: string, index: number): void
     /** Removes the tool's copy `index`; later copies move up. */
@@ -48,11 +57,11 @@ export interface StudioState {
     /** Clamped to 0–100; a non-finite value is ignored. */
     setOffsetStrength(v: number): void
     /**
-     * One undo step. Missing params take their defaults, unknown keys are dropped, and the tool's file or image (and the
-     * pens of its layers) is kept. With `offset` (untrusted, sanitized) the tool's offset copies and the strength are
-     * replaced too; without it (a preset saved before presets held copies) they stay.
+     * One undo step. The untrusted `graph` is sanitized (unusable: nothing changes) and becomes the working graph, but
+     * each node keeps its file, image and layer pens (from the node of the same id and type). With `offset` (untrusted,
+     * sanitized) the offset copies and the strength are replaced too; without it (an older preset) they stay.
      */
-    applyPreset(toolId: string, values: Record<string, ParamValue>, offset?: unknown): void
+    applyPreset(templateId: string, graph: unknown, offset?: unknown): void
     /** Until endEdit, every setParam is part of one undo step (a drag). A begin inside a gesture continues it. */
     beginEdit(): void
     /** Ends the gesture; a no-op without a begin. */
@@ -104,23 +113,23 @@ export function sanitizeOffset(v: unknown): PresetOffset | null {
     return { copies, strength: Math.min(100, Math.max(0, v.strength)) }
 }
 
-function allDefaults(): Params {
-    return Object.fromEntries(tools.map((t) => [t.id, defaultParams(t.params)]))
+function templateGraphs(): Record<string, Graph> {
+    return Object.fromEntries(templates.map((t) => [t.id, t.graph]))
 }
 
 function initialData() {
     return {
-        toolId: tools[0].id,
+        templateId: templates[0].id,
         mode: DEFAULT_MODE,
         layout: DEFAULT_LAYOUT,
-        params: allDefaults(),
+        graphs: templateGraphs(),
         offsetCopies: {} as Record<string, OffsetCopy[]>,
         offsetStrength: DEFAULT_OFFSET_STRENGTH,
     }
 }
 
-function modeFor(toolId: string, mode: Mode): Mode {
-    const modes = modesOf(getTool(toolId)!)
+function modeFor(graph: Graph, mode: Mode): Mode {
+    const modes = modesOf(toolOf(graph))
     return modes.includes(mode) ? mode : modes[0]
 }
 
@@ -132,51 +141,61 @@ function isImportFile(v: unknown): v is ImportFile {
     return isRecord(v) && typeof v.name === 'string' && typeof v.text === 'string'
 }
 
-/** Params without file or image values (their contents are never persisted; an image is stored as null). */
-function withoutFiles(params: Params): Params {
-    const out: Params = {}
-    for (const [toolId, values] of Object.entries(params)) {
-        const schema = getTool(toolId)?.params ?? {}
-        out[toolId] = Object.fromEntries(
-            Object.entries(values)
-                .filter(([key]) => schema[key]?.kind !== 'file')
-                .map(([key, v]) => [key, schema[key]?.kind === 'image' ? null : v])
-        )
+/** The kinds a preset never holds: the working graph keeps them when a preset is applied. */
+const KEPT_KINDS = new Set(['file', 'image', 'penMap'])
+
+/** `next` with the file, image and layer-pen values of the nodes of `current` with the same id and type. */
+function keepFiles(next: Graph, current: Graph): Graph {
+    return {
+        ...next,
+        nodes: next.nodes.map((node) => {
+            const old = current.nodes.find((n) => n.id === node.id && n.type === node.type)
+            const schema = getNodeType(node.type)?.params ?? {}
+            const kept = Object.keys(schema).filter((k) => KEPT_KINDS.has(schema[k].kind))
+            if (!old || kept.length === 0) return node
+            return { ...node, params: { ...node.params, ...Object.fromEntries(kept.map((k) => [k, old.params[k]])) } }
+        }),
     }
-    return out
 }
 
-/** The values without file or image params, which a preset never holds. */
-export function presetParams(toolId: string, values: Record<string, ParamValue>): Record<string, ParamValue> {
-    const schema = getTool(toolId)?.params ?? {}
-    return Object.fromEntries(
-        Object.entries(values).filter(([key]) => schema[key]?.kind !== 'file' && schema[key]?.kind !== 'image')
-    )
-}
-
-/** Rebuilds the state from untrusted storage: unknown tool → the first tool, every tool's params sanitized. */
+/**
+ * Rebuilds the state from untrusted storage: an unknown template → the first one; each template's stored graph is
+ * sanitized (unusable → the template's graph); old stored flat params (version 1) are put on the template's graph.
+ */
 function fromStorage(persisted: unknown) {
     const p = isRecord(persisted) ? persisted : {}
-    const toolId = typeof p.toolId === 'string' && getTool(p.toolId) ? p.toolId : tools[0].id
+    // Version 1 stored the template id as `toolId`.
+    const stored = [p.templateId, p.toolId].find((id): id is string => typeof id === 'string' && !!getTemplate(id))
+    const templateId = stored ?? templates[0].id
     const mode = p.mode === 'color' || p.mode === 'lineArt' ? p.mode : DEFAULT_MODE
     const layout = p.layout === 'reachable' || p.layout === 'sheet' ? p.layout : DEFAULT_LAYOUT
-    const stored = isRecord(p.params) ? p.params : {}
-    const params = Object.fromEntries(tools.map((t) => [t.id, sanitizeParams(t.params, stored[t.id])]))
+    const storedGraphs = isRecord(p.graphs) ? p.graphs : {}
+    const storedParams = isRecord(p.params) ? p.params : {}
+    const graphs = Object.fromEntries(
+        templates.map((t) => [
+            t.id,
+            storedGraphs[t.id] !== undefined
+                ? (sanitizeGraph(storedGraphs[t.id]) ?? t.graph)
+                : storedParams[t.id] !== undefined
+                  ? graphFromValues(t.graph, storedParams[t.id])
+                  : t.graph,
+        ])
+    )
     const offsetStrength = validStrength(p.offsetStrength)
         ? Math.min(100, Math.max(0, p.offsetStrength))
         : DEFAULT_OFFSET_STRENGTH
     const storedCopies = isRecord(p.offsetCopies) ? p.offsetCopies : {}
     const offsetCopies: Record<string, OffsetCopy[]> = {}
-    for (const t of tools) {
+    for (const t of templates) {
         const copies = sanitizeOffset({ copies: storedCopies[t.id], strength: 0 })?.copies
         if (copies?.length) offsetCopies[t.id] = copies
     }
-    return { toolId, mode: modeFor(toolId, mode), layout, params, offsetCopies, offsetStrength }
+    return { templateId, mode: modeFor(graphs[templateId], mode), layout, graphs, offsetCopies, offsetStrength }
 }
 
 // Undo grouping. setParam flags its own sets; a flagged set within UNDO_MERGE_MS of the previous flagged set, with
 // the undo history unchanged since then (no undo, redo or other step in between), adds no new undo entry, so the
-// entry recorded by the first set of the burst (the pre-burst params) stays the one undo returns to.
+// entry recorded by the first set of the burst (the pre-burst graphs) stays the one undo returns to.
 let paramEdit = false
 let lastEdit: { at: number; top: unknown } | null = null
 // Inside a gesture (beginEdit..endEdit) only the first flagged set is recorded, however far apart the sets are.
@@ -187,19 +206,20 @@ export const useStudio = create<StudioState>()(
         temporal(
             (set, get) => ({
                 ...initialData(),
-                setTool(id) {
-                    if (!getTool(id)) return
-                    set({ toolId: id, mode: modeFor(id, get().mode) })
+                setTemplate(id) {
+                    if (!getTemplate(id)) return
+                    set({ templateId: id, mode: modeFor(get().graphs[id], get().mode) })
                 },
                 setMode(m) {
-                    if (modeFor(get().toolId, m) !== m) return
+                    if (modeFor(currentGraph(get()), m) !== m) return
                     set({ mode: m })
                 },
                 setLayout(l) {
                     set({ layout: l })
                 },
-                setParam(toolId, key, value) {
-                    const spec = getTool(toolId)?.params[key]
+                setParam(templateId, key, value) {
+                    const graph = get().graphs[templateId]
+                    const spec = graph && toolOf(graph).params[key]
                     if (!spec) return
                     const next =
                         spec.kind === 'file'
@@ -211,11 +231,10 @@ export const useStudio = create<StudioState>()(
                                   ? value
                                   : null
                               : sanitizeParams({ [key]: spec }, { [key]: value })[key]
-                    const current = get().params
-                    if (current[toolId][key] === next) return
+                    if (valuesOf(graph)[key] === next) return
                     paramEdit = true
                     try {
-                        set({ params: { ...current, [toolId]: { ...current[toolId], [key]: next } } })
+                        set({ graphs: { ...get().graphs, [templateId]: withValue(graph, key, next) } })
                     } finally {
                         paramEdit = false
                     }
@@ -228,13 +247,13 @@ export const useStudio = create<StudioState>()(
                     gesture = null
                     lastEdit = null
                 },
-                resetParams(toolId) {
-                    const tool = getTool(toolId)
-                    if (!tool) return
-                    set((s) => ({ params: { ...s.params, [toolId]: defaultParams(tool.params) } }))
+                resetParams(templateId) {
+                    const template = getTemplate(templateId)
+                    if (!template) return
+                    set((s) => ({ graphs: { ...s.graphs, [templateId]: template.graph } }))
                 },
                 newOffsetCopy(toolId, index) {
-                    if (!getTool(toolId)) return
+                    if (!getTemplate(toolId)) return
                     const copies = [...(get().offsetCopies[toolId] ?? [])]
                     if (!Number.isInteger(index) || index < 0 || index > copies.length || index >= MAX_OFFSET_COPIES)
                         return
@@ -276,35 +295,24 @@ export const useStudio = create<StudioState>()(
                         return { offsetCopies: { ...s.offsetCopies, [toolId]: next } }
                     })
                 },
-                applyPreset(toolId, values, offset) {
-                    const tool = getTool(toolId)
-                    if (!tool) return
+                applyPreset(templateId, raw, offset) {
+                    const graph = getTemplate(templateId) ? sanitizeGraph(raw) : null
+                    if (!graph) return
                     get().endEdit()
                     const o = offset === undefined ? null : sanitizeOffset(offset)
                     set((s) => {
-                        const copies = o ? { ...s.offsetCopies, [toolId]: o.copies } : s.offsetCopies
-                        if (o && o.copies.length === 0) delete copies[toolId]
-                        const kept = Object.fromEntries(
-                            Object.entries(s.params[toolId]).filter(
-                                ([key]) =>
-                                    tool.params[key]?.kind === 'file' ||
-                                    tool.params[key]?.kind === 'image' ||
-                                    tool.params[key]?.kind === 'penMap'
-                            )
-                        )
+                        const copies = o ? { ...s.offsetCopies, [templateId]: o.copies } : s.offsetCopies
+                        if (o && o.copies.length === 0) delete copies[templateId]
                         return {
-                            params: {
-                                ...s.params,
-                                [toolId]: { ...sanitizeParams(tool.params, presetParams(toolId, values)), ...kept },
-                            },
+                            graphs: { ...s.graphs, [templateId]: keepFiles(graph, s.graphs[templateId]) },
                             ...(o ? { offsetCopies: copies, offsetStrength: o.strength } : {}),
                         }
                     })
                 },
             }),
             {
-                partialize: (s) => ({ params: s.params }),
-                equality: (a, b) => a.params === b.params,
+                partialize: (s) => ({ graphs: s.graphs }),
+                equality: (a, b) => a.graphs === b.graphs,
                 limit: UNDO_LIMIT,
                 handleSet:
                     (handleSet) =>
@@ -331,17 +339,17 @@ export const useStudio = create<StudioState>()(
         ),
         {
             name: 'xpen-studio',
-            version: 1,
+            version: 2,
             storage: createJSONStorage(() => settingsStorage()),
             partialize: (s) => ({
-                toolId: s.toolId,
+                templateId: s.templateId,
                 mode: s.mode,
                 layout: s.layout,
-                params: withoutFiles(s.params),
+                graphs: Object.fromEntries(Object.entries(s.graphs).map(([id, g]) => [id, withoutFiles(g)])),
                 offsetCopies: s.offsetCopies,
                 offsetStrength: s.offsetStrength,
             }),
-            // Any stored shape is sanitized in merge, so older versions need no migration.
+            // Any stored shape (version 1 too) is sanitized and converted in merge, so migrate keeps it as it is.
             migrate: (persisted) => persisted,
             merge: (persisted, current) => ({ ...current, ...fromStorage(persisted) }),
             // Hydration is not an edit: it must not be undoable.
@@ -353,8 +361,18 @@ export const useStudio = create<StudioState>()(
     )
 )
 
+export function currentGraph(s: StudioState): Graph {
+    return s.graphs[s.templateId]
+}
+
+/** The values of the working graph; the same object until a value changes. */
 export function currentParams(s: StudioState): Record<string, ParamValue> {
-    return s.params[s.toolId]
+    return valuesOf(currentGraph(s))
+}
+
+/** The tool of the working graph; the same object for graphs of one structure. */
+export function currentTool(s: StudioState): CompiledTool {
+    return toolOf(currentGraph(s))
 }
 
 /** Test helper: restores the defaults and clears the undo history. */

@@ -1,6 +1,6 @@
 import { ErrorNote } from '@xpen/ui'
 import {
-    getTool,
+    getTemplate,
     visibleParams,
     type CanvasGesture,
     type Handle,
@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
-import { currentParams, useStudio, type OffsetCopy } from '../../state/studio'
+import { currentGraph, currentParams, currentTool, useStudio, type OffsetCopy } from '../../state/studio'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
@@ -113,11 +113,13 @@ export function StudioScreen({
     runner = defaultRunner,
     copyRunners = defaultCopyRunners,
 }: { runner?: Pick<PrepareRunner, 'run'>; copyRunners?: Pick<PrepareRunner, 'run'>[] } = {}) {
-    const toolId = useStudio((s) => s.toolId)
+    const templateId = useStudio((s) => s.templateId)
     const mode = useStudio((s) => s.mode)
     const layout = useStudio((s) => s.layout)
+    const graph = useStudio(currentGraph)
     const params = useStudio(currentParams)
-    const tool = getTool(toolId)!
+    const tool = useStudio(currentTool)
+    const toolName = getTemplate(templateId)!.name
 
     const sheet = useSettings((s) => s.sheet)
     const marginMm = useSettings((s) => s.marginMm)
@@ -142,31 +144,33 @@ export function StudioScreen({
 
     // A newly chosen import file starts with each layer on the pen nearest its color (once, when its data arrives).
     const pens = usePens()
-    const handledFile = useRef<unknown>(toolId === 'import' ? params.file : null)
-    const lastTool = useRef(toolId)
-    const importFile = toolId === 'import' ? params.file : undefined
-    const importDataFile = output.dataParams.file
+    const importNode = tool.structure.nodes.find((n) => n.type === 'import')
+    const fileKey = importNode && tool.flatKey(importNode.id, 'file')
+    const layerPensKey = importNode && tool.flatKey(importNode.id, 'layerPens')
+    const handledFile = useRef<unknown>(fileKey ? params[fileKey] : null)
+    const lastTool = useRef(templateId)
+    const importFile = fileKey ? params[fileKey] : undefined
+    const importDataFile = fileKey ? output.dataParams[fileKey] : undefined
     // The prepared data is per graph node: the layers are in the data of the import node.
-    const importNode = tool.structure?.nodes.find((n) => n.type === 'import')
     const importData = output.data as
         Record<string, { drawing?: { layers: { id: string; key: string }[] } | null } | undefined> | undefined
     const importLayers = importNode && importData?.[importNode.id]?.drawing?.layers
     useEffect(() => {
         // The file already in the store when Import is entered counts as handled: its layer pens are the user's.
-        if (lastTool.current !== toolId) {
-            lastTool.current = toolId
+        if (lastTool.current !== templateId) {
+            lastTool.current = templateId
             handledFile.current = importFile ?? null
             return
         }
-        if (importFile === undefined) return
+        if (importFile === undefined || !layerPensKey) return
         const next = layerPensForFile(handledFile.current, importFile, importDataFile, importLayers, pens)
         if (!next) return
         handledFile.current = next.handled
-        useStudio.getState().setParam('import', 'layerPens', next.layerPens)
-    }, [toolId, importFile, importDataFile, importLayers, pens])
+        useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
+    }, [templateId, layerPensKey, importFile, importDataFile, importLayers, pens])
 
     // The offset copies follow the params: the same nudges (seed) applied to the current values.
-    const offsetCopies = useStudio((s) => s.offsetCopies[s.toolId]) ?? NO_COPIES
+    const offsetCopies = useStudio((s) => s.offsetCopies[s.templateId]) ?? NO_COPIES
     const offsetStrength = useStudio((s) => s.offsetStrength)
     const copy1 = useOffsetCopy(tool, params, frame.rect, copyRunners[0], offsetCopies[0], offsetStrength)
     const copy2 = useOffsetCopy(tool, params, frame.rect, copyRunners[1], offsetCopies[1], offsetStrength)
@@ -249,7 +253,7 @@ export function StudioScreen({
                             handlesKey
                                 ? {
                                       value: params[handlesKey] as Handle[],
-                                      onChange: (h) => useStudio.getState().setParam(toolId, handlesKey, h),
+                                      onChange: (h) => useStudio.getState().setParam(templateId, handlesKey, h),
                                       onEditStart: () => useStudio.getState().beginEdit(),
                                       onEditEnd: () => useStudio.getState().endEdit(),
                                   }
@@ -257,13 +261,13 @@ export function StudioScreen({
                         }
                         gestures={{
                             ...gestures,
-                            onChange: (key, value) => useStudio.getState().setParam(toolId, key, value),
+                            onChange: (key, value) => useStudio.getState().setParam(templateId, key, value),
                             onEditStart: () => useStudio.getState().beginEdit(),
                             onEditEnd: () => useStudio.getState().endEdit(),
                         }}
                         points={{
                             value: points,
-                            onChange: (key, value) => useStudio.getState().setParam(toolId, key, value),
+                            onChange: (key, value) => useStudio.getState().setParam(templateId, key, value),
                             onEditStart: () => useStudio.getState().beginEdit(),
                             onEditEnd: () => useStudio.getState().endEdit(),
                         }}
@@ -291,16 +295,16 @@ export function StudioScreen({
                         )}
                     </div>
                 )}
-                <PresetMenu key={toolId} toolId={toolId} params={params} />
+                <PresetMenu key={templateId} templateId={templateId} graph={graph} />
                 <ParamPanel
                     tool={tool}
                     values={params}
                     mode={mode}
                     data={output.data}
-                    onChange={(key, value) => useStudio.getState().setParam(toolId, key, value)}
+                    onChange={(key, value) => useStudio.getState().setParam(templateId, key, value)}
                     onEditStart={() => useStudio.getState().beginEdit()}
                     onEditEnd={() => useStudio.getState().endEdit()}
-                    onReset={() => useStudio.getState().resetParams(toolId)}
+                    onReset={() => useStudio.getState().resetParams(templateId)}
                 />
                 <OffsetCopyPanel
                     available={canOffset(tool, params)}
@@ -308,20 +312,20 @@ export function StudioScreen({
                     onStrength={(v) => useStudio.getState().setOffsetStrength(v)}
                     pens={pens}
                     copies={copyMaps}
-                    onNew={(i) => useStudio.getState().newOffsetCopy(toolId, i)}
+                    onNew={(i) => useStudio.getState().newOffsetCopy(templateId, i)}
                     onRemove={(i) => {
                         // The pens shown stay: removing a copy does not move the default pens of the others.
-                        useStudio.getState().keepOffsetPens(toolId, copyMaps)
-                        useStudio.getState().removeOffsetCopy(toolId, i)
+                        useStudio.getState().keepOffsetPens(templateId, copyMaps)
+                        useStudio.getState().removeOffsetCopy(templateId, i)
                     }}
                     onPen={(i, from, to) => {
                         // The pens shown stay: picking one pen does not move the default pens of the other copies.
-                        useStudio.getState().keepOffsetPens(toolId, copyMaps)
-                        useStudio.getState().setOffsetPen(toolId, i, from, to)
+                        useStudio.getState().keepOffsetPens(templateId, copyMaps)
+                        useStudio.getState().setOffsetPen(templateId, i, from, to)
                     }}
                 />
                 <PlotPanel
-                    toolName={tool.name}
+                    toolName={toolName}
                     mode={mode}
                     geometry={geometry}
                     frame={frame.rect}
@@ -330,7 +334,7 @@ export function StudioScreen({
                     error={output.error ?? copyErrors[0] ?? null}
                 />
                 <ExportPanel
-                    toolName={tool.name}
+                    toolName={toolName}
                     mode={mode}
                     art={{ ...art, geometry }}
                     sheet={sheet}

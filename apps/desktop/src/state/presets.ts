@@ -1,11 +1,12 @@
-import type { ParamValue } from '@xpen/tools'
+import { getTemplate, graphFromValues, type Graph } from '@xpen/tools'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { settingsStorage } from '../lib/storage'
 
 export interface Preset {
     name: string
-    params: Record<string, ParamValue>
+    /** Without file or image values. Untrusted after a load: sanitized on apply. */
+    graph: Graph
     /** The offset copies and strength when saved (untrusted: sanitized on apply). Absent in older presets. */
     offset?: unknown
     savedAt: string
@@ -20,11 +21,11 @@ export function presetName(input: string): string | null {
 }
 
 export interface PresetsState {
-    /** Per tool id, sorted by name. */
+    /** Per template id, sorted by name. */
     presets: Record<string, Preset[]>
     /** Replaces a preset of the same name (case-insensitive). */
-    save(toolId: string, name: string, params: Record<string, ParamValue>, offset?: unknown): void
-    remove(toolId: string, name: string): void
+    save(templateId: string, name: string, graph: Graph, offset?: unknown): void
+    remove(templateId: string, name: string): void
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -33,12 +34,23 @@ function isRecord(v: unknown): v is Record<string, unknown> {
     return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+/** A stored entry as a preset: one with a graph stays as stored; an old one (flat params) is put on the template's graph. */
+function presetOf(templateId: string, entry: unknown): Preset | null {
+    if (!isRecord(entry) || typeof entry.name !== 'string') return null
+    if (isRecord(entry.graph)) return entry as unknown as Preset
+    const template = getTemplate(templateId)
+    if (!template || !isRecord(entry.params)) return null
+    const { params, ...rest } = entry
+    return { ...rest, graph: graphFromValues(template.graph, params) } as Preset
+}
+
 function fromStorage(persisted: unknown): Record<string, Preset[]> {
     const raw = isRecord(persisted) && isRecord(persisted.presets) ? persisted.presets : {}
     const out: Record<string, Preset[]> = {}
-    for (const [toolId, list] of Object.entries(raw)) {
+    for (const [templateId, list] of Object.entries(raw)) {
         if (!Array.isArray(list)) continue
-        out[toolId] = list.filter((p): p is Preset => isRecord(p) && typeof p.name === 'string' && isRecord(p.params))
+        const presets = list.flatMap((entry) => presetOf(templateId, entry) ?? [])
+        if (presets.length > 0) out[templateId] = presets
     }
     return out
 }
@@ -47,33 +59,38 @@ export const usePresets = create<PresetsState>()(
     persist(
         (set) => ({
             presets: {},
-            save(toolId, name, params, offset) {
+            save(templateId, name, graph, offset) {
                 set((s) => {
-                    const rest = (s.presets[toolId] ?? []).filter((p) => !same(p.name, name))
+                    const rest = (s.presets[templateId] ?? []).filter((p) => !same(p.name, name))
                     const next = [
                         ...rest,
                         {
                             name,
-                            params,
+                            graph,
                             ...(offset === undefined ? {} : { offset }),
                             savedAt: new Date().toISOString(),
                         },
                     ]
                     next.sort((a, b) => a.name.localeCompare(b.name))
-                    return { presets: { ...s.presets, [toolId]: next } }
+                    return { presets: { ...s.presets, [templateId]: next } }
                 })
             },
-            remove(toolId, name) {
+            remove(templateId, name) {
                 set((s) => ({
-                    presets: { ...s.presets, [toolId]: (s.presets[toolId] ?? []).filter((p) => !same(p.name, name)) },
+                    presets: {
+                        ...s.presets,
+                        [templateId]: (s.presets[templateId] ?? []).filter((p) => !same(p.name, name)),
+                    },
                 }))
             },
         }),
         {
             name: 'xpen-presets',
-            version: 1,
+            version: 2,
             storage: createJSONStorage(() => settingsStorage()),
             partialize: (s) => ({ presets: s.presets }),
+            // Any stored shape (version 1 too) is checked and converted in merge, so migrate keeps it as it is.
+            migrate: (persisted) => persisted,
             merge: (persisted, current) => ({ ...current, presets: fromStorage(persisted) }),
         }
     )

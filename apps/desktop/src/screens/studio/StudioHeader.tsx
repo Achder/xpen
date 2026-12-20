@@ -1,16 +1,16 @@
 import { IconButton, Segmented, Select } from '@xpen/ui'
-import { getTool, modesOf, tools, type Mode } from '@xpen/tools'
+import { modesOf, templates, type Mode } from '@xpen/tools'
 import { Redo2, Undo2 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { useStudio, type Layout } from '../../state/studio'
+import { currentTool, useStudio, type Layout } from '../../state/studio'
 
 const MODE_LABELS: Record<Mode, string> = { color: 'Color', lineArt: 'Line art' }
 const LAYOUTS: { value: Layout; label: string }[] = [
     { value: 'reachable', label: 'Reachable' },
     { value: 'sheet', label: 'Sheet' },
 ]
-const TOOL_OPTIONS = tools.map((t) => ({ value: t.id, label: t.name }))
+const TOOL_OPTIONS = templates.map((t) => ({ value: t.id, label: t.name }))
 const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'radio', 'range', 'reset', 'submit'])
 
 // Undo and redo close any open gesture first, so a later edit is not swallowed by it.
@@ -57,12 +57,13 @@ function Labelled({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function StudioHeader() {
-    const toolId = useStudio((s) => s.toolId)
+    const templateId = useStudio((s) => s.templateId)
+    const tool = useStudio(currentTool)
     const mode = useStudio((s) => s.mode)
     const layout = useStudio((s) => s.layout)
     const canUndo = useStore(useStudio.temporal, (s) => s.pastStates.length > 0)
     const canRedo = useStore(useStudio.temporal, (s) => s.futureStates.length > 0)
-    const modes = modesOf(getTool(toolId)!)
+    const modes = modesOf(tool)
     useUndoKeys()
 
     return (
@@ -70,9 +71,9 @@ export function StudioHeader() {
             <div className="w-44">
                 <Select
                     label="Tool"
-                    value={toolId}
+                    value={templateId}
                     options={TOOL_OPTIONS}
-                    onChange={(id) => useStudio.getState().setTool(id)}
+                    onChange={(id) => useStudio.getState().setTemplate(id)}
                 />
             </div>
             {modes.length > 1 && (

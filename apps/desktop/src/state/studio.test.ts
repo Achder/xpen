@@ -1,6 +1,19 @@
-import { defaultParams, defineTool, gridTool, importTool, tools } from '@xpen/tools'
+import {
+    coreNode,
+    coreTemplate,
+    defaultParams,
+    defineTool,
+    getTemplate,
+    gridTool,
+    importTool,
+    nodeTypes,
+    swirlyTool,
+    templates,
+    valuesOf,
+    type Graph,
+} from '@xpen/tools'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { currentParams, presetParams, resetStudioStore, useStudio } from './studio'
+import { currentParams, resetStudioStore, useStudio } from './studio'
 
 const KEY = 'xpen-studio'
 
@@ -11,32 +24,56 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 const undo = () => useStudio.temporal.getState().undo()
+/** The working graph of a template, and its values. */
+const graph = (id: string) => useStudio.getState().graphs[id]
+const values = (id: string) => valuesOf(graph(id))
+/** The template's graph with other (untrusted) values on its core node, as a stored preset may hold. */
+function presetGraph(id: string, core: Record<string, unknown>): unknown {
+    const g = getTemplate(id)!.graph
+    return { ...g, nodes: g.nodes.map((n) => (n.id === 'core' ? { ...n, params: core } : n)) }
+}
+/** Registers a tool as a node type and a template while `run` runs. */
+async function withTemplate(tool: Parameters<typeof coreNode>[0], run: () => void | Promise<void>) {
+    nodeTypes.set(tool.id, coreNode(tool))
+    templates.push(coreTemplate(tool.id, tool.name, tool.id, true))
+    try {
+        resetStudioStore()
+        await run()
+    } finally {
+        templates.splice(
+            templates.findIndex((t) => t.id === tool.id),
+            1
+        )
+        nodeTypes.delete(tool.id)
+        resetStudioStore()
+    }
+}
 
 test('defaults to the grid tool, line art, the reachable layout and grid defaults', () => {
     const s = useStudio.getState()
-    expect(s.toolId).toBe('grid')
+    expect(s.templateId).toBe('grid')
     expect(s.mode).toBe('lineArt')
     expect(s.layout).toBe('reachable')
     expect(currentParams(s)).toEqual(defaultParams(gridTool.params))
-    expect(s.params.import).toEqual(defaultParams(importTool.params))
+    expect(values('import')).toEqual(defaultParams(importTool.params))
 })
 
 test('setMode switches grid to color; import has no color mode', () => {
     useStudio.getState().setMode('color')
     expect(useStudio.getState().mode).toBe('color')
     useStudio.getState().setMode('lineArt')
-    useStudio.getState().setTool('import')
+    useStudio.getState().setTemplate('import')
     useStudio.getState().setMode('color')
     expect(useStudio.getState().mode).toBe('lineArt')
 })
 
-test('setTool to import forces line art; an unknown tool is ignored', () => {
+test('setTemplate to import forces line art; an unknown template is ignored', () => {
     useStudio.getState().setMode('color')
-    useStudio.getState().setTool('import')
-    expect(useStudio.getState().toolId).toBe('import')
+    useStudio.getState().setTemplate('import')
+    expect(useStudio.getState().templateId).toBe('import')
     expect(useStudio.getState().mode).toBe('lineArt')
-    useStudio.getState().setTool('nope')
-    expect(useStudio.getState().toolId).toBe('import')
+    useStudio.getState().setTemplate('nope')
+    expect(useStudio.getState().templateId).toBe('import')
 })
 
 test('setLayout switches the layout', () => {
@@ -46,23 +83,25 @@ test('setLayout switches the layout', () => {
 
 test('setParam sanitizes the value; resetParams restores the defaults', () => {
     useStudio.getState().setParam('grid', 'octaves', 999)
-    expect(useStudio.getState().params.grid.octaves).toBe(16)
+    expect(values('grid').octaves).toBe(16)
     useStudio.getState().setParam('grid', 'xShapes', 'x')
-    expect(useStudio.getState().params.grid.xShapes).toBe(gridTool.params.xShapes.default)
+    expect(values('grid').xShapes).toBe(gridTool.params.xShapes.default)
     useStudio.getState().resetParams('grid')
-    expect(useStudio.getState().params.grid).toEqual(defaultParams(gridTool.params))
+    expect(values('grid')).toEqual(defaultParams(gridTool.params))
 })
 
-test('setParam then undo restores the previous params', () => {
+test('setParam then undo restores the previous graph', () => {
+    const before = graph('grid')
     useStudio.getState().setParam('grid', 'xShapes', 20)
-    expect(useStudio.getState().params.grid.xShapes).toBe(20)
+    expect(values('grid').xShapes).toBe(20)
     undo()
-    expect(useStudio.getState().params.grid.xShapes).toBe(gridTool.params.xShapes.default)
+    expect(values('grid').xShapes).toBe(gridTool.params.xShapes.default)
+    expect(graph('grid')).toBe(before)
 })
 
 test('setParam calls within 400 ms of each other merge into one undo step', () => {
     vi.useFakeTimers()
-    const original = useStudio.getState().params.grid
+    const original = graph('grid')
     useStudio.getState().setParam('grid', 'xShapes', 20)
     vi.advanceTimersByTime(100)
     useStudio.getState().setParam('grid', 'xShapes', 30)
@@ -70,7 +109,7 @@ test('setParam calls within 400 ms of each other merge into one undo step', () =
     useStudio.getState().setParam('grid', 'xShapes', 40)
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
     undo()
-    expect(useStudio.getState().params.grid).toEqual(original)
+    expect(graph('grid')).toBe(original)
 })
 
 test('setParam calls more than 400 ms apart are separate undo steps', () => {
@@ -79,13 +118,13 @@ test('setParam calls more than 400 ms apart are separate undo steps', () => {
     vi.advanceTimersByTime(500)
     useStudio.getState().setParam('grid', 'xShapes', 30)
     undo()
-    expect(useStudio.getState().params.grid.xShapes).toBe(20)
+    expect(values('grid').xShapes).toBe(20)
 })
 
 test('a gesture is one undo step however long it runs', () => {
     vi.useFakeTimers()
     const { setParam, beginEdit, endEdit } = useStudio.getState()
-    const before = useStudio.getState().params.grid.scale
+    const before = values('grid').scale
     expect(before).toBe(0.59)
     beginEdit()
     setParam('grid', 'scale', 1)
@@ -95,9 +134,9 @@ test('a gesture is one undo step however long it runs', () => {
     setParam('grid', 'scale', 1.5)
     endEdit()
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
-    expect(useStudio.getState().params.grid.scale).toBe(1.5)
+    expect(values('grid').scale).toBe(1.5)
     undo()
-    expect(useStudio.getState().params.grid.scale).toBe(0.59)
+    expect(values('grid').scale).toBe(0.59)
 })
 
 test('a gesture with no change records nothing', () => {
@@ -116,7 +155,7 @@ test('two gestures are two undo steps', () => {
     endEdit()
     expect(useStudio.temporal.getState().pastStates).toHaveLength(2)
     undo()
-    expect(useStudio.getState().params.grid.scale).toBe(1)
+    expect(values('grid').scale).toBe(1)
 })
 
 test('a second beginEdit continues the step and endEdit without a begin is a no-op', () => {
@@ -139,8 +178,8 @@ test('a stray endEdit does not split the 400 ms merge of plain setParams', () =>
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
 })
 
-test('tool, mode and layout changes are not undo steps', () => {
-    useStudio.getState().setTool('import')
+test('template, mode and layout changes are not undo steps', () => {
+    useStudio.getState().setTemplate('import')
     useStudio.getState().setLayout('sheet')
     expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
 })
@@ -152,12 +191,12 @@ test('rehydrating corrupt storage sanitizes params and falls back to the first t
     )
     await useStudio.persist.rehydrate()
     const s = useStudio.getState()
-    expect(s.toolId).toBe('grid')
+    expect(s.templateId).toBe('grid')
     expect(s.mode).toBe('lineArt')
     expect(s.layout).toBe('reachable')
-    expect(s.params.grid.xShapes).toBe(gridTool.params.xShapes.default)
-    expect(s.params.grid.octaves).toBe(16)
-    expect(s.params.import).toEqual(defaultParams(importTool.params))
+    expect(values('grid').xShapes).toBe(gridTool.params.xShapes.default)
+    expect(values('grid').octaves).toBe(16)
+    expect(values('import')).toEqual(defaultParams(importTool.params))
     expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
 })
 
@@ -171,19 +210,20 @@ test('rehydrating keeps valid stored values', async () => {
     )
     await useStudio.persist.rehydrate()
     const s = useStudio.getState()
-    expect(s.toolId).toBe('import')
+    expect(s.templateId).toBe('import')
     expect(s.layout).toBe('sheet')
-    expect(s.params.import.fit).toBe('actual')
+    expect(values('import').fit).toBe('actual')
 })
 
 test('a file param is never written to storage', async () => {
     useStudio.getState().setParam('import', 'file', { name: 'secret.svg', text: '<svg>secret</svg>' })
     useStudio.getState().setParam('import', 'fit', 'actual')
-    expect(useStudio.getState().params.import.file).toEqual({ name: 'secret.svg', text: '<svg>secret</svg>' })
+    expect(values('import').file).toEqual({ name: 'secret.svg', text: '<svg>secret</svg>' })
     await vi.waitFor(() => expect(localStorage.getItem(KEY)).toContain('actual'))
     const raw = localStorage.getItem(KEY)!
     expect(raw).not.toContain('secret')
-    expect(JSON.parse(raw).state.params.import).not.toHaveProperty('file')
+    const stored = JSON.parse(raw).state.graphs.import as Graph
+    expect(stored.nodes.find((n) => n.type === 'import')!.params.file).toBeNull()
 })
 
 test('an image param is stored in memory but persisted as null', async () => {
@@ -193,24 +233,20 @@ test('an image param is stored in memory but persisted as null', async () => {
         params: { img: { kind: 'image', label: 'Image' }, n: { kind: 'seed', label: 'S', default: 0.5 } },
         lineArt: () => [],
     })
-    tools.push(fake)
-    try {
-        resetStudioStore()
+    await withTemplate(fake, async () => {
         const image = { id: 'i', name: 'secret.png', width: 1, height: 1, pixels: new Uint8ClampedArray(4) }
         useStudio.getState().setParam('imgtool', 'img', image)
         useStudio.getState().setParam('imgtool', 'n', 0.25)
-        expect(useStudio.getState().params.imgtool.img).toBe(image)
+        expect(values('imgtool').img).toBe(image)
         useStudio.getState().setParam('imgtool', 'img', { id: 'bad' } as never)
-        expect(useStudio.getState().params.imgtool.img).toBeNull()
+        expect(values('imgtool').img).toBeNull()
         useStudio.getState().setParam('imgtool', 'img', image)
         await vi.waitFor(() => expect(localStorage.getItem(KEY)).toContain('0.25'))
         const raw = localStorage.getItem(KEY)!
         expect(raw).not.toContain('secret')
-        expect(JSON.parse(raw).state.params.imgtool.img).toBeNull()
-    } finally {
-        tools.splice(tools.indexOf(fake), 1)
-        resetStudioStore()
-    }
+        const stored = JSON.parse(raw).state.graphs.imgtool as Graph
+        expect(stored.nodes.find((n) => n.id === 'core')!.params.img).toBeNull()
+    })
 })
 
 // a tool with an image param, registered only for the tests that need one
@@ -226,39 +262,26 @@ const photoTool = defineTool({
 })
 
 function withPhotoTool(run: () => void) {
-    tools.push(photoTool)
-    try {
-        resetStudioStore()
-        run()
-    } finally {
-        tools.splice(tools.indexOf(photoTool), 1)
-        resetStudioStore()
-    }
+    return withTemplate(photoTool, run)
 }
 
-test('presetParams drops image and file params', () => {
-    withPhotoTool(() => {
-        expect(presetParams('photo', { image: null, brightness: 0.5 })).toEqual({ brightness: 0.5 })
-        expect(presetParams('import', { file: null, fit: 'actual' })).toEqual({ fit: 'actual' })
-    })
-})
-
-test('applyPreset clamps, defaults the rest, keeps the image, drops unknown keys, and is one undo step', () => {
-    withPhotoTool(() => {
+test('applyPreset clamps, defaults the rest, keeps the image, drops unknown keys, and is one undo step', async () => {
+    await withPhotoTool(() => {
         const image = { id: 'i', name: 'i.png', width: 1, height: 1, pixels: new Uint8ClampedArray(4) }
         useStudio.getState().setParam('photo', 'image', image)
         useStudio.getState().setParam('photo', 'gamma', 2)
         useStudio.temporal.getState().clear()
-        const before = useStudio.getState().params.photo
-        useStudio.getState().applyPreset('photo', { brightness: 99, nope: 1, image: null })
-        const after = useStudio.getState().params.photo
-        const defaults = defaultParams(photoTool.params)
+        const before = graph('photo')
+        useStudio.getState().applyPreset('photo', presetGraph('photo', { brightness: 99, nope: 1, image: null }))
+        const after = values('photo')
+        const defaults = valuesOf(getTemplate('photo')!.graph)
         expect(after.brightness).toBe(1)
         expect(after.image).toBe(image)
         expect(after).not.toHaveProperty('nope')
         expect({ ...after, brightness: 0, image: null }).toEqual({ ...defaults, brightness: 0, image: null })
+        expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
         undo()
-        expect(useStudio.getState().params.photo).toBe(before)
+        expect(graph('photo')).toBe(before)
     })
 })
 
@@ -266,8 +289,8 @@ test('applyPreset on Import keeps the file and its layer pens', () => {
     const file = { name: 'a.svg', text: '<svg/>' }
     useStudio.getState().setParam('import', 'file', file as never)
     useStudio.getState().setParam('import', 'layerPens', { a: 3 })
-    useStudio.getState().applyPreset('import', { layerPens: { a: 5 }, fit: 'actual' })
-    const after = useStudio.getState().params.import
+    useStudio.getState().applyPreset('import', presetGraph('import', { layerPens: { a: 5 }, fit: 'actual' }))
+    const after = values('import')
     expect(after.file).toBe(file)
     expect(after.layerPens).toEqual({ a: 3 })
     expect(after.fit).toBe('actual')
@@ -311,37 +334,35 @@ test('keepOffsetPens stores the shown pens as chosen, keeps earlier choices and 
     expect(s().offsetCopies.import).toBeUndefined()
 })
 
+const gridGraph = getTemplate('grid')!.graph
+
 test('applyPreset: no offset keeps the copies; an offset with none removes them; bad entries are dropped', () => {
     const s = () => useStudio.getState()
     s().newOffsetCopy('grid', 0)
     const before = s().offsetCopies.grid
-    s().applyPreset('grid', {})
+    s().applyPreset('grid', gridGraph)
     expect(s().offsetCopies.grid).toBe(before)
-    s().applyPreset('grid', {}, { copies: [], strength: 30 })
+    s().applyPreset('grid', gridGraph, { copies: [], strength: 30 })
     expect(s().offsetCopies.grid).toBeUndefined()
     expect(s().offsetStrength).toBe(30)
-    s().applyPreset(
-        'grid',
-        {},
-        {
-            copies: [
-                { seed: 0.5, pens: { 1: 3, 9: 2, 2: 'x', 4: 0 } },
-                { seed: 2, pens: {} },
-                'junk',
-                { seed: 0.1, pens: null },
-                { seed: 0.2, pens: {} },
-                { seed: 0.3, pens: {} },
-            ],
-            strength: 500,
-        }
-    )
+    s().applyPreset('grid', gridGraph, {
+        copies: [
+            { seed: 0.5, pens: { 1: 3, 9: 2, 2: 'x', 4: 0 } },
+            { seed: 2, pens: {} },
+            'junk',
+            { seed: 0.1, pens: null },
+            { seed: 0.2, pens: {} },
+            { seed: 0.3, pens: {} },
+        ],
+        strength: 500,
+    })
     expect(s().offsetCopies.grid).toEqual([
         { seed: 0.5, pens: { 1: 3 } },
         { seed: 0.1, pens: {} },
         { seed: 0.2, pens: {} },
     ])
     expect(s().offsetStrength).toBe(100)
-    s().applyPreset('grid', {}, { copies: 'no', strength: 20 }) // unusable: copies and strength stay
+    s().applyPreset('grid', gridGraph, { copies: 'no', strength: 20 }) // unusable: copies and strength stay
     expect(s().offsetCopies.grid).toHaveLength(3)
     expect(s().offsetStrength).toBe(100)
 })
@@ -373,4 +394,76 @@ test('offset copies survive a reload; bad stored copies and unknown tools are dr
     await useStudio.persist.rehydrate()
     expect(useStudio.getState().offsetCopies).toEqual({ grid: [{ seed: 0.4, pens: { 2: 3 } }] })
     expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
+})
+
+test('old stored flat params load as graphs: clamped, unknown keys dropped, offset copies kept', async () => {
+    localStorage.setItem(
+        KEY,
+        JSON.stringify({
+            state: {
+                toolId: 'swirly',
+                params: { swirly: { stride: 999, nope: 1 } },
+                offsetCopies: { swirly: [{ seed: 0.5, pens: {} }] },
+            },
+            version: 1,
+        })
+    )
+    await useStudio.persist.rehydrate()
+    const s = useStudio.getState()
+    expect(s.templateId).toBe('swirly')
+    const p = currentParams(s)
+    const stride = swirlyTool.params.stride as { max: number }
+    expect(p.stride).toBe(stride.max)
+    expect(p).not.toHaveProperty('nope')
+    expect({ ...p, stride: 0 }).toEqual({ ...defaultParams(swirlyTool.params), stride: 0 })
+    expect(values('grid')).toEqual(defaultParams(gridTool.params))
+    expect(s.offsetCopies).toEqual({ swirly: [{ seed: 0.5, pens: {} }] })
+})
+
+test('a stored graph that cannot be used loads as the template graph; the others load', async () => {
+    const swirly = getTemplate('swirly')!.graph
+    const bad = { ...swirly, nodes: swirly.nodes.map((n, i) => (i === 0 ? { ...n, type: 'nope' } : n)) }
+    localStorage.setItem(
+        KEY,
+        JSON.stringify({
+            state: { templateId: 'swirly', graphs: { swirly: bad, grid: presetGraph('grid', { xShapes: 7 }) } },
+            version: 2,
+        })
+    )
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().templateId).toBe('swirly')
+    expect(graph('swirly')).toEqual(swirly)
+    expect(values('grid').xShapes).toBe(7)
+    expect(values('import')).toEqual(defaultParams(importTool.params))
+})
+
+test('a stored graph round trip keeps the values', async () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().setParam('swirly', 'stride', 0.7)
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!).state.templateId).toBe('swirly'))
+    const before = currentParams(useStudio.getState())
+    const raw = localStorage.getItem(KEY)!
+    resetStudioStore()
+    localStorage.setItem(KEY, raw)
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().templateId).toBe('swirly')
+    expect(currentParams(useStudio.getState())).toEqual(before)
+    expect(currentParams(useStudio.getState()).stride).toBe(0.7)
+})
+
+test('applyPreset with a graph that cannot be used changes nothing and adds no undo step', () => {
+    const before = useStudio.getState().graphs
+    const g = getTemplate('grid')!.graph
+    useStudio.getState().applyPreset('grid', { ...g, nodes: g.nodes.map((n) => ({ ...n, type: 'nope' })) })
+    useStudio.getState().applyPreset('grid', null)
+    expect(useStudio.getState().graphs).toBe(before)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(0)
+})
+
+test('currentParams is the same object until a value changes', () => {
+    const a = currentParams(useStudio.getState())
+    useStudio.getState().setLayout('sheet')
+    expect(currentParams(useStudio.getState())).toBe(a)
+    useStudio.getState().setParam('grid', 'xShapes', 5)
+    expect(currentParams(useStudio.getState())).not.toBe(a)
 })

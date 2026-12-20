@@ -1,13 +1,14 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { valuesOf } from '@xpen/tools'
 import { beforeEach, expect, test } from 'vitest'
 import { resetPresetsStore, usePresets } from '../../state/presets'
-import { currentParams, resetStudioStore, useStudio } from '../../state/studio'
+import { currentGraph, resetStudioStore, useStudio } from '../../state/studio'
 import { PresetMenu } from './PresetMenu'
 
 function Harness() {
-    const params = useStudio(currentParams)
-    return <PresetMenu toolId="grid" params={params} />
+    const graph = useStudio(currentGraph)
+    return <PresetMenu templateId="grid" graph={graph} />
 }
 
 beforeEach(() => {
@@ -26,12 +27,12 @@ async function saveAs(name: string) {
 
 test('saves, replaces after a confirm, applies and deletes a preset', async () => {
     useStudio.getState().setParam('grid', 'xShapes', 12)
-    const saved = useStudio.getState().params.grid
+    const saved = valuesOf(useStudio.getState().graphs.grid)
     render(<Harness />)
 
     await saveAs('Wide')
     expect(names()).toEqual(['Wide'])
-    expect(usePresets.getState().presets.grid[0].params).toEqual(saved)
+    expect(valuesOf(usePresets.getState().presets.grid[0].graph)).toEqual(saved)
 
     await saveAs('wide')
     const replace = await screen.findByRole('alertdialog')
@@ -42,7 +43,7 @@ test('saves, replaces after a confirm, applies and deletes a preset', async () =
     useStudio.getState().setParam('grid', 'xShapes', 30)
     await userEvent.click(screen.getByRole('combobox', { name: 'Preset' }))
     await userEvent.click(await screen.findByRole('option', { name: 'wide' }))
-    expect(useStudio.getState().params.grid).toEqual(saved)
+    expect(valuesOf(useStudio.getState().graphs.grid)).toEqual(saved)
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
     const del = await screen.findByRole('alertdialog')

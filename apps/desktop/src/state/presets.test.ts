@@ -1,5 +1,9 @@
+import { getTemplate, valuesOf, withValue } from '@xpen/tools'
 import { beforeEach, expect, test } from 'vitest'
 import { presetName, resetPresetsStore, usePresets } from './presets'
+
+const grid = getTemplate('grid')!.graph
+const gridWith = (xShapes: number) => withValue(grid, 'xShapes', xShapes)
 
 beforeEach(() => {
     localStorage.clear()
@@ -21,13 +25,13 @@ test('presetName rejects empty and over-long names', () => {
 
 test('names are sorted, replaced case-insensitively, and removable', () => {
     const { save, remove } = usePresets.getState()
-    save('grid', 'B', { a: 1 })
-    save('grid', 'a', { a: 2 })
+    save('grid', 'B', gridWith(1))
+    save('grid', 'a', gridWith(2))
     expect(names()).toEqual(['a', 'B'])
-    save('grid', 'b', { a: 3 })
+    save('grid', 'b', gridWith(3))
     expect(usePresets.getState().presets.grid.filter((p) => p.name === 'b')).toHaveLength(1)
     expect(names()).toEqual(['a', 'b'])
-    expect(usePresets.getState().presets.grid[1].params).toEqual({ a: 3 })
+    expect(valuesOf(usePresets.getState().presets.grid[1].graph).xShapes).toBe(3)
     remove('grid', 'a')
     expect(names()).toEqual(['b'])
 })
@@ -41,5 +45,35 @@ test('hydrating keeps only well-formed entries', async () => {
         })
     )
     await usePresets.persist.rehydrate()
-    expect(usePresets.getState().presets).toEqual({ grid: [{ name: 'ok', params: {} }] })
+    expect(usePresets.getState().presets).toEqual({ grid: [{ name: 'ok', graph: grid }] })
+})
+
+test('old presets with flat params load as graphs; presets of unknown tools are dropped', async () => {
+    localStorage.setItem(
+        'xpen-presets',
+        JSON.stringify({
+            state: {
+                presets: {
+                    swirly: [{ name: 'A', params: { stride: 2 }, savedAt: 'x' }],
+                    gone: [{ name: 'B', params: {}, savedAt: 'x' }],
+                },
+            },
+            version: 1,
+        })
+    )
+    await usePresets.persist.rehydrate()
+    const { presets } = usePresets.getState()
+    expect(presets).not.toHaveProperty('gone')
+    expect(presets.swirly).toHaveLength(1)
+    expect(presets.swirly[0]).not.toHaveProperty('params')
+    expect(presets.swirly[0]).toMatchObject({ name: 'A', savedAt: 'x' })
+    // The old value is sanitized onto the graph: 2 is above the max of Stride (1).
+    expect(valuesOf(presets.swirly[0].graph).stride).toBe(1)
+})
+
+test('a preset with a graph loads as stored', async () => {
+    const entry = { name: 'C', graph: { nodes: 'not checked here' }, offset: { copies: [] }, savedAt: 'x' }
+    localStorage.setItem('xpen-presets', JSON.stringify({ state: { presets: { grid: [entry] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    expect(usePresets.getState().presets).toEqual({ grid: [entry] })
 })
