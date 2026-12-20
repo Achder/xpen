@@ -1,6 +1,6 @@
-import { IconButton, Segmented, Select } from '@xpen/ui'
+import { IconButton, Segmented, Select, cn } from '@xpen/ui'
 import { modesOf, templates, type Mode } from '@xpen/tools'
-import { Redo2, Undo2 } from 'lucide-react'
+import { Redo2, Undo2, Workflow } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { currentMode, currentTool, useStudio, type Layout } from '../../state/studio'
@@ -63,6 +63,7 @@ export function StudioHeader() {
     const layout = useStudio((s) => s.layout)
     const canUndo = useStore(useStudio.temporal, (s) => s.pastStates.length > 0)
     const canRedo = useStore(useStudio.temporal, (s) => s.futureStates.length > 0)
+    const editorOpen = useStudio((s) => s.editorOpen)
     const modes = modesOf(tool)
     useUndoKeys()
 
@@ -95,6 +96,13 @@ export function StudioHeader() {
                 />
             </Labelled>
             <div className="ml-auto flex items-center gap-1 pb-0.5">
+                <IconButton
+                    label="Nodes"
+                    aria-pressed={editorOpen}
+                    icon={<Workflow aria-hidden="true" className="size-4" />}
+                    onClick={() => useStudio.getState().setEditorOpen(!editorOpen)}
+                    className={cn(editorOpen && 'text-accent')}
+                />
                 <IconButton
                     label="Undo"
                     icon={<Undo2 aria-hidden="true" className="size-4" />}

@@ -17,17 +17,27 @@ import { reachablePolygon, type Matrix } from '@xpen/plot'
 import { EMPTY_GEOMETRY } from '@xpen/vector/packed'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { Rect } from '@xpen/vector/geometry'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
-import { currentGraph, currentMode, currentParams, currentTool, useStudio, type OffsetCopy } from '../../state/studio'
+import {
+    currentGraph,
+    currentMode,
+    currentParams,
+    currentTool,
+    EDITOR_MAX_HEIGHT,
+    EDITOR_MIN_HEIGHT,
+    useStudio,
+    type OffsetCopy,
+} from '../../state/studio'
 import { findTemplate, useTemplates } from '../../state/templates'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
 import { layerPensForFile } from './match-pens'
 import { OffsetCopyPanel } from './OffsetCopyPanel'
+import { SplitHandle } from './nodes/SplitHandle'
 import { ParamPanel } from './ParamPanel'
 import { PlotPanel } from './PlotPanel'
 import { PresetMenu } from './PresetMenu'
@@ -50,6 +60,8 @@ const defaultCopyRunners = [
     createPrepareRunner(createToolWorker),
 ]
 const NO_COPIES: OffsetCopy[] = []
+// The node editor and its library load only when the editor is first opened.
+const NodeEditor = lazy(() => import('./nodes/NodeEditor'))
 
 /**
  * One offset copy's line art: `geometry` is the last one (it stays on screen while a draft is computed), `finished`
@@ -127,6 +139,8 @@ export function StudioScreen({
     const templateId = useStudio((s) => s.templateId)
     const mode = useStudio(currentMode)
     const layout = useStudio((s) => s.layout)
+    const editorOpen = useStudio((s) => s.editorOpen)
+    const editorHeight = useStudio((s) => s.editorHeight)
     const graph = useStudio(currentGraph)
     const params = useStudio(currentParams)
     const tool = useStudio(currentTool)
@@ -311,6 +325,32 @@ export function StudioScreen({
                         }}
                     />
                 </div>
+                {editorOpen && (
+                    <>
+                        <SplitHandle
+                            height={editorHeight}
+                            min={EDITOR_MIN_HEIGHT}
+                            max={EDITOR_MAX_HEIGHT}
+                            onChange={(h) => useStudio.getState().setEditorHeight(h)}
+                        />
+                        {/* The canvas keeps at least 30% of the height. */}
+                        <section
+                            aria-label="Nodes"
+                            className="max-h-[70%] shrink-0 overflow-hidden rounded-sm border border-line"
+                            style={{ height: editorHeight }}
+                        >
+                            <Suspense fallback={null}>
+                                <NodeEditor
+                                    key={templateId}
+                                    templateId={templateId}
+                                    graph={graph}
+                                    selected={selectedNode}
+                                    onSelect={setSelected}
+                                />
+                            </Suspense>
+                        </section>
+                    </>
+                )}
             </section>
             <aside
                 aria-label="Controls"

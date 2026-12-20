@@ -22,6 +22,7 @@
         "@xpen/tools": "workspace:*",
         "@xpen/ui": "workspace:*",
         "@xpen/vector": "workspace:*",
+        "@xyflow/react": "13.1.0",
         "lucide-react": "^1.74.0",
         "motion": "^14.14.0",
         "react": "^19.3.1",

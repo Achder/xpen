@@ -17,3 +17,14 @@ test('Undo closes an open gesture so the next edit is recorded', async () => {
     useStudio.getState().setParam('grid', 'scale', 1.5)
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
 })
+
+test('Nodes shows and hides the node editor', async () => {
+    render(<StudioHeader />)
+    const button = screen.getByRole('button', { name: 'Nodes' })
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(button)
+    expect(useStudio.getState().editorOpen).toBe(true)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(button)
+    expect(useStudio.getState().editorOpen).toBe(false)
+})

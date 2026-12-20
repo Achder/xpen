@@ -1,0 +1,51 @@
+import { getNodeType, nodeName, type Graph, type NodeInput, type Wire } from '@xpen/tools'
+import type { Edge, Node } from '@xyflow/react'
+
+/** A graph node as the library shows it: its name and sockets, no params. */
+export type FlowNode = Node<{ name: string; inputs: readonly NodeInput[]; hasOutput: boolean }, 'graph'>
+
+const NO_INPUTS: readonly NodeInput[] = []
+
+export const edgeId = (w: Wire) => `${w.from}>${w.to}.${w.input}`
+
+/**
+ * The library nodes for a graph. A node of `prev` with the same id keeps its view state (selected, measured); a node
+ * that is dragged keeps its position. A node of `prev` where nothing changed stays the same object.
+ */
+export function flowNodes(prev: readonly FlowNode[], graph: Graph): FlowNode[] {
+    const before = new Map(prev.map((n) => [n.id, n]))
+    return graph.nodes.map((n) => {
+        const type = getNodeType(n.type)
+        const name = nodeName(graph, n.id)
+        const inputs = type?.inputs ?? NO_INPUTS
+        const hasOutput = !!type && type.output !== null
+        const p = before.get(n.id)
+        const position = p?.dragging ? p.position : { x: n.x, y: n.y }
+        if (
+            p &&
+            p.position.x === position.x &&
+            p.position.y === position.y &&
+            p.data.name === name &&
+            p.data.inputs === inputs &&
+            p.data.hasOutput === hasOutput
+        )
+            return p
+        // Only the Plot node (no output) cannot be deleted; a node of an unknown type can.
+        const deletable = type?.output !== null
+        return { ...p, id: n.id, type: 'graph', position, data: { name, inputs, hasOutput }, deletable }
+    })
+}
+
+/** The library edges for a graph. An edge of `prev` with the same id (the same wire) stays, with its selection. */
+export function flowEdges(prev: readonly Edge[], graph: Graph): Edge[] {
+    const before = new Map(prev.map((e) => [e.id, e]))
+    return graph.wires.map((w) => {
+        const id = edgeId(w)
+        return before.get(id) ?? { id, source: w.from, target: w.to, targetHandle: w.input }
+    })
+}
+
+/** The wire of a library connection; null when it has no target handle. */
+export function wireOf(c: { source: string; target: string; targetHandle?: string | null }): Wire | null {
+    return c.targetHandle ? { from: c.source, to: c.target, input: c.targetHandle } : null
+}
