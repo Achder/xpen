@@ -1,6 +1,14 @@
 import type { Geometry } from '@xpen/vector/geometry'
 import type { Size, VectorTarget } from '@xpen/vector/types'
-import type { CanvasGesture, GestureAxis, ParamSchema, ParamSpec, ParamValue, ToolMessage } from '../define'
+import type {
+    CanvasGesture,
+    GestureAxis,
+    ParamSchema,
+    ParamSpec,
+    ParamValue,
+    ToolContext,
+    ToolMessage,
+} from '../define'
 import { checkStructure, structureKey } from './graph'
 import { getNodeType } from './nodes'
 import type { CompiledTool, Draw, GraphStructure, NodeLookup, NodeOptions, NodeType } from './types'
@@ -102,17 +110,24 @@ export function compileGraph(
     const heavy = order.filter((id) => node(id).prepare)
     const sources = reached.filter((t) => t.inputs.length === 0)
 
-    /** The frame of each reached node, for the frame of the output node. */
-    function framesOf(P: Values, frame: Size): Map<string, Size> {
-        const frames = new Map<string, Size>()
-        const inner = new Map<string, Size>()
+    /** The context of each reached node, for the frame of the output node: a node sets the context of its inputs. */
+    function contextsOf(P: Values, frame: Size): Map<string, ToolContext> {
+        const contexts = new Map<string, ToolContext>()
+        const inner = new Map<string, ToolContext>()
         for (const id of order) {
-            const f = id === outId ? frame : inner.get(parent.get(id)!)!
+            const ctx = id === outId ? { frame } : inner.get(parent.get(id)!)!
             const t = node(id)
-            frames.set(id, f)
-            inner.set(id, t.inputFrame ? t.inputFrame(local(P, id), f) : f)
+            contexts.set(id, ctx)
+            const next: ToolContext = { ...ctx }
+            if (t.inputFrame) next.frame = t.inputFrame(local(P, id), ctx.frame)
+            if (t.inputPlacement) {
+                const own = t.inputPlacement(local(P, id))
+                const after = ctx.placement ?? { scale: 1, rotation: 0 }
+                next.placement = { scale: own.scale * after.scale, rotation: own.rotation + after.rotation }
+            }
+            inner.set(id, next)
         }
-        return frames
+        return contexts
     }
 
     const prepareDeps: string[] = []
@@ -132,14 +147,14 @@ export function compileGraph(
     const dataOf = (data: Data, id: string) => (data && Object.hasOwn(data, id) ? data[id] : undefined)
 
     function lineArt(P: Values, ctx: { frame: Size }, data: Data): Geometry {
-        const frames = framesOf(P, ctx.frame)
+        const contexts = contextsOf(P, ctx.frame)
         const memo = new Map<string, Geometry>()
         const art = (id: string): Geometry => {
             const done = memo.get(id)
             if (done) return done
             const inputs: Record<string, Geometry> = {}
             for (const { key, from } of inputsOf.get(id)!) inputs[key] = from === undefined ? [] : art(from)
-            const out = node(id).lineArt(local(P, id), { frame: frames.get(id)! }, inputs, dataOf(data, id))
+            const out = node(id).lineArt(local(P, id), contexts.get(id)!, inputs, dataOf(data, id))
             memo.set(id, out)
             return out
         }
@@ -147,23 +162,24 @@ export function compileGraph(
     }
 
     function color(target: VectorTarget, P: Values, ctx: { frame: Size }, data: Data): void {
-        const frames = framesOf(P, ctx.frame)
+        const contexts = contextsOf(P, ctx.frame)
         const draw = (id: string, target: VectorTarget) => {
             const t = node(id)
             const inputs: Record<string, Draw> = {}
             for (const { key, from } of inputsOf.get(id)!) {
                 inputs[key] = from === undefined ? () => {} : (target) => draw(from, target)
             }
-            if (t.color) t.color(target, local(P, id), { frame: frames.get(id)! }, inputs, dataOf(data, id))
+            if (t.color) t.color(target, local(P, id), contexts.get(id)!, inputs, dataOf(data, id))
             else for (const { key } of t.inputs) inputs[key](target)
         }
         draw(outId, target)
     }
 
     function prepare(P: Values, ctx: { frame: Size }): Data | Promise<Data> {
-        const frames = framesOf(P, ctx.frame)
-        // Every prepare starts here, so a draft covers the synchronous part of each.
-        const results = heavy.map((id) => node(id).prepare!(local(P, id), { frame: frames.get(id)! }))
+        const contexts = contextsOf(P, ctx.frame)
+        // Every prepare starts here, so a draft covers the synchronous part of each. The heavy step gets the frame
+        // only: a placement is not in `prepareDeps`.
+        const results = heavy.map((id) => node(id).prepare!(local(P, id), { frame: contexts.get(id)!.frame }))
         const byNode = (values: unknown[]) => Object.fromEntries(heavy.map((id, i) => [id, values[i]]))
         return results.some((r) => r instanceof Promise) ? Promise.all(results).then(byNode) : byNode(results)
     }
@@ -181,10 +197,10 @@ export function compileGraph(
     }
 
     function canvas(P: Values, frame: Size, data: Data): CanvasGesture[] {
-        const frames = framesOf(P, frame)
+        const contexts = contextsOf(P, frame)
         const gestures = (id: string): CanvasGesture[] => {
             const t = node(id)
-            const f = frames.get(id)!
+            const f = contexts.get(id)!.frame
             const own = t.canvas ? ownGestures(id, t.canvas(local(P, id), f, dataOf(data, id))) : []
             const upstream = children.get(id)!.flatMap(gestures)
             return [...own, ...(t.mapGestures ? t.mapGestures(local(P, id), f, upstream) : upstream)]

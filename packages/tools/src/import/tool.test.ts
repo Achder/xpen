@@ -173,7 +173,7 @@ describe('SVG fill hatching', () => {
     })
 })
 
-it('keeps hatch spacing and direction through the global placement wrapper', async () => {
+it('keeps hatch spacing and direction when the position node scales and turns the art', async () => {
     const tool = getTool('import')!
     const p = {
         ...defaultParams(tool.params),

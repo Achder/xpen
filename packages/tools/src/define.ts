@@ -246,6 +246,13 @@ export type ToolMessage = string | { text: string; tone: 'error' }
 
 export interface ToolContext {
     frame: Size
+    /** How the nodes after this one scale (a factor) and turn (degrees) the art; absent when none does. */
+    placement?: Placement
+}
+
+export interface Placement {
+    scale: number
+    rotation: number
 }
 
 /** A number param that a preview gesture sets: `per` is its change for one frame-local mm of pointer travel. */

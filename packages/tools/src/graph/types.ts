@@ -1,6 +1,15 @@
 import type { Geometry, Rect } from '@xpen/vector/geometry'
 import type { Size, VectorTarget } from '@xpen/vector/types'
-import type { CanvasGesture, ParamSchema, ParamValue, ParamValues, Tool, ToolContext, ToolMessage } from '../define'
+import type {
+    CanvasGesture,
+    ParamSchema,
+    ParamValue,
+    ParamValues,
+    Placement,
+    Tool,
+    ToolContext,
+    ToolMessage,
+} from '../define'
 
 export type SocketType = 'art'
 export interface NodeInput {
@@ -37,6 +46,8 @@ export interface NodeType<S extends ParamSchema = ParamSchema, D = unknown> {
     inputFrame?: (p: ParamValues<S>, frame: Size) => Size
     /** The params `inputFrame` reads. */
     inputFrameDeps?: readonly (keyof S & string)[]
+    /** How this node scales and turns the art of its inputs: an input that draws in sheet units compensates it. */
+    inputPlacement?: (p: ParamValues<S>) => Placement
     clipRect?: (p: ParamValues<S>, frame: Size) => Rect | null
     canvas?: (p: ParamValues<S>, frame: Size, data: D | undefined) => CanvasGesture[]
     /** Changes the gestures of the nodes upstream (their centers), in this node's frame. */

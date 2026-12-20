@@ -155,6 +155,7 @@ export const positionNode = defineNode({
     output: 'art',
     params: placementParams,
     fixedInCopies: true,
+    inputPlacement: (p) => ({ scale: (Number(p.placeScale) || 100) / 100, rotation: Number(p.placeRotation) || 0 }),
     lineArt: (p, { frame }, inputs) => {
         const m = placementMatrix(p, frame)
         return m ? mapPoints(inputs.art, (x, y) => apply(m, x, y)) : inputs.art

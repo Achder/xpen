@@ -347,3 +347,52 @@ describe('prepared data of a node', () => {
         expect(seen).toEqual([undefined])
     })
 })
+
+describe('placement of the later nodes', () => {
+    const seen: unknown[] = []
+    const probe = defineNode({
+        type: 'probe',
+        name: 'Probe',
+        category: 'source',
+        inputs: [],
+        output: 'art',
+        params: {},
+        lineArt: (_p, ctx) => (seen.push('placement' in ctx ? ctx.placement : 'none'), []),
+    })
+    const turn = defineNode({
+        type: 'turn',
+        name: 'Turn',
+        category: 'modify',
+        inputs: [{ key: 'art', label: 'Art', type: 'art' }],
+        output: 'art',
+        params: {
+            k: { kind: 'number', label: 'K', min: 0, max: 10, default: 2, step: 1 },
+            deg: { kind: 'number', label: 'Deg', min: 0, max: 360, default: 30, step: 1 },
+        },
+        inputPlacement: (p) => ({ scale: p.k, rotation: p.deg }),
+        lineArt: (_p, _c, i) => i.art,
+    })
+    const types: NodeLookup = (t) => (t === 'probe' ? probe : t === 'turn' ? turn : testTypes(t))
+    const chain = (...mods: string[]) => {
+        const ids = ['a', ...mods, 'o']
+        return {
+            nodes: [{ id: 'a', type: 'probe' }, ...mods.map((id) => ({ id, type: 'turn' })), { id: 'o', type: 'out' }],
+            wires: ids.slice(1).map((to, n) => ({ from: ids[n], to, input: 'art' })),
+        }
+    }
+    const run = (mods: string[], values: Record<string, number> = {}) => {
+        seen.length = 0
+        const tool = compileGraph(chain(...mods), types)
+        tool.lineArt({ ...defaultParams(tool.params), ...values }, { frame }, {})
+        return seen
+    }
+
+    it('is absent when no later node scales or turns the art', () => {
+        expect(run([])).toEqual(['none'])
+    })
+
+    it('reaches a source node, and two nodes in a row multiply the scale and add the turn', () => {
+        expect(run(['t1', 't2'])).toEqual([{ scale: 4, rotation: 60 }])
+        expect(run(['t1', 't2'], { k: 3, 't2.deg': 15 })).toEqual([{ scale: 6, rotation: 45 }])
+    })
+})

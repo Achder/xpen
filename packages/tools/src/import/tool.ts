@@ -172,7 +172,7 @@ export const importTool = defineTool<typeof params, Data>({
         }
     },
 
-    lineArt(p, { frame }, { drawing }) {
+    lineArt(p, { frame, placement }, { drawing }) {
         if (!drawing) return []
         const hidden = hiddenSet(p.hiddenLayers)
         const visibleLayers = drawing.layers.filter((l) => !hidden.has(l.id))
@@ -186,11 +186,10 @@ export const importTool = defineTool<typeof params, Data>({
             frame
         )
         if (drawing.format !== 'svg' || p.fillStyle === 'off') return placed
-        // withPlacement transforms the result afterwards. Compensate its scale and rotation
-        // so these controls describe the final sheet, not the pre-placement geometry.
-        const global = p as Record<string, ParamValue>
-        const spacing = p.hatchSpacing / ((Number(global.placeScale) || 100) / 100)
-        const angle = p.hatchAngle - (Number(global.placeRotation) || 0)
+        // The nodes after this one scale and turn the result. Compensate that, so these controls describe the
+        // final sheet, not the geometry before the placement.
+        const spacing = p.hatchSpacing / (placement?.scale ?? 1)
+        const angle = p.hatchAngle - (placement?.rotation ?? 0)
         const result: Geometry = []
         let offset = 0
         for (const layer of visibleLayers) {
