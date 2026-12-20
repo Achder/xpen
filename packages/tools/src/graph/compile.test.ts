@@ -1,0 +1,322 @@
+import type { VectorTarget } from '@xpen/vector/types'
+import { describe, expect, it } from 'vitest'
+import type { Tool } from '../define'
+import { draftPrepare } from '../draft'
+import { defaultParams, visibleParams } from '../params'
+import { compileGraph } from './compile'
+import { structureKey, structureOf } from './graph'
+import { graphOf, prepared, testTypes } from './test-nodes'
+import { defineNode, type Graph, type NodeLookup } from './types'
+
+const frame = { w: 100, h: 50 }
+const d = (tool: Tool<any, any>) => defaultParams(tool.params)
+const compile = (g: Graph) => compileGraph(structureOf(g), testTypes)
+
+/** `a:src → i:inset → o:out` */
+const S1 = graphOf(
+    [
+        ['a', 'src'],
+        ['i', 'inset'],
+        ['o', 'out'],
+    ],
+    [
+        ['a', 'i', 'art'],
+        ['i', 'o', 'art'],
+    ]
+)
+/** `a→j.back`, `b→j.front`, `j→o.art` */
+const S2 = graphOf(
+    [
+        ['a', 'src'],
+        ['b', 'src'],
+        ['j', 'join'],
+        ['o', 'out'],
+    ],
+    [
+        ['a', 'j', 'back'],
+        ['b', 'j', 'front'],
+        ['j', 'o', 'art'],
+    ]
+)
+/** `z:lazy` and `a:src` joined: an async prepare and a node without `color`. */
+const LAZY = graphOf(
+    [
+        ['z', 'lazy'],
+        ['a', 'src'],
+        ['j', 'join'],
+        ['o', 'out'],
+    ],
+    [
+        ['z', 'j', 'back'],
+        ['a', 'j', 'front'],
+        ['j', 'o', 'art'],
+    ]
+)
+const ONLY_OUT = graphOf([['o', 'out']], [])
+
+/** A target that records its calls. */
+function recorder(): { target: VectorTarget; calls: unknown[][] } {
+    const calls: unknown[][] = []
+    const target: VectorTarget = {
+        rect: (...args) => void calls.push(['rect', ...args]),
+        ellipse: (...args) => void calls.push(['ellipse', ...args]),
+        path: (...args) => void calls.push(['path', ...args]),
+        text: (...args) => void calls.push(['text', ...args]),
+    }
+    return { target, calls }
+}
+
+describe('compileGraph params', () => {
+    it('keeps the first key bare, in node and schema order', () => {
+        expect(Object.keys(compile(S1).params)).toEqual([
+            'n',
+            'seed',
+            'tone',
+            'alpha',
+            'multiOnly',
+            'inset',
+            'penMode',
+            'pen',
+        ])
+    })
+
+    it('names a taken key after its node and renames the keys a spec points to', () => {
+        const tool = compile(S2)
+        expect(Object.keys(tool.params)).toContain('b.n')
+        expect(tool.flatKey('b', 'n')).toBe('b.n')
+        expect(tool.flatKey('a', 'n')).toBe('n')
+        expect(tool.owners['b.n']).toEqual({ node: 'b', key: 'n' })
+        expect((tool.params['b.alpha'] as { tint?: readonly string[] }).tint).toEqual(['b.tone'])
+    })
+
+    it('renames the pair of a spec and the axes of a drag gesture', () => {
+        const angle = { kind: 'number', label: 'A', min: 0, max: 90, step: 1, default: 0 } as const
+        const view = defineNode({
+            type: 'view',
+            name: 'View',
+            category: 'source',
+            inputs: [],
+            output: 'art',
+            params: { yaw: { ...angle, pair: { y: 'pitch', label: 'View', control: 'sphere' } }, pitch: angle },
+            lineArt: () => [],
+            canvas: () => [{ kind: 'drag', label: 'Turn', x: { key: 'yaw', per: 1 }, y: { key: 'pitch', per: 2 } }],
+        })
+        const types: NodeLookup = (t) => (t === 'view' ? view : testTypes(t))
+        const tool = compileGraph(
+            {
+                nodes: [
+                    { id: 'v', type: 'view' },
+                    { id: 'w', type: 'view' },
+                    { id: 'j', type: 'join' },
+                    { id: 'o', type: 'out' },
+                ],
+                wires: [
+                    { from: 'v', to: 'j', input: 'back' },
+                    { from: 'w', to: 'j', input: 'front' },
+                    { from: 'j', to: 'o', input: 'art' },
+                ],
+            },
+            types
+        )
+        expect((tool.params['w.yaw'] as { pair?: { y: string } }).pair).toEqual({
+            y: 'w.pitch',
+            label: 'View',
+            control: 'sphere',
+        })
+        expect(tool.canvas!(d(tool), frame, undefined)).toEqual([
+            { kind: 'drag', label: 'Turn', x: { key: 'yaw', per: 1 }, y: { key: 'pitch', per: 2 } },
+            { kind: 'drag', label: 'Turn', x: { key: 'w.yaw', per: 1 }, y: { key: 'w.pitch', per: 2 } },
+        ])
+        // The node type keeps its own spec.
+        expect(view.params.yaw.pair.y).toBe('pitch')
+    })
+
+    it('gives each node its own values', () => {
+        const tool = compile(S2)
+        expect(tool.lineArt({ ...d(tool), n: 1, 'b.n': 2 }, { frame }, undefined)).toEqual([
+            { pen: 1, points: [0, 0, 100, 50] },
+            { pen: 1, points: [0, 0, 200, 50] },
+        ])
+    })
+
+    it('shows a param by the pen mode of the output node', () => {
+        const tool = compile(S2)
+        const multi = visibleParams(tool.params, { ...d(tool), penMode: 'multi' }, 'lineArt')
+        expect(multi).toContain('multiOnly')
+        expect(multi).toContain('b.multiOnly')
+        const single = visibleParams(tool.params, { ...d(tool), penMode: 'single' }, 'lineArt')
+        expect(single).not.toContain('multiOnly')
+        expect(single).not.toContain('b.multiOnly')
+    })
+})
+
+describe('compileGraph lineArt', () => {
+    it('asks the inputs for the frame of their consumer', () => {
+        const tool = compile(S1)
+        expect(tool.lineArt({ ...d(tool), inset: 5 }, { frame }, undefined)).toEqual([
+            { pen: 1, points: [5, 5, 95, 45] },
+        ])
+        expect(tool.lineArt({ ...d(tool), inset: 5, penMode: 'multi' }, { frame }, undefined)).toEqual([
+            { pen: 2, points: [5, 5, 95, 45] },
+        ])
+    })
+
+    it('evaluates a node used twice one time, in the frame of its first consumer', () => {
+        const tool = compile(
+            graphOf(
+                [
+                    ['a', 'src'],
+                    ['i', 'inset'],
+                    ['j', 'join'],
+                    ['o', 'out'],
+                ],
+                [
+                    ['a', 'i', 'art'],
+                    ['i', 'j', 'back'],
+                    ['a', 'j', 'front'],
+                    ['j', 'o', 'art'],
+                ]
+            )
+        )
+        const p = { ...d(tool), inset: 5, penMode: 'multi' }
+        const before = prepared.length
+        const data = tool.prepare!(p, { frame })
+        expect(prepared.length).toBe(before + 1)
+        expect(tool.lineArt(p, { frame }, data).map((l) => l.points)).toEqual([
+            [5, 5, 95, 45],
+            [0, 0, 90, 40],
+        ])
+    })
+
+    it('gives empty art for an input without a wire', () => {
+        const tool = compile(ONLY_OUT)
+        expect(tool.lineArt(d(tool), { frame }, undefined)).toEqual([])
+        expect(tool.prepare).toBeUndefined()
+        expect(tool.color).toBeUndefined()
+    })
+
+    it('does not evaluate a node the output does not reach', () => {
+        const tool = compile(
+            graphOf(
+                [
+                    ['a', 'src'],
+                    ['x', 'boom'],
+                    ['o', 'out'],
+                ],
+                [['a', 'o', 'art']]
+            )
+        )
+        expect(() => tool.lineArt(d(tool), { frame }, undefined)).not.toThrow()
+        expect(tool.params.b).toBeDefined()
+    })
+})
+
+describe('compileGraph prepare', () => {
+    it('reads the deps of heavy nodes and the frame params on their way to the output', () => {
+        const tool = compile(S1)
+        expect(tool.prepareDeps).toEqual(['seed', 'inset'])
+        expect(tool.prepareUsesFrame).toBe(true)
+        const data = tool.prepare!({ ...d(tool), inset: 5 }, { frame })
+        expect(data).not.toBeInstanceOf(Promise)
+        expect(data).toEqual({ a: { seed: 0, w: 90, draft: false } })
+    })
+
+    it('drafts the synchronous part of every prepare', async () => {
+        const tool = compile(LAZY)
+        const { value, coarse } = draftPrepare(() => tool.prepare!(d(tool), { frame }))
+        expect(coarse).toBe(true)
+        expect(value).toBeInstanceOf(Promise)
+        const data = (await value) as Record<string, { draft: boolean }>
+        expect(data.a.draft).toBe(true)
+        expect(data.z.draft).toBe(true)
+    })
+})
+
+describe('compileGraph color', () => {
+    it('draws the inputs of a node without color', () => {
+        const tool = compile(S1)
+        const { target, calls } = recorder()
+        tool.color!(target, { ...d(tool), inset: 0 }, { frame }, undefined)
+        expect(calls).toEqual([['rect', 0, 0, 100, 50, { fill: '#000000' }]])
+        expect(tool.params.tone.only).toBe('color')
+    })
+
+    it('has no color when a reached source has none', () => {
+        expect(compile(LAZY).color).toBeUndefined()
+    })
+})
+
+describe('compileGraph hooks', () => {
+    it('clips to the clip rect of the node before the output', () => {
+        const tool = compile(S1)
+        expect(tool.clipRect!({ ...d(tool), inset: 5 }, frame)).toEqual({ x: 5, y: 5, w: 90, h: 40 })
+        expect(tool.clipRect!({ ...d(tool), inset: 0 }, frame)).toBeNull()
+        const s2 = compile(S2)
+        expect(s2.clipRect!(d(s2), frame)).toBeNull()
+    })
+
+    it('maps the gestures of upstream nodes and renames their keys', () => {
+        const s1 = compile(S1)
+        expect(s1.canvas!(d(s1), frame, undefined)).toEqual([{ kind: 'scale', label: 'N+', key: 'n' }])
+        const s2 = compile(S2)
+        expect(s2.canvas!(d(s2), frame, undefined).map((g) => (g.kind === 'drag' ? '' : g.key))).toEqual(['n', 'b.n'])
+        expect(compile(ONLY_OUT).canvas).toBeUndefined()
+    })
+
+    it('gives the messages and the options of the nodes', () => {
+        const s1 = compile(S1)
+        expect(s1.messages!({ ...d(s1), n: 0 }, undefined)).toEqual(['empty'])
+        expect(Object.keys(compile(S2).dynamicOptions!(undefined))).toEqual(['n', 'b.n'])
+    })
+
+    it('takes the flags from the reached nodes', () => {
+        const s1 = compile(S1)
+        expect(s1.worker).toBe(true)
+        expect(s1.gpuPreview).toBe(true)
+        expect(s1.clipToFrame).toBeUndefined()
+        const lazy = compile(LAZY)
+        expect(lazy.worker).toBe(false)
+        expect(lazy.clipToFrame).toBe(false)
+        expect(lazy.gpuPreview).toBe(false)
+    })
+
+    it('lists the params offset copies keep', () => {
+        expect(compile(S1).fixedInCopies).toEqual(new Set(['inset']))
+    })
+})
+
+describe('compileGraph identity', () => {
+    it('names the tool by its structure unless told otherwise', () => {
+        const s = structureOf(S1)
+        const tool = compileGraph(s, testTypes)
+        expect(tool.id).toBe('graph:' + structureKey(s))
+        expect(tool.name).toBe('Graph')
+        expect(tool.structure).toEqual(s)
+        const named = compileGraph(s, testTypes, { id: 'x', name: 'X' })
+        expect(named.id).toBe('x')
+        expect(named.name).toBe('X')
+    })
+
+    it('refuses a bad structure', () => {
+        const s = structureOf(S1)
+        expect(() => compileGraph({ ...s, nodes: [...s.nodes, { id: 'n', type: 'nope' }] }, testTypes)).toThrow(
+            /Unknown node type: nope/
+        )
+        const cycle = structureOf(
+            graphOf(
+                [
+                    ['a', 'src'],
+                    ['j', 'join'],
+                    ['o', 'out'],
+                ],
+                [
+                    ['a', 'j', 'back'],
+                    ['j', 'j', 'front'],
+                    ['j', 'o', 'art'],
+                ]
+            )
+        )
+        expect(() => compileGraph(cycle, testTypes)).toThrow(/cycle/)
+        expect(() => compileGraph({ nodes: [{ id: 'a', type: 'src' }], wires: [] }, testTypes)).toThrow()
+    })
+})
