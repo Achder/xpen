@@ -50,6 +50,20 @@ test('hydrating keeps only well-formed entries', async () => {
     expect(usePresets.getState().presets).toEqual({ grid: [{ name: 'ok', graph: grid }] })
 })
 
+test('a stored __proto__ key is dropped and does not set the prototype of the presets', async () => {
+    // Written as raw JSON: an object literal with a `__proto__` key would set its prototype instead of a key.
+    const entry = '{"name":"X","graph":{}}'
+    localStorage.setItem(
+        'xpen-presets-2',
+        `{"state":{"presets":{"__proto__":[${entry}],"grid":[${entry}]}},"version":2}`
+    )
+    await usePresets.persist.rehydrate()
+    const { presets } = usePresets.getState()
+    expect(Object.getPrototypeOf(presets)).toBe(Object.prototype)
+    expect(Object.hasOwn(presets, '__proto__')).toBe(false)
+    expect(Object.keys(presets)).toEqual(['grid'])
+})
+
 test('old presets with flat params load as graphs; presets of unknown tools are dropped', async () => {
     localStorage.setItem(
         'xpen-presets',
