@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { valuesOf } from '@xpen/tools'
-import { beforeEach, expect, test } from 'vitest'
+import { coreNode, coreTemplate, defineTool, nodeTypes, templates, valuesOf } from '@xpen/tools'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { resetPresetsStore, usePresets } from '../../state/presets'
 import { currentGraph, resetStudioStore, useStudio } from '../../state/studio'
 import { PresetMenu } from './PresetMenu'
@@ -9,6 +9,12 @@ import { PresetMenu } from './PresetMenu'
 function Harness() {
     const graph = useStudio(currentGraph)
     return <PresetMenu templateId="grid" graph={graph} />
+}
+
+/** The menu of any template, with that template's working graph. */
+function TemplateHarness({ templateId }: { templateId: string }) {
+    const graph = useStudio((s) => s.graphs[templateId])
+    return <PresetMenu templateId={templateId} graph={graph} />
 }
 
 beforeEach(() => {
@@ -75,4 +81,48 @@ test('a preset saves the offset copies and strength, and applying it brings them
     await userEvent.click(await screen.findByRole('option', { name: 'Copies' }))
     expect(s().offsetCopies.grid).toEqual(copies)
     expect(s().offsetStrength).toBe(40)
+})
+
+test('a saved preset holds no file: not in the preset, not in storage', async () => {
+    useStudio.getState().setParam('import', 'file', { name: 'secret.svg', text: '<svg>secret</svg>' })
+    useStudio.getState().setParam('import', 'fit', 'actual')
+    render(<TemplateHarness templateId="import" />)
+    await saveAs('Mine')
+
+    const graph = usePresets.getState().presets.import[0].graph
+    expect(graph.nodes.find((n) => n.type === 'import')!.params.file).toBeNull()
+    expect(valuesOf(graph).fit).toBe('actual')
+    await vi.waitFor(() => expect(localStorage.getItem('xpen-presets')).toContain('Mine'))
+    expect(localStorage.getItem('xpen-presets')).not.toContain('secret')
+})
+
+test('a saved preset holds no image: not in the preset, not in storage', async () => {
+    const fake = defineTool({
+        id: 'photo',
+        name: 'Photo',
+        params: { image: { kind: 'image', label: 'Image' }, n: { kind: 'seed', label: 'S', default: 0.5 } },
+        lineArt: () => [],
+    })
+    nodeTypes.set(fake.id, coreNode(fake))
+    templates.push(coreTemplate(fake.id, fake.name, fake.id, true))
+    try {
+        resetStudioStore()
+        const image = { id: 'i', name: 'secret.png', width: 1, height: 1, pixels: new Uint8ClampedArray(4) }
+        useStudio.getState().setParam('photo', 'image', image)
+        expect(valuesOf(useStudio.getState().graphs.photo).image).toBe(image)
+        render(<TemplateHarness templateId="photo" />)
+        await saveAs('Mine')
+
+        const graph = usePresets.getState().presets.photo[0].graph
+        expect(graph.nodes.find((n) => n.id === 'core')!.params.image).toBeNull()
+        await vi.waitFor(() => expect(localStorage.getItem('xpen-presets')).toContain('Mine'))
+        expect(localStorage.getItem('xpen-presets')).not.toContain('secret')
+    } finally {
+        templates.splice(
+            templates.findIndex((t) => t.id === fake.id),
+            1
+        )
+        nodeTypes.delete(fake.id)
+        resetStudioStore()
+    }
 })
