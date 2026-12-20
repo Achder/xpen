@@ -1,7 +1,11 @@
 import { mapPoints } from '@xpen/vector/geometry'
+import type { Tool } from '../define'
 import { isDraft } from '../draft'
 import { defaultParams } from '../params'
-import { defineNode, type Graph, type NodeLookup } from './types'
+import { compileGraph } from './compile'
+import { coreNode } from './core'
+import { getNodeType } from './nodes'
+import { defineNode, type CompiledTool, type Graph, type NodeLookup } from './types'
 
 const num = (label: string, d = 0) =>
     ({ kind: 'number', label, min: -100, max: 100, step: 1, default: d, hint: label }) as const
@@ -129,4 +133,24 @@ export function graphOf(nodes: [string, string][], wires: [string, string, strin
         wires: wires.map(([from, to, input]) => ({ from, to, input })),
         exposed: [],
     }
+}
+
+/**
+ * `core` as a compiled chain `core → place → border → plot` (only the `mods` asked for), with the params in the order
+ * the wrappers give them: the tool's, the position's, then the pen and border params.
+ */
+export function chainTool(
+    core: Tool<any, any>,
+    mods: readonly ('place' | 'border')[] = ['place', 'border']
+): CompiledTool {
+    const types = { core: core.id, place: 'position', plot: 'plot', border: 'border' }
+    const has = (id: keyof typeof types) => id === 'core' || id === 'plot' || mods.includes(id)
+    const nodes = (['core', 'place', 'plot', 'border'] as const).filter(has).map((id) => ({ id, type: types[id] }))
+    const wired = (['core', 'place', 'border', 'plot'] as const).filter(has)
+    const node = coreNode(core)
+    return compileGraph(
+        { nodes, wires: wired.slice(1).map((to, i) => ({ from: wired[i], to, input: 'art' })) },
+        (t) => (t === core.id ? node : getNodeType(t)),
+        { id: core.id, name: core.name }
+    )
 }

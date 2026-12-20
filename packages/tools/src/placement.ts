@@ -1,6 +1,7 @@
 import { mapPoints } from '@xpen/vector/geometry'
 import type { Paint, Size, Style, VectorTarget } from '@xpen/vector/types'
-import type { ParamSchema, ParamValue, Tool } from './define'
+import type { CanvasGesture, ParamSchema, ParamValue, Tool } from './define'
+import { defineNode } from './graph/types'
 
 const section = 'Position'
 
@@ -136,6 +137,17 @@ export function transformTarget(target: VectorTarget, m: Affine): VectorTarget {
     }
 }
 
+/** Gestures that follow the art: their centers (the frame center when absent) move like the art. */
+function placeGestures(p: Record<string, ParamValue>, frame: Size, gestures: CanvasGesture[]): CanvasGesture[] {
+    const m = placementMatrix(p, frame)
+    return gestures.map((g) => {
+        if (!m || g.kind === 'drag') return g
+        const c = g.center ?? { x: frame.w / 2, y: frame.h / 2 }
+        const [x, y] = apply(m, c.x, c.y)
+        return { ...g, center: { x, y } }
+    })
+}
+
 /**
  * The tool with the Position params added: line art and the color drawing are scaled and turned around the frame
  * center and moved. At the defaults nothing changes (the same line art, bit for bit). The tool's preview controls follow the art.
@@ -159,16 +171,26 @@ export function withPlacement(tool: Tool<any, any>): Tool<any, any> {
                   color(m ? transformTarget(target, m) : target, p, ctx, data)
               }
             : undefined,
-        canvas: canvas
-            ? (p, frame, data) => {
-                  const m = placementMatrix(p, frame)
-                  return canvas(p, frame, data).map((g) => {
-                      if (!m || g.kind === 'drag') return g
-                      const c = g.center ?? { x: frame.w / 2, y: frame.h / 2 }
-                      const [x, y] = apply(m, c.x, c.y)
-                      return { ...g, center: { x, y } }
-                  })
-              }
-            : undefined,
+        canvas: canvas ? (p, frame, data) => placeGestures(p, frame, canvas(p, frame, data)) : undefined,
     }
 }
+
+/** Scales and turns its input around the frame center and moves it. At the defaults the art is the same array. */
+export const positionNode = defineNode({
+    type: 'position',
+    name: 'Position',
+    category: 'modify',
+    inputs: [{ key: 'art', label: 'Art', type: 'art' }],
+    output: 'art',
+    params: placementParams,
+    fixedInCopies: true,
+    lineArt: (p, { frame }, inputs) => {
+        const m = placementMatrix(p, frame)
+        return m ? mapPoints(inputs.art, (x, y) => apply(m, x, y)) : inputs.art
+    },
+    color: (target, p, { frame }, inputs) => {
+        const m = placementMatrix(p, frame)
+        inputs.art(m ? transformTarget(target, m) : target)
+    },
+    mapGestures: placeGestures,
+})

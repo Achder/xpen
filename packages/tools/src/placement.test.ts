@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest'
 import type { VectorTarget } from '@xpen/vector/types'
 import { defineTool } from './define'
-import { placementMatrix, transformTarget, withPlacement } from './placement'
+import { chainTool } from './graph/test-nodes'
+import { placementMatrix, transformTarget } from './placement'
 import { defaultParams } from './params'
 
 const frame = { w: 100, h: 50 }
@@ -11,7 +12,7 @@ const base = defineTool({
     params: {},
     lineArt: () => [{ pen: 1, points: [50, 25, 60, 25] }],
 })
-const tool = withPlacement(base)
+const tool = chainTool(base, ['place'])
 const run = (over: Record<string, number>) =>
     tool.lineArt({ ...defaultParams(tool.params), ...over }, { frame }, undefined)
 

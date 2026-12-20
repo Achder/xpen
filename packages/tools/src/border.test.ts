@@ -1,7 +1,7 @@
 import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
-import { withBorder } from './border'
 import { defineTool, type ToolContext } from './define'
+import { chainTool } from './graph/test-nodes'
 import { defaultParams, prepareKey } from './params'
 import { tools } from './registry'
 
@@ -23,11 +23,11 @@ const base = defineTool({
             fill: { x1: 0, y1: 0, x2: ctx.frame.w, y2: 0, stops: [] },
         }),
 })
-const tool = withBorder(base)
+const tool = chainTool(base, ['border'])
 const off = defaultParams(tool.params)
 const on = { ...off, border: true, borderInset: 5 }
 
-describe('withBorder', () => {
+describe('border and plot nodes', () => {
     it('gives every studio tool the border params, off by default', () => {
         for (const t of tools) expect(defaultParams(t.params)).toMatchObject({ border: false })
     })
@@ -49,13 +49,16 @@ describe('withBorder', () => {
     })
 
     it('in multi mode keeps the tool pens and puts the border on its own pen', () => {
-        const multi = withBorder({
-            ...base,
-            lineArt: () => [
-                { pen: 3, points: [0, 0, 1, 1] },
-                { pen: 5, points: [1, 1, 2, 2] },
-            ],
-        })
+        const multi = chainTool(
+            {
+                ...base,
+                lineArt: () => [
+                    { pen: 3, points: [0, 0, 1, 1] },
+                    { pen: 5, points: [1, 1, 2, 2] },
+                ],
+            },
+            ['border']
+        )
         const p = { ...defaultParams(multi.params), border: true, penMode: 'multi', pen: 7, borderPen: 2 }
         expect(multi.lineArt(p, { frame }, undefined).map((l) => l.pen)).toEqual([3, 5, 2])
     })
@@ -91,21 +94,26 @@ describe('withBorder', () => {
     })
 
     it('gives the gestures the inner frame and moves their centers by the inset', () => {
-        const turning = withBorder({
-            ...base,
-            canvas: (_p, f) => [
-                { kind: 'rotate', label: 'R', key: 'n', sign: 1, center: { x: f.w, y: f.h } },
-                { kind: 'drag', label: 'D', x: { key: 'n', per: 1 / f.w } },
-            ],
-        })
+        const turning = chainTool(
+            {
+                ...base,
+                canvas: (_p, f) => [
+                    { kind: 'rotate', label: 'R', key: 'n', sign: 1, center: { x: f.w, y: f.h } },
+                    { kind: 'drag', label: 'D', x: { key: 'n', per: 1 / f.w } },
+                ],
+            },
+            ['border']
+        )
         expect(turning.canvas!(on, frame, undefined)).toEqual([
             { kind: 'rotate', label: 'R', key: 'n', sign: 1, center: { x: 95, y: 45 } },
             { kind: 'drag', label: 'D', x: { key: 'n', per: 1 / 90 } },
         ])
     })
 
-    it('rejects a tool whose params clash with the border', () => {
+    it('gives a tool param that shares a key with the border its own key', () => {
         const clash = { ...base, params: { border: { kind: 'toggle', label: 'B', default: true } } } as const
-        expect(() => withBorder(clash)).toThrow(/clashes/)
+        const keys = Object.keys(chainTool(clash, ['border']).params)
+        expect(keys).toContain('border')
+        expect(keys).toContain('border.border')
     })
 })
