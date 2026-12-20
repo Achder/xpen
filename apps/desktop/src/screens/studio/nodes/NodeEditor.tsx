@@ -30,6 +30,8 @@ export interface NodeEditorProps {
 }
 
 const FIT_VIEW_OPTIONS = { maxZoom: 1 }
+/** The library deletes on Backspace only by default; a keyboard with a Delete key must work too. */
+const DELETE_KEYS = ['Backspace', 'Delete']
 
 /** The one selected node; null when none or several are selected. */
 function singleSelected(nodes: readonly FlowNode[]): string | null {
@@ -184,6 +186,7 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
                 isValidConnection={isValidConnection}
                 onConnect={onConnect}
                 onBeforeDelete={onBeforeDelete}
+                deleteKeyCode={DELETE_KEYS}
                 onSelectionChange={onSelectionChange}
                 fitView
                 fitViewOptions={FIT_VIEW_OPTIONS}

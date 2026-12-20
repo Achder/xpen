@@ -122,15 +122,15 @@ describe('freeSpot', () => {
     const at = (x: number, y: number): Graph => ({ ...grid, nodes: [{ id: 'a', type: 'merge', x, y, params: {} }] })
     test('keeps a spot that no node overlaps', () => {
         expect(freeSpot(at(0, 0), { x: 160, y: 0 })).toEqual({ x: 160, y: 0 })
-        expect(freeSpot(at(0, 0), { x: 0, y: 48 })).toEqual({ x: 0, y: 48 })
+        expect(freeSpot(at(0, 0), { x: 0, y: 72 })).toEqual({ x: 0, y: 72 })
     })
-    test('moves down by 56 while a node (taken as 160 x 48 too) overlaps a 160 x 48 box there', () => {
-        expect(freeSpot(at(0, 0), { x: 100, y: 10 })).toEqual({ x: 100, y: 66 })
-        expect(freeSpot(at(0, 0), { x: -100, y: -40 })).toEqual({ x: -100, y: 72 })
+    test('moves down by 80 while a node (taken as 160 x 72 too) overlaps a 160 x 72 box there', () => {
+        expect(freeSpot(at(0, 0), { x: 100, y: 10 })).toEqual({ x: 100, y: 90 })
+        expect(freeSpot(at(0, 0), { x: -100, y: -40 })).toEqual({ x: -100, y: 120 })
         const stacked: Graph = {
             ...grid,
-            nodes: [0, 56, 112].map((y, i) => ({ id: `n${i}`, type: 'merge', x: 0, y, params: {} })),
+            nodes: [0, 80, 160].map((y, i) => ({ id: `n${i}`, type: 'merge', x: 0, y, params: {} })),
         }
-        expect(freeSpot(stacked, { x: 0, y: 0 })).toEqual({ x: 0, y: 168 })
+        expect(freeSpot(stacked, { x: 0, y: 0 })).toEqual({ x: 0, y: 240 })
     })
 })

@@ -47,10 +47,10 @@ export function flowEdges(prev: readonly Edge[], graph: Graph): Edge[] {
 
 /** The box a new node keeps free, px; a node of the graph counts as a box of this size too. */
 const SPOT_W = 160
-const SPOT_H = 48
-const SPOT_STEP = 56
+const SPOT_H = 72
+const SPOT_STEP = 80
 
-/** `at`, moved down by 56 px while a node of the graph overlaps a 160 x 48 box there: a new node does not hide one. */
+/** `at`, moved down by 80 px while a node of the graph overlaps a 160 x 72 box there: a new node does not hide one. */
 export function freeSpot(graph: Graph, at: { x: number; y: number }): { x: number; y: number } {
     let y = at.y
     const taken = (n: { x: number; y: number }) =>
