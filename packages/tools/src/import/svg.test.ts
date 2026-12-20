@@ -332,3 +332,27 @@ describe('parseSvg warnings and errors', () => {
         expect(d.warnings).toEqual(['1 <path> element(s) with unreadable data skipped.'])
     })
 })
+
+describe('SVG fill contours', () => {
+    const fills = (body: string) => parseSvg(mmDoc(body), true).layers.filter((l) => l.fills)
+    it('inherits fill and rule, lets inline styles win, and closes open fill subpaths', () => {
+        const layers = fills(
+            '<g fill="#f00" fill-rule="evenodd"><path fill="#00f" style="fill:#0f0" d="M0 0H10V10"/></g>'
+        )
+        expect(layers[0].key).toBe('fill:#00ff00')
+        expect(layers[0].fills).toEqual([{ start: 0, count: 1, rule: 'evenodd' }])
+        expect(layers[0].geometry[0].points).toEqual([0, 0, 10, 0, 10, 10, 0, 0])
+    })
+    it('uses the SVG default black fill and keeps separate shapes separate', () => {
+        const layers = fills('<rect width="10" height="10"/><rect x="5" width="10" height="10"/>')
+        expect(layers[0].key).toBe('fill:black')
+        expect(layers[0].fills).toHaveLength(2)
+    })
+    it('skips absent, transparent, hidden and paint-server fills', () => {
+        expect(
+            fills(
+                '<rect width="10" height="10" fill="none"/><rect width="10" height="10" fill="url(#gradient)"/><g opacity="0"><rect width="10" height="10"/></g><g fill-opacity="0"><rect width="10" height="10"/></g><rect width="10" height="10" style="display:none"/>'
+            )
+        ).toEqual([])
+    })
+})
