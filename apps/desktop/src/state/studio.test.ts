@@ -15,11 +15,15 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { currentParams, resetStudioStore, useStudio } from './studio'
 
-const KEY = 'xpen-studio'
+/** The name of the stored graphs; an older build keeps its own data under `OLD_KEY`. */
+const KEY = 'xpen-studio-2'
+const OLD_KEY = 'xpen-studio'
 
-beforeEach(() => {
-    localStorage.clear()
+beforeEach(async () => {
     resetStudioStore()
+    // The reset is written to storage a moment later; wait for it so it does not hide stored data.
+    await new Promise((resolve) => setTimeout(resolve))
+    localStorage.clear()
 })
 afterEach(() => vi.useRealTimers())
 
@@ -186,7 +190,7 @@ test('template, mode and layout changes are not undo steps', () => {
 
 test('rehydrating corrupt storage sanitizes params and falls back to the first tool', async () => {
     localStorage.setItem(
-        KEY,
+        OLD_KEY,
         JSON.stringify({ state: { toolId: 'gone', params: { grid: { xShapes: 'x', octaves: 999 } } }, version: 1 })
     )
     await useStudio.persist.rehydrate()
@@ -202,7 +206,7 @@ test('rehydrating corrupt storage sanitizes params and falls back to the first t
 
 test('rehydrating keeps valid stored values', async () => {
     localStorage.setItem(
-        KEY,
+        OLD_KEY,
         JSON.stringify({
             state: { toolId: 'import', mode: 'lineArt', layout: 'sheet', params: { import: { fit: 'actual' } } },
             version: 1,
@@ -398,7 +402,7 @@ test('offset copies survive a reload; bad stored copies and unknown tools are dr
 
 test('old stored flat params load as graphs: clamped, unknown keys dropped, offset copies kept', async () => {
     localStorage.setItem(
-        KEY,
+        OLD_KEY,
         JSON.stringify({
             state: {
                 toolId: 'swirly',
@@ -466,4 +470,25 @@ test('currentParams is the same object until a value changes', () => {
     expect(currentParams(useStudio.getState())).toBe(a)
     useStudio.getState().setParam('grid', 'xShapes', 5)
     expect(currentParams(useStudio.getState())).not.toBe(a)
+})
+
+test('an older build keeps its stored data: the new state is written under the new name only', async () => {
+    const old = JSON.stringify({ state: { toolId: 'swirly', params: { swirly: { stride: 0.5 } } }, version: 1 })
+    localStorage.setItem(OLD_KEY, old)
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().templateId).toBe('swirly')
+    useStudio.getState().setParam('swirly', 'stride', 0.7)
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!).state.templateId).toBe('swirly'))
+    expect(localStorage.getItem(OLD_KEY)).toBe(old)
+    expect(JSON.parse(localStorage.getItem(KEY)!).version).toBe(2)
+})
+
+test('when both names hold data, the data of the new name wins', async () => {
+    localStorage.setItem(OLD_KEY, JSON.stringify({ state: { toolId: 'swirly' }, version: 1 }))
+    localStorage.setItem(
+        KEY,
+        JSON.stringify({ state: { templateId: 'import', graphs: { grid: presetGraph('grid', {}) } }, version: 2 })
+    )
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().templateId).toBe('import')
 })

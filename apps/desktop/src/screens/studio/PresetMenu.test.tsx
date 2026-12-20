@@ -92,8 +92,8 @@ test('a saved preset holds no file: not in the preset, not in storage', async ()
     const graph = usePresets.getState().presets.import[0].graph
     expect(graph.nodes.find((n) => n.type === 'import')!.params.file).toBeNull()
     expect(valuesOf(graph).fit).toBe('actual')
-    await vi.waitFor(() => expect(localStorage.getItem('xpen-presets')).toContain('Mine'))
-    expect(localStorage.getItem('xpen-presets')).not.toContain('secret')
+    await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
+    expect(localStorage.getItem('xpen-presets-2')).not.toContain('secret')
 })
 
 test('a saved preset holds no image: not in the preset, not in storage', async () => {
@@ -115,8 +115,8 @@ test('a saved preset holds no image: not in the preset, not in storage', async (
 
         const graph = usePresets.getState().presets.photo[0].graph
         expect(graph.nodes.find((n) => n.id === 'core')!.params.image).toBeNull()
-        await vi.waitFor(() => expect(localStorage.getItem('xpen-presets')).toContain('Mine'))
-        expect(localStorage.getItem('xpen-presets')).not.toContain('secret')
+        await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
+        expect(localStorage.getItem('xpen-presets-2')).not.toContain('secret')
     } finally {
         templates.splice(
             templates.findIndex((t) => t.id === fake.id),

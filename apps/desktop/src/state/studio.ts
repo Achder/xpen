@@ -20,7 +20,7 @@ import {
 import { temporal } from 'zundo'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { settingsStorage } from '../lib/storage'
+import { settingsStorageFrom } from '../lib/storage'
 
 export type Layout = 'reachable' | 'sheet'
 
@@ -338,9 +338,10 @@ export const useStudio = create<StudioState>()(
             }
         ),
         {
-            name: 'xpen-studio',
+            // A new name: an older build reads xpen-studio and would lose what this build stores as graphs.
+            name: 'xpen-studio-2',
             version: 2,
-            storage: createJSONStorage(() => settingsStorage()),
+            storage: createJSONStorage(() => settingsStorageFrom('xpen-studio')),
             partialize: (s) => ({
                 templateId: s.templateId,
                 mode: s.mode,

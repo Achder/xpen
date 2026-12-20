@@ -1,13 +1,15 @@
 import { getTemplate, valuesOf, withValue } from '@xpen/tools'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { presetName, resetPresetsStore, usePresets } from './presets'
 
 const grid = getTemplate('grid')!.graph
 const gridWith = (xShapes: number) => withValue(grid, 'xShapes', xShapes)
 
-beforeEach(() => {
-    localStorage.clear()
+beforeEach(async () => {
     resetPresetsStore()
+    // The reset is written to storage a moment later; wait for it so it does not hide stored data.
+    await new Promise((resolve) => setTimeout(resolve))
+    localStorage.clear()
 })
 
 const names = () => (usePresets.getState().presets.grid ?? []).map((p) => p.name)
@@ -73,7 +75,28 @@ test('old presets with flat params load as graphs; presets of unknown tools are 
 
 test('a preset with a graph loads as stored', async () => {
     const entry = { name: 'C', graph: { nodes: 'not checked here' }, offset: { copies: [] }, savedAt: 'x' }
-    localStorage.setItem('xpen-presets', JSON.stringify({ state: { presets: { grid: [entry] } }, version: 2 }))
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { grid: [entry] } }, version: 2 }))
     await usePresets.persist.rehydrate()
     expect(usePresets.getState().presets).toEqual({ grid: [entry] })
+})
+
+test('an older build keeps its stored presets: new presets are written under the new name only', async () => {
+    const old = JSON.stringify({
+        state: { presets: { grid: [{ name: 'Old', params: {}, savedAt: 'x' }] } },
+        version: 1,
+    })
+    localStorage.setItem('xpen-presets', old)
+    await usePresets.persist.rehydrate()
+    expect(names()).toEqual(['Old'])
+    usePresets.getState().save('grid', 'New', gridWith(2))
+    await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('New'))
+    expect(localStorage.getItem('xpen-presets')).toBe(old)
+})
+
+test('when both names hold presets, the presets of the new name win', async () => {
+    const entry = (name: string) => ({ name, graph: grid, savedAt: 'x' })
+    localStorage.setItem('xpen-presets', JSON.stringify({ state: { presets: { grid: [entry('Old')] } }, version: 2 }))
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { grid: [entry('New')] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    expect(names()).toEqual(['New'])
 })

@@ -1,7 +1,7 @@
 import { getTemplate, graphFromValues, type Graph } from '@xpen/tools'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { settingsStorage } from '../lib/storage'
+import { settingsStorageFrom } from '../lib/storage'
 
 export interface Preset {
     name: string
@@ -85,9 +85,10 @@ export const usePresets = create<PresetsState>()(
             },
         }),
         {
-            name: 'xpen-presets',
+            // A new name: an older build reads xpen-presets and would lose what this build stores as graphs.
+            name: 'xpen-presets-2',
             version: 2,
-            storage: createJSONStorage(() => settingsStorage()),
+            storage: createJSONStorage(() => settingsStorageFrom('xpen-presets')),
             partialize: (s) => ({ presets: s.presets }),
             // Any stored shape (version 1 too) is checked and converted in merge, so migrate keeps it as it is.
             migrate: (persisted) => persisted,
