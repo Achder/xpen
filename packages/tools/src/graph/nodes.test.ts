@@ -47,7 +47,7 @@ describe('foundation nodes', () => {
         ])
     })
 
-    it('orders the chain params like the wrappers', () => {
+    it('puts the position, pen and border params after those of the core node', () => {
         expect(Object.keys(chainTool(base).params).slice(-10)).toEqual([
             'placeRotation',
             'placeScale',

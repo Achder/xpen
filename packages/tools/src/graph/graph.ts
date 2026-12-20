@@ -5,6 +5,8 @@ import type { Graph, GraphNode, GraphStructure, NodeLookup, Wire } from './types
 export const MAX_NODES = 200
 /** Raw wires read from storage; a valid graph has far fewer. */
 const MAX_WIRES = 2000
+/** Raw exposed entries read from storage; later ones are ignored. */
+const MAX_EXPOSED = 2000
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 const MAX_LABEL = 40
 
@@ -102,7 +104,7 @@ export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType): Gr
     })
 
     const exposed = new Set<string>()
-    for (const e of Array.isArray(raw.exposed) ? raw.exposed : []) {
+    for (const e of Array.isArray(raw.exposed) ? raw.exposed.slice(0, MAX_EXPOSED) : []) {
         if (typeof e !== 'string') continue
         const dot = e.indexOf('.')
         const node = out.find((n) => n.id === e.slice(0, dot))

@@ -101,6 +101,12 @@ describe('sanitizeGraph', () => {
         expect(got.nodes[1]).not.toHaveProperty('label')
     })
 
+    it('reads at most 2000 exposed entries', () => {
+        const entries = [...Array<string>(2000).fill('zz.n'), 'a.n']
+        expect(clean({ ...G(), exposed: entries })!.exposed).toEqual([])
+        expect(clean({ ...G(), exposed: ['a.n', ...entries.slice(1)] })!.exposed).toEqual(['a.n'])
+    })
+
     it('keeps each existing exposed param once', () => {
         const g = { ...G(), exposed: ['a.n', 'a.n', 'a.nope', 'zz.n', 7] }
         expect(clean(g)!.exposed).toEqual(['a.n'])

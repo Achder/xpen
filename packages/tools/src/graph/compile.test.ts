@@ -320,3 +320,30 @@ describe('compileGraph identity', () => {
         expect(() => compileGraph({ nodes: [{ id: 'a', type: 'src' }], wires: [] }, testTypes)).toThrow()
     })
 })
+
+describe('prepared data of a node', () => {
+    it('is only read from the data the node owns, not from Object.prototype', () => {
+        const seen: unknown[] = []
+        const probe = defineNode({
+            type: 'probe',
+            name: 'Probe',
+            category: 'source',
+            inputs: [],
+            output: 'art',
+            params: {},
+            lineArt: (_p, _c, _i, data) => (seen.push(data), []),
+        })
+        const types: NodeLookup = (t) => (t === 'probe' ? probe : testTypes(t))
+        const g = graphOf(
+            [
+                ['constructor', 'src'],
+                ['o', 'out'],
+            ],
+            [['constructor', 'o', 'art']]
+        )
+        g.nodes[0].type = 'probe'
+        const tool = compileGraph(structureOf(g), types)
+        tool.lineArt(defaultParams(tool.params), { frame }, {})
+        expect(seen).toEqual([undefined])
+    })
+})

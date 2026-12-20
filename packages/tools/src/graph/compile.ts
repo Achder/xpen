@@ -56,6 +56,7 @@ export function compileGraph(
     const depKey = (id: string, key: string) => (key === 'penMode' ? penModeKey : flatKey(id, key))
 
     // A node's local values: its own values plus the pen mode of the output node, built one time per values object.
+    // They are kept per values object: a caller must not change a values object after its first use.
     const locals = new WeakMap<object, Map<string, Values>>()
     const local = (P: Values, id: string): any => {
         let byNode = locals.get(P)
@@ -127,6 +128,9 @@ export function compileGraph(
         for (const k of deps) if (k !== undefined && !prepareDeps.includes(k)) prepareDeps.push(k)
     }
 
+    /** The prepared data of a node; an id like `constructor` must not reach an inherited member. */
+    const dataOf = (data: Data, id: string) => (data && Object.hasOwn(data, id) ? data[id] : undefined)
+
     function lineArt(P: Values, ctx: { frame: Size }, data: Data): Geometry {
         const frames = framesOf(P, ctx.frame)
         const memo = new Map<string, Geometry>()
@@ -135,7 +139,7 @@ export function compileGraph(
             if (done) return done
             const inputs: Record<string, Geometry> = {}
             for (const { key, from } of inputsOf.get(id)!) inputs[key] = from === undefined ? [] : art(from)
-            const out = node(id).lineArt(local(P, id), { frame: frames.get(id)! }, inputs, data?.[id])
+            const out = node(id).lineArt(local(P, id), { frame: frames.get(id)! }, inputs, dataOf(data, id))
             memo.set(id, out)
             return out
         }
@@ -150,7 +154,7 @@ export function compileGraph(
             for (const { key, from } of inputsOf.get(id)!) {
                 inputs[key] = from === undefined ? () => {} : (target) => draw(from, target)
             }
-            if (t.color) t.color(target, local(P, id), { frame: frames.get(id)! }, inputs, data?.[id])
+            if (t.color) t.color(target, local(P, id), { frame: frames.get(id)! }, inputs, dataOf(data, id))
             else for (const { key } of t.inputs) inputs[key](target)
         }
         draw(outId, target)
@@ -181,7 +185,7 @@ export function compileGraph(
         const gestures = (id: string): CanvasGesture[] => {
             const t = node(id)
             const f = frames.get(id)!
-            const own = t.canvas ? ownGestures(id, t.canvas(local(P, id), f, data?.[id])) : []
+            const own = t.canvas ? ownGestures(id, t.canvas(local(P, id), f, dataOf(data, id))) : []
             const upstream = children.get(id)!.flatMap(gestures)
             return [...own, ...(t.mapGestures ? t.mapGestures(local(P, id), f, upstream) : upstream)]
         }
@@ -189,13 +193,13 @@ export function compileGraph(
     }
 
     function messages(P: Values, data: Data): ToolMessage[] {
-        return order.flatMap((id) => node(id).messages?.(local(P, id), data?.[id]) ?? [])
+        return order.flatMap((id) => node(id).messages?.(local(P, id), dataOf(data, id)) ?? [])
     }
 
     function dynamicOptions(data: Data): NodeOptions {
         const out: NodeOptions = {}
         for (const id of order) {
-            const options = node(id).dynamicOptions?.(data?.[id]) ?? {}
+            const options = node(id).dynamicOptions?.(dataOf(data, id)) ?? {}
             for (const [key, list] of Object.entries(options)) out[flatKey(id, key)] = list
         }
         return out
