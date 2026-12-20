@@ -294,7 +294,11 @@ export function ParamPanel({
                                     {pins ? (
                                         <div className="flex items-start gap-1">
                                             <div className="grid min-w-0 flex-1">{control}</div>
-                                            <PinButton schema={schema} keys={itemKeys(item)} pins={pins} />
+                                            <PinButton
+                                                label={itemLabel(item, schema, name)}
+                                                keys={itemKeys(item)}
+                                                pins={pins}
+                                            />
                                         </div>
                                     ) : (
                                         control
@@ -322,13 +326,21 @@ function itemKeys(item: Item): string[] {
     return item.type === 'pair' ? [item.key, item.y] : [item.key]
 }
 
+/** The name of a grid item: its param, its pair, or the colors or switches of its section. */
+function itemLabel(item: Item, schema: ParamSchema, section: string): string {
+    if (item.type === 'palette') return `${section} colors`
+    if (item.type === 'switches') return `${section} switches`
+    return item.type === 'pair' ? (schema[item.key] as NumberSpec).pair!.label : schema[item.key].label
+}
+
 /** Pins or unpins all params of an item; pinned when all are. */
 function PinButton({
-    schema,
+    label,
     keys,
     pins,
 }: {
-    schema: ParamSchema
+    /** The name of the item. */
+    label: string
     keys: string[]
     pins: NonNullable<ParamPanelProps['pins']>
 }) {
@@ -336,7 +348,7 @@ function PinButton({
     const Icon = pinned ? Pin : PinOff
     return (
         <IconButton
-            label={`Pin ${schema[keys[0]].label}`}
+            label={`Pin ${label}`}
             aria-pressed={pinned}
             icon={<Icon aria-hidden="true" className="size-3" />}
             onClick={() => pins.toggle(keys, !pinned)}

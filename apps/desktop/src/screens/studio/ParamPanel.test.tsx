@@ -409,6 +409,10 @@ const pinTool = defineTool({
             pair: { y: 'y', label: 'Pad', control: 'sphere' },
         },
         y: { kind: 'number', label: 'Pad Y', min: 0, max: 10, step: 1, default: 4 },
+        c1: { kind: 'color', label: 'Fill Start', section: 'Fill', default: '#000000' },
+        c2: { kind: 'color', label: 'Fill End', section: 'Fill', default: '#ffffff' },
+        t1: { kind: 'toggle', label: 'Outline', section: 'Fill', default: false },
+        t2: { kind: 'toggle', label: 'Hatch', section: 'Fill', default: true },
     },
     lineArt: () => [],
 }) as unknown as AnyTool
@@ -430,7 +434,7 @@ test('with a schema the panel shows only its params', () => {
     expect(screen.queryByLabelText('Pad X')).toBeNull()
 })
 
-test('a pin button toggles the keys of its item; a pair toggles both', async () => {
+test('a pin button toggles the keys of its item and names it; a pair, a palette and switches toggle all', async () => {
     const toggle = vi.fn()
     render(
         <ParamPanel
@@ -445,14 +449,18 @@ test('a pin button toggles the keys of its item; a pair toggles both', async () 
     expect(screen.getByRole('button', { name: 'Pin Alpha' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Pin Beta' })).toHaveAttribute('aria-pressed', 'false')
     // The pair is pinned only when both its keys are.
-    expect(screen.getByRole('button', { name: 'Pin Pad X' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Pin Pad' })).toHaveAttribute('aria-pressed', 'false')
 
     await userEvent.click(screen.getByRole('button', { name: 'Pin Beta' }))
     expect(toggle).toHaveBeenLastCalledWith(['b'], true)
     await userEvent.click(screen.getByRole('button', { name: 'Pin Alpha' }))
     expect(toggle).toHaveBeenLastCalledWith(['a'], false)
-    await userEvent.click(screen.getByRole('button', { name: 'Pin Pad X' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Pin Pad' }))
     expect(toggle).toHaveBeenLastCalledWith(['x', 'y'], true)
+    await userEvent.click(screen.getByRole('button', { name: 'Pin Fill colors' }))
+    expect(toggle).toHaveBeenLastCalledWith(['c1', 'c2'], true)
+    await userEvent.click(screen.getByRole('button', { name: 'Pin Fill switches' }))
+    expect(toggle).toHaveBeenLastCalledWith(['t1', 't2'], true)
 })
 
 test('without pins there is no pin button', () => {

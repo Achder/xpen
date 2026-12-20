@@ -149,8 +149,14 @@ export function StudioScreen({
     useTemplates((s) => s.templates)
     const template = findTemplate(templateId)
     const toolName = template?.name ?? 'Template'
-    // The panel shows the pinned params, or all params of the selected node (while the graph has that node).
+    // The panel shows the pinned params, or all params of the selected node (while the graph has that node). A template
+    // change or closing the editor gives back the pinned params.
     const [selected, setSelected] = useState<string | null>(initialSelectedNode ?? null)
+    const [seen, setSeen] = useState({ templateId, editorOpen })
+    if (seen.templateId !== templateId || seen.editorOpen !== editorOpen) {
+        setSeen({ templateId, editorOpen })
+        if (seen.templateId !== templateId || !editorOpen) setSelected(null)
+    }
     const selectedNode = selected !== null && graph.nodes.some((n) => n.id === selected) ? selected : null
     const schema = useMemo(() => panelSchema(graph, selectedNode), [graph, selectedNode])
     const pins = useMemo(() => {
@@ -168,10 +174,10 @@ export function StudioScreen({
     }, [graph, templateId])
     const resetLabel = useMemo(
         () =>
-            template && structureKey(structureOf(graph)) !== structureKey(structureOf(template.graph))
+            template && structureKey(tool.structure) !== structureKey(structureOf(template.graph))
                 ? 'Reset to template'
                 : undefined,
-        [graph, template]
+        [tool, template]
     )
 
     // The editor may take the room that the preview and it share, less 200 px for the preview; the stored height stays
@@ -393,13 +399,18 @@ export function StudioScreen({
                 )}
                 <PresetMenu key={templateId} templateId={templateId} graph={graph} />
                 {selectedNode !== null && (
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-sm font-semibold text-text">
-                            {nodeName(graph, selectedNode)}
-                        </span>
-                        <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
-                            Show pinned
-                        </Button>
+                    <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate text-sm font-semibold text-text">
+                                {nodeName(graph, selectedNode)}
+                            </span>
+                            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                                Show pinned
+                            </Button>
+                        </div>
+                        {Object.keys(schema).length === 0 && (
+                            <p className="text-sm text-muted">This node has no parameters.</p>
+                        )}
                     </div>
                 )}
                 <ParamPanel

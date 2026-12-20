@@ -231,6 +231,33 @@ test('a selected node that is removed gives back the pinned params', () => {
     expect(controls().getByLabelText('Stride')).toBeInTheDocument()
 })
 
+test('a template change gives back the pinned params', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen initialSelectedNode="core" />)
+    expect(controls().getByRole('button', { name: 'Show pinned' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().setTemplate('grid'))
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+test('closing the node editor gives back the pinned params', () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().setEditorOpen(true)
+    render(<StudioScreen initialSelectedNode="core" />)
+    expect(controls().getByRole('button', { name: 'Show pinned' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().setEditorOpen(false))
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+test('a selected node without params says so', () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().addNode('swirly', 'merge', { x: 0, y: 0 })
+    render(<StudioScreen initialSelectedNode="n1" />)
+    expect(controls().getByText('Merge')).toBeInTheDocument()
+    expect(controls().getByText('This node has no parameters.')).toBeInTheDocument()
+})
+
 test('the reset button says Reset to template once the structure differs from the template', () => {
     useStudio.getState().setTemplate('swirly')
     render(<StudioScreen />)
