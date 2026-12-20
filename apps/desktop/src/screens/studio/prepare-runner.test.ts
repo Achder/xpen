@@ -1,11 +1,11 @@
-import { defaultParams, defineTool, gridTool } from '@xpen/tools'
+import { defaultParams, defineTool, gridTool, type GraphStructure } from '@xpen/tools'
 import { packGeometry } from '@xpen/vector/packed'
 import { expect, test } from 'vitest'
 import { createPrepareRunner, SupersededError, type WorkerLike } from './prepare-runner'
 
 interface Request {
     id: number
-    toolId: string
+    structure: GraphStructure
     params: Record<string, unknown>
     frame: { w: number; h: number }
     draft?: boolean
@@ -72,12 +72,12 @@ test('inline prepare errors reject', async () => {
     await expect(runner.run(broken, { n: 3 }, frame)).rejects.toThrow('boom')
 })
 
-test('a worker tool posts { id, toolId, params, frame, draft } and resolves with the data', async () => {
+test('a worker tool posts { id, structure, params, frame, draft } and resolves with the data', async () => {
     const { runner, workers } = setup()
     const p = runner.run(gridTool, { xShapes: 2 }, frame)
     expect(workers).toHaveLength(1)
     expect(workers[0].posted).toEqual([
-        { id: expect.any(Number), toolId: 'grid', params: { xShapes: 2 }, frame, draft: false },
+        { id: expect.any(Number), structure: gridTool.structure!, params: { xShapes: 2 }, frame, draft: false },
     ])
     workers[0].respond('done')
     await expect(p).resolves.toEqual({ data: 'done', coarse: false })

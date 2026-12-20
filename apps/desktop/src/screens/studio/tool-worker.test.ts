@@ -38,7 +38,7 @@ test('transferList also collects the typed arrays of each node in prepared graph
 test('the worker answers with the prepared data and its line art, and transfers their buffers', async () => {
     const params = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
     const frame = { w: 10, h: 10 }
-    const calls = await send({ id: 7, toolId: 'grid', params, frame })
+    const calls = await send({ id: 7, structure: gridTool.structure!, params, frame })
     expect(calls).toHaveLength(1)
     const [msg, options] = calls[0] as unknown as [
         { id: number; ok: boolean; data: { core: { displacement: Float32Array } }; geometry: PackedGeometry },
@@ -57,7 +57,7 @@ test('a line-art error keeps the prepared data and says what went wrong', async 
     vi.spyOn(gridTool, 'lineArt').mockImplementation(() => {
         throw new Error('No lines.')
     })
-    const calls = await send({ id: 9, toolId: 'grid', params, frame: { w: 10, h: 10 } })
+    const calls = await send({ id: 9, structure: gridTool.structure!, params, frame: { w: 10, h: 10 } })
     const [msg, options] = calls[0] as unknown as [
         { ok: boolean; data: { core: { displacement: Float32Array } }; geometry?: unknown; lineArtError: string },
         { transfer: ArrayBuffer[] },
@@ -69,14 +69,42 @@ test('a line-art error keeps the prepared data and says what went wrong', async 
     expect(options.transfer).toEqual([msg.data.core.displacement.buffer])
 })
 
-test('the worker answers an unknown tool with an error', async () => {
-    const calls = await send({ id: 8, toolId: 'nope', params: {}, frame: { w: 10, h: 10 } })
-    expect(calls[0][0]).toEqual({ id: 8, ok: false, error: 'Unknown tool: nope' })
+test('the worker answers a structure that does not compile with the error', async () => {
+    const structure = { nodes: [{ id: 'a', type: 'nope' }], wires: [] }
+    const calls = await send({ id: 8, structure, params: {}, frame: { w: 10, h: 10 } })
+    expect(calls[0][0]).toMatchObject({ id: 8, ok: false, error: expect.stringContaining('Unknown node type: nope') })
+})
+
+test('the worker answers a request without a structure with an error', async () => {
+    const calls = await send({ id: 11, params: {}, frame: { w: 10, h: 10 } })
+    expect(calls[0][0]).toMatchObject({ id: 11, ok: false })
+})
+
+test('the worker prepares the structure it is sent: the grid plus an unwired merge node gives the grid geometry', async () => {
+    const params = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
+    const frame = { w: 10, h: 10 }
+    const structure = { ...gridTool.structure!, nodes: [...gridTool.structure!.nodes, { id: 'm', type: 'merge' }] }
+    const [[plain]] = await send({ id: 12, structure: gridTool.structure!, params, frame })
+    const [[merged]] = await send({ id: 13, structure, params, frame })
+    expect(merged).toMatchObject({ id: 13, ok: true })
+    expect((merged as { geometry: unknown }).geometry).toEqual((plain as { geometry: unknown }).geometry)
+})
+
+test('the render worker answers an error for a structure that does not compile or is missing', async () => {
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas)
+    const bad = await send(renderRequest({ seq: 5, structure: { nodes: [{ id: 'a', type: 'nope' }], wires: [] } }))
+    expect(bad[0][0]).toMatchObject({
+        type: 'error',
+        seq: 5,
+        error: expect.stringContaining('Unknown node type: nope'),
+    })
+    const none = await send(renderRequest({ seq: 6, structure: undefined }))
+    expect(none[0][0]).toMatchObject({ type: 'error', seq: 6 })
 })
 
 test('a coarse draft is answered with its data only: the render worker makes its line art', async () => {
     const params = defaultParams(gridTool.params)
-    const calls = await send({ id: 10, toolId: 'grid', params, frame: { w: 180, h: 267 }, draft: true })
+    const calls = await send({ id: 10, structure: gridTool.structure!, params, frame: { w: 180, h: 267 }, draft: true })
     const [msg, options] = calls[0] as unknown as [
         { ok: boolean; coarse: boolean; data: { core: { displacement: Float32Array } }; geometry?: unknown },
         { transfer: ArrayBuffer[] },
@@ -114,7 +142,7 @@ class FakeOffscreenCanvas {
 const renderRequest = (over: Partial<RenderRequest>): RenderRequest => ({
     type: 'render',
     seq: 1,
-    toolId: 'grid',
+    structure: gridTool.structure!,
     mode: 'lineArt',
     params: {},
     frame: { x: 15, y: 15, w: 180, h: 267 },
