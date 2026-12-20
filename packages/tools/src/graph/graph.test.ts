@@ -189,6 +189,24 @@ describe('structureKey', () => {
     })
 })
 
+describe('structureKey literal', () => {
+    it('is the same for three wires in two orders', () => {
+        const wires = [
+            { from: 'j', to: 'o', input: 'art' },
+            { from: 'a', to: 'j', input: 'front' },
+            { from: 'a', to: 'j', input: 'back' },
+        ]
+        const nodes = [
+            { id: 'a', type: 'src' },
+            { id: 'j', type: 'join' },
+            { id: 'o', type: 'out' },
+        ]
+        const key = '[[["a","src"],["j","join"],["o","out"]],[["a","j","back"],["a","j","front"],["j","o","art"]]]'
+        expect(structureKey({ nodes, wires })).toBe(key)
+        expect(structureKey({ nodes, wires: [...wires].reverse() })).toBe(key)
+    })
+})
+
 describe('checkStructure', () => {
     it('names an unknown type and a cycle', () => {
         expect(checkStructure(structureOf(withNodes([node('b', 'nope')])), testTypes)).toBe('Unknown node type: nope')

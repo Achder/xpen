@@ -19,10 +19,8 @@ export function structureOf(graph: Graph): GraphStructure {
 
 /** The same for graphs of one structure: nodes in order, wires sorted. */
 export function structureKey(s: GraphStructure): string {
-    const wires = s.wires
-        .map((w) => [w.from, w.to, w.input])
-        .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
-    return JSON.stringify([s.nodes.map((n) => [n.id, n.type]), wires])
+    const wires = s.wires.map((w) => JSON.stringify([w.from, w.to, w.input])).sort()
+    return `[${JSON.stringify(s.nodes.map((n) => [n.id, n.type]))},[${wires.join(',')}]]`
 }
 
 /** The first problem of a graph structure as a message, or null. */
