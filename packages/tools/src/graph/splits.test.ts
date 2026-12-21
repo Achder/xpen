@@ -5,6 +5,7 @@ import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
 import { coreTemplate, getTemplate, splitTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
+import { wavesSheet } from '../waves/waves'
 import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
@@ -13,7 +14,7 @@ import { missingNodeTypes } from './panel'
 import { coreSplits, expandSplits, ringsChain, type SplitStep } from './splits'
 import { graphOf, testTypes } from './test-nodes'
 import { defineNode, type NodeLookup, type SpecOverride, type Template } from './types'
-import { toolOf } from './values'
+import { toolOf, valuesOf } from './values'
 
 /** Shapes through, with one param: a chain node that owns a key of the old node. */
 const shade = defineNode({
@@ -347,15 +348,21 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['swirly', swirlySheet, ['fillAlphaScale', 'strokeAlphaScale']],
         ['squaddle', squaddleSheet, ['fillAlphaScale', 'strokeAlphaScale']],
         ['wordy', wordySheet, []],
+        ['waves', wavesSheet, []],
     ] as const
-    const chainIds = new Set(['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg'])
-
-    it.each(cases)('loads %s as the graph of its template', (id, sheet, added) => {
-        const template = getTemplate(id)!
-        const core: Record<string, unknown> = defaultParams(sheet as ParamSchema)
-        for (const key of added) delete core[key]
+    const chainIds = new Set([
+        'core',
+        'core-fill',
+        'core-hidden',
+        'core-pens',
+        'core-connect',
+        'core-colours',
+        'core-bg',
+    ])
+    /** The old 4-node graph of a built-in tool: `core` with the values of `core`, pinning what the template pins. */
+    function oldGraph(id: string, core: Record<string, unknown>) {
         const defaults = (type: string) => defaultParams(getNodeType(type)!.params)
-        const old = {
+        return {
             version: 1,
             nodes: [
                 { id: 'core', type: id, x: 0, y: 0, params: core },
@@ -365,15 +372,43 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
             ],
             wires: [wire('core', 'place', 'art'), wire('place', 'border', 'art'), wire('border', 'plot', 'art')],
             // the old core node had every key the chain nodes of the template pin
-            exposed: template.graph.exposed.map((ref) => {
+            exposed: getTemplate(id)!.graph.exposed.map((ref) => {
                 const [node, key] = ref.split('.')
                 return chainIds.has(node) ? `core.${key}` : ref
             }),
         }
+    }
+
+    it.each(cases)('loads %s as the graph of its template', (id, sheet, added) => {
+        const template = getTemplate(id)!
+        const core: Record<string, unknown> = defaultParams(sheet as ParamSchema)
+        for (const key of added) delete core[key]
+        const old = oldGraph(id, core)
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         expect(g.nodes).toEqual(template.graph.nodes)
         expect(g.wires).toEqual(template.graph.wires)
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed))
         expect(toolOf(g).id).toBe(id)
+    })
+
+    it('loads a Waves graph with Connect Rows and Fill on, changed values and two pins removed', () => {
+        const template = getTemplate('waves')!
+        const changed = { connect: true, fill: true, rows: 33, shape: 'saw', strokeEnd: '#123456', bgAngle: 45 }
+        const core = { ...defaultParams(wavesSheet), ...changed, pens: [2, 3] }
+        const old = oldGraph('waves', core)
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.connect' && ref !== 'core.rows')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ fill: true, rows: 33, shape: 'saw' })
+        expect(params('core-connect')).toEqual({ connect: true })
+        expect(params('core-pens')).toEqual({ pens: [2, 3] })
+        expect(params('core-colours').strokeEnd).toBe('#123456')
+        expect(params('core-bg').bgAngle).toBe(45)
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core-connect.connect', 'core.rows']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('waves')
+        expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3] })
     })
 })

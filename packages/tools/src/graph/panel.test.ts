@@ -66,7 +66,7 @@ describe('panelSchema', () => {
         const g = setExposed(addNode(getTemplate('waves')!.graph, 'grid', { x: 0, y: 0 }), ['n1.xShapes'], true)
         const schema = panelSchema(g, null)
         const { params, owners } = toolOf(g)
-        const names: Record<string, string> = { core: 'Waves', n1: 'Grid' }
+        const names: Record<string, string> = { core: 'Wave Rows', n1: 'Grid' }
         for (const key of Object.keys(schema)) {
             const section = (params[key] as { section?: string }).section ?? 'Parameters'
             const name = names[owners[key].node]

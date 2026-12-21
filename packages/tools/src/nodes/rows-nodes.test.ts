@@ -10,7 +10,7 @@ import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
 import { joinByPen, occludeGeometry, packParts } from '../occlude'
 import { defaultParams } from '../params'
 import { edgesBelow } from '../rows'
-import { wavesTool } from '../waves/waves'
+import { wavesSheet } from '../waves/waves'
 import { connectRowsNode } from './connect-rows'
 import { fillBelowNode } from './fill-below'
 import { joinLinesNode } from './join-lines'
@@ -193,7 +193,7 @@ describe('connect rows', () => {
     })
 
     it('has the connect toggle of Waves, without its rule', () => {
-        const { visibleWhen: _, ...spec } = wavesTool.params.connect
+        const { visibleWhen: _, ...spec } = wavesSheet.connect
         expect(connectRowsNode.params).toEqual({ connect: spec })
         expect(connectRowsNode.params.connect).not.toHaveProperty('visibleWhen')
     })

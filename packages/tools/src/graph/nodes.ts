@@ -20,7 +20,7 @@ import { squaddleShapesNode } from '../squaddle/squaddle'
 import { swirlyRingsNode } from '../swirly/swirly'
 import { textTool } from '../text/text'
 import { twistTool } from '../twist/twist'
-import { wavesTool } from '../waves/waves'
+import { waveColoursNode, waveRowsNode } from '../waves/waves'
 import { wordyCopiesNode } from '../wordy/wordy'
 import { coreNode } from './core'
 import { defineNode, type AnyNodeType, type NodeLookup } from './types'
@@ -43,7 +43,6 @@ export const mergeNode = defineNode({
 const coreNodes = [
     gridTool,
     textTool,
-    wavesTool,
     knotTool,
     displaceTool,
     cityTool,
@@ -73,6 +72,8 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,
+        waveRowsNode,
+        waveColoursNode,
     ].map((t): [string, AnyNodeType] => [t.type, t])
 )
 

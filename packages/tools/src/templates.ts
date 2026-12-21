@@ -1,10 +1,11 @@
 import type { ParamSchema } from './define'
 import { getNodeType } from './graph/nodes'
-import { ringsChain, type SplitStep } from './graph/splits'
+import { ringsChain, wavesChain, type SplitStep } from './graph/splits'
 import type { SpecOverride, Template } from './graph/types'
 import { defaultParams } from './params'
 import { squaddleSheet } from './squaddle/squaddle'
 import { swirlySheet } from './swirly/swirly'
+import { wavesSheet } from './waves/waves'
 import { wordySheet } from './wordy/wordy'
 
 /**
@@ -96,7 +97,7 @@ export const templates: Template[] = [
     splitTemplate('squaddle', 'Squaddle', ringsChain('squaddle-shapes'), squaddleSheet),
     splitTemplate('wordy', 'Wordy', ringsChain('wordy-copies'), wordySheet),
     coreTemplate('text', 'Text', 'text', false),
-    coreTemplate('waves', 'Waves', 'waves', true),
+    splitTemplate('waves', 'Waves', wavesChain, wavesSheet),
     coreTemplate('knot', 'Knot', 'knot', true),
     coreTemplate('displace', 'Displace', 'displace', true),
     coreTemplate('city', 'City', 'city', false),
