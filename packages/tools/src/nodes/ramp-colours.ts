@@ -1,9 +1,15 @@
+import type { Geometry } from '@xpen/vector/geometry'
 import { colorParams, colorRamp } from '../color/mix'
 import { seesaw } from '../form'
-import { defineNode } from '../graph/types'
+import { defineNode, type ShapeLines } from '../graph/types'
 
 const fill = 'Fill'
 const stroke = 'Stroke'
+
+/** The lines of the shapes, each on the pen of its shape (pen 1 with no pens). */
+export function shapeGeometry(v: ShapeLines): Geometry {
+    return v.lines.map((l) => ({ pen: v.pens ? v.pens[l.part] : 1, points: l.points }))
+}
 
 /** Paints the shapes in colours that run from the first shape to the last; the shapes become art. */
 export const rampColoursNode = defineNode({
@@ -123,10 +129,7 @@ export const rampColoursNode = defineNode({
         },
         ...colorParams('lch'),
     },
-    lineArt: (_p, _ctx, inputs) => {
-        const v = inputs.shapes
-        return v.lines.map((l) => ({ pen: v.pens ? v.pens[l.part] : 1, points: l.points }))
-    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
     color(target, p, _ctx, inputs) {
         const v = inputs.shapes
         const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)

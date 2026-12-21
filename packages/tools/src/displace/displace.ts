@@ -16,6 +16,7 @@ import {
     type PackedParts,
 } from '../occlude'
 import { spreadPens } from '../pens'
+import { edgesBelow } from '../rows'
 
 const lines = 'Lines'
 const noise = 'Noise'
@@ -286,15 +287,6 @@ function displacedPieces({ points, base }: Row): number[][] {
         }
     }
     return out
-}
-
-/** The edges that close a row into the area below it, down past the frame: from the row's last point to its first. */
-function edgesBelow(points: readonly number[], frame: Size): number[] {
-    let maxY = frame.h
-    for (let k = 1; k < points.length; k += 2) maxY = Math.max(maxY, points[k])
-    const floor = maxY + 1
-    const n = points.length
-    return [points[n - 2], points[n - 1], points[n - 2], floor, points[0], floor, points[0], points[1]]
 }
 
 export const displaceTool = defineTool<typeof params, Data>({

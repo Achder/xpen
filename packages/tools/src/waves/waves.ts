@@ -15,6 +15,7 @@ import {
     type PackedParts,
 } from '../occlude'
 import { spreadPens } from '../pens'
+import { areaBelow, edgesBelow } from '../rows'
 
 const rows = 'Rows'
 const wave = 'Wave'
@@ -563,20 +564,6 @@ export function waveRows(p: P, frame: Size): WaveRow[] {
         out.push({ t, points })
     }
     return out
-}
-
-/** The edges that close a row into the area below it, down past the frame: from the row's last point to its first. */
-function edgesBelow(points: readonly number[], frame: Size): number[] {
-    let maxY = frame.h
-    for (let k = 1; k < points.length; k += 2) maxY = Math.max(maxY, points[k])
-    const floor = maxY + 1
-    const n = points.length
-    return [points[n - 2], points[n - 1], points[n - 2], floor, points[0], floor, points[0], points[1]]
-}
-
-/** The area below a row, down past the frame: what the row hides of the rows behind it. */
-function areaBelow(points: readonly number[], frame: Size): number[] {
-    return [...points, ...edgesBelow(points, frame).slice(2)]
 }
 
 /** All rows as one serpentine line: odd rows run right to left. */

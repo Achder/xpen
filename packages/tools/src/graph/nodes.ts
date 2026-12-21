@@ -7,7 +7,11 @@ import { importTool } from '../import/tool'
 import { knotTool } from '../knot/knot'
 import { orbTool } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
+import { connectRowsNode } from '../nodes/connect-rows'
+import { fillBelowNode } from '../nodes/fill-below'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
+import { joinLinesNode } from '../nodes/join-lines'
+import { plainBackgroundNode } from '../nodes/plain-background'
 import { rampColoursNode } from '../nodes/ramp-colours'
 import { spreadPensNode } from '../nodes/spread-pens'
 import { positionNode } from '../placement'
@@ -61,6 +65,10 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         spreadPensNode,
         rampColoursNode,
         backgroundNode,
+        fillBelowNode,
+        connectRowsNode,
+        joinLinesNode,
+        plainBackgroundNode,
         ...coreNodes,
         swirlyRingsNode,
         squaddleShapesNode,
