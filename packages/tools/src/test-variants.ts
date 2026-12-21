@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Geometry } from '@xpen/vector/geometry'
 import type { ParamSpec, ParamValue, Tool } from './define'
 import { defaultParams } from './params'
@@ -40,4 +41,18 @@ export function firstDifference(a: Geometry, b: Geometry): string | null {
         }
     }
     return null
+}
+
+/** sha256 (hex, first 16 characters) over the pen, the point count and the exact bits of every coordinate. */
+export function hashOf(geometry: Geometry): string {
+    const n = geometry.reduce((s, l) => s + 2 + l.points.length, 0)
+    const values = new Float64Array(n)
+    let k = 0
+    for (const l of geometry) {
+        values[k++] = l.pen
+        values[k++] = l.points.length
+        values.set(l.points, k)
+        k += l.points.length
+    }
+    return createHash('sha256').update(new Uint8Array(values.buffer)).digest('hex').slice(0, 16)
 }

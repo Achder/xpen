@@ -1,8 +1,6 @@
-import { createHash } from 'node:crypto'
-import type { Geometry } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { tools } from './registry'
-import { variantsOf } from './test-variants'
+import { hashOf, variantsOf } from './test-variants'
 
 /**
  * Golden hashes of the full-quality line art (`await prepare` -> `lineArt`) of every tool except import, for the
@@ -56,20 +54,6 @@ const FRAMES = [
     { w: 180, h: 267 },
     { w: 267, h: 180 },
 ]
-
-/** sha256 (hex, first 16 characters) over the pen, the point count and the exact bits of every coordinate. */
-function hashOf(geometry: Geometry): string {
-    const n = geometry.reduce((s, l) => s + 2 + l.points.length, 0)
-    const values = new Float64Array(n)
-    let k = 0
-    for (const l of geometry) {
-        values[k++] = l.pen
-        values[k++] = l.points.length
-        values.set(l.points, k)
-        k += l.points.length
-    }
-    return createHash('sha256').update(new Uint8Array(values.buffer)).digest('hex').slice(0, 16)
-}
 
 const cases = tools
     .filter((t) => t.id !== 'import')
