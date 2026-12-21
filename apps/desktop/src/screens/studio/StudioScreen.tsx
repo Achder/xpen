@@ -408,8 +408,12 @@ export function StudioScreen({
                                 Show pinned
                             </Button>
                         </div>
-                        {Object.keys(schema).length === 0 && (
+                        {Object.keys(schema).length === 0 ? (
                             <p className="text-sm text-muted">This node has no parameters.</p>
+                        ) : (
+                            visibleParams(schema, params, mode).length === 0 && (
+                                <p className="text-sm text-muted">This node has no parameters in this mode.</p>
+                            )
                         )}
                     </div>
                 )}

@@ -190,6 +190,8 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
                 onSelectionChange={onSelectionChange}
                 fitView
                 fitViewOptions={FIT_VIEW_OPTIONS}
+                // the default 0.5 cannot fit the 8-node chain of Swirly at the default editor height
+                minZoom={0.25}
                 forceColorMode="dark"
             >
                 {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}

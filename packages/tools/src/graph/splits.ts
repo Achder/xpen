@@ -58,7 +58,8 @@ export function expandSplits(
 ): unknown {
     if (!isRecord(raw)) return raw
     const nodes = own(raw, 'nodes')
-    // More nodes: `sanitizeGraph` refuses the graph as it is.
+    // More nodes: `sanitizeGraph` refuses the graph as it is. It also refuses a stored graph whose expansion goes over
+    // `MAX_NODES` (for example 40 old cores and a plot: 201 nodes).
     if (!Array.isArray(nodes) || nodes.length > MAX_NODES) return raw
 
     const found = new Map<string, Split>()
