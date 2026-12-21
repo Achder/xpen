@@ -1,12 +1,10 @@
 import { sanitizeParams } from '../params'
+import { MAX_EXPOSED, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
+import { coreSplits, expandSplits } from './splits'
 import type { Graph, GraphNode, GraphStructure, NodeLookup, Wire } from './types'
 
-export const MAX_NODES = 200
-/** Raw wires read from storage; a valid graph has far fewer. */
-const MAX_WIRES = 2000
-/** Raw exposed entries read from storage; later ones are ignored. */
-const MAX_EXPOSED = 2000
+export { MAX_NODES }
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 const MAX_LABEL = 40
 
@@ -69,10 +67,12 @@ export function checkStructure(s: GraphStructure, types: NodeLookup): string | n
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
- * Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved.
+ * Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved. A split core node
+ * (an older build stored it) is replaced by its chain first.
  * With a `template`, a param that the stored node lacks (a later build added it) is pinned when the template pins it.
  */
-export function sanitizeGraph(raw: unknown, types: NodeLookup = getNodeType, template?: Graph): Graph | null {
+export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, template?: Graph): Graph | null {
+    const raw = expandSplits(stored, coreSplits, types)
     if (!isRecord(raw) || !Array.isArray(raw.nodes) || raw.nodes.length > MAX_NODES || !raw.nodes.every(isRecord)) {
         return null
     }

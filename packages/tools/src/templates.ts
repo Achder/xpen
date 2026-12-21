@@ -1,5 +1,7 @@
+import type { ParamSchema } from './define'
 import { getNodeType } from './graph/nodes'
-import type { Template } from './graph/types'
+import type { SplitStep } from './graph/splits'
+import type { SpecOverride, Template } from './graph/types'
 import { defaultParams } from './params'
 
 /**
@@ -26,6 +28,57 @@ export function coreTemplate(id: string, name: string, coreType: string, positio
             wires: chain.slice(1).map((to, i) => ({ from: chain[i], to, input: 'art' })),
             exposed: nodes.flatMap((n) => Object.keys(n.params).map((key) => `${n.id}.${key}`)),
         },
+    }
+}
+
+/**
+ * A built-in template whose core is a chain: `<chain>` → place → border → plot, with the sheet of the old tool. A sheet
+ * key belongs to the first chain node that has it; that node takes the sheet default, is exposed with it, and the sheet
+ * gives the param order and its resets and hints. Chain params that the sheet does not have are not exposed.
+ */
+export function splitTemplate(id: string, name: string, chain: readonly SplitStep[], sheet: ParamSchema): Template {
+    const ids = chain.map((step, i) => (i === 0 ? 'core' : `core-${step.suffix}`))
+    const typeOf = new Map<string, string>(chain.map((step, i) => [ids[i], step.type]))
+    typeOf.set('place', 'position').set('plot', 'plot').set('border', 'border')
+    const schemaOf = (nodeId: string) => getNodeType(typeOf.get(nodeId)!)!.params as ParamSchema
+    const owner = new Map<string, string>()
+    for (const key of Object.keys(sheet)) {
+        const at = ids.find((nodeId) => Object.hasOwn(schemaOf(nodeId), key))
+        if (at === undefined) throw new Error(`No node of the ${name} chain has the param ${key}`)
+        owner.set(key, at)
+    }
+    const wired = [...ids, 'place', 'border', 'plot']
+    const sheetValues = defaultParams(sheet)
+    const nodes = [...ids, 'place', 'plot', 'border'].map((nodeId) => {
+        const params = defaultParams(schemaOf(nodeId))
+        for (const key of Object.keys(params)) if (owner.get(key) === nodeId) params[key] = sheetValues[key]
+        return { id: nodeId, type: typeOf.get(nodeId)!, x: 220 * wired.indexOf(nodeId), y: 0, params }
+    })
+    const specs: Record<string, SpecOverride> = {}
+    for (const [key, spec] of Object.entries(sheet)) {
+        const over: SpecOverride = {}
+        if (spec.kind === 'number' && spec.reset !== undefined) over.reset = spec.reset
+        if (spec.hint !== undefined) over.hint = spec.hint
+        specs[`${owner.get(key)}.${key}`] = over
+    }
+    const inChain = new Set(ids)
+    return {
+        id,
+        name,
+        graph: {
+            version: 1,
+            nodes,
+            wires: wired
+                .slice(1)
+                .map((to, i) => ({ from: wired[i], to, input: i + 1 < ids.length ? chain[i + 1].input : 'art' })),
+            exposed: nodes.flatMap((n) =>
+                Object.keys(n.params)
+                    .filter((key) => !inChain.has(n.id) || owner.get(key) === n.id)
+                    .map((key) => `${n.id}.${key}`)
+            ),
+        },
+        specs,
+        order: Object.keys(sheet).map((key) => `${owner.get(key)}.${key}`),
     }
 }
 

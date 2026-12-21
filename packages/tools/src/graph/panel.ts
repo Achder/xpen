@@ -1,6 +1,7 @@
 import type { ParamSchema } from '../define'
 import { MAX_NODES } from './graph'
 import { getNodeType } from './nodes'
+import { coreSplits } from './splits'
 import type { Graph, NodeLookup } from './types'
 import { toolOf } from './values'
 
@@ -70,13 +71,17 @@ export function exposedKey(graph: Graph, flatKey: string): string | null {
     return Object.hasOwn(owners, flatKey) ? `${owners[flatKey].node}.${owners[flatKey].key}` : null
 }
 
-/** The node types of a stored graph that this build does not have: at most 5, each cut to 40 characters. */
+/**
+ * The node types of a stored graph that this build does not have, not counting split core types: at most 5, each cut
+ * to 40 characters.
+ */
 export function missingNodeTypes(raw: unknown, types: NodeLookup = getNodeType): string[] {
     if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { nodes?: unknown }).nodes)) return []
     const missing = new Set<string>()
     for (const node of (raw as { nodes: unknown[] }).nodes.slice(0, MAX_NODES)) {
         const type = typeof node === 'object' && node !== null ? (node as { type?: unknown }).type : undefined
-        if (typeof type === 'string' && !types(type)) missing.add(type.slice(0, MAX_TYPE_LENGTH))
+        if (typeof type === 'string' && !types(type) && !coreSplits.has(type))
+            missing.add(type.slice(0, MAX_TYPE_LENGTH))
         if (missing.size >= MAX_MISSING) break
     }
     return [...missing]

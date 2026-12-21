@@ -1,0 +1,129 @@
+import { MAX_EXPOSED, MAX_NODES, MAX_WIRES } from './limits'
+import { getNodeType } from './nodes'
+import type { NodeLookup } from './types'
+
+/** One node of the chain that replaces a split core node. The first has `suffix: ''` and keeps the old node's id. */
+export interface SplitStep {
+    suffix: string
+    type: string
+    /** The input of this node that takes the node before it; '' for the first node. */
+    input: string
+}
+
+/** source → `hidden` (hidden-lines) → `pens` (spread-pens) → `colours` (ramp-colours) → `bg` (background). */
+export function ringsChain(sourceType: string): readonly SplitStep[] {
+    return [
+        { suffix: '', type: sourceType, input: '' },
+        { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+        { suffix: 'pens', type: 'spread-pens', input: 'shapes' },
+        { suffix: 'colours', type: 'ramp-colours', input: 'shapes' },
+        { suffix: 'bg', type: 'background', input: 'art' },
+    ]
+}
+
+/** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
+export const coreSplits = new Map<string, readonly SplitStep[]>()
+
+/** The room between two nodes of a chain. */
+const STEP_X = 220
+
+type Rec = Record<string, unknown>
+const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** An own property, never an inherited one. */
+const own = (o: Rec, key: string): unknown => (Object.hasOwn(o, key) ? o[key] : undefined)
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+interface Split {
+    node: Rec
+    /** Where the old node is; not finite: 0, as `sanitizeGraph` puts it. */
+    x: number
+    steps: readonly SplitStep[]
+    ids: string[]
+    /** Param key → the id of the first chain node that has it. */
+    owner: Map<string, string>
+}
+
+/**
+ * An untrusted stored graph with each split core node replaced by its chain; other input is returned as it is. A graph
+ * with no node of a split type is returned as the same object. The result is untrusted too: `sanitizeGraph` checks it.
+ */
+export function expandSplits(
+    raw: unknown,
+    splits: Map<string, readonly SplitStep[]> = coreSplits,
+    types: NodeLookup = getNodeType
+): unknown {
+    if (!isRecord(raw)) return raw
+    const nodes = own(raw, 'nodes')
+    // More nodes: `sanitizeGraph` refuses the graph as it is.
+    if (!Array.isArray(nodes) || nodes.length > MAX_NODES) return raw
+
+    const found = new Map<string, Split>()
+    for (const node of nodes) {
+        if (!isRecord(node)) continue
+        const id = own(node, 'id')
+        const type = own(node, 'type')
+        const steps = typeof type === 'string' ? splits.get(type) : undefined
+        if (typeof id !== 'string' || !steps || found.has(id)) continue
+        const ids = steps.map((step, i) => (i === 0 ? id : `${id}-${step.suffix}`))
+        const owner = new Map<string, string>()
+        steps.forEach((step, i) => {
+            for (const key of Object.keys(types(step.type)?.params ?? {})) if (!owner.has(key)) owner.set(key, ids[i])
+        })
+        const x = own(node, 'x')
+        found.set(id, { node, x: finite(x) ? x : 0, steps, ids, owner })
+    }
+    if (found.size === 0) return raw
+
+    /** How far a node at `x` moves right: the room of the chains of the split nodes left of it. */
+    const shift = (x: number) => {
+        let by = 0
+        for (const s of found.values()) if (x > s.x) by += STEP_X * (s.steps.length - 1)
+        return by
+    }
+    const out: unknown[] = []
+    for (const node of nodes) {
+        const id = isRecord(node) ? own(node, 'id') : undefined
+        const split = typeof id === 'string' ? found.get(id) : undefined
+        if (!isRecord(node) || split?.node !== node) {
+            const x = isRecord(node) ? own(node, 'x') : undefined
+            out.push(isRecord(node) && finite(x) && shift(x) > 0 ? { ...node, x: x + shift(x) } : node)
+            continue
+        }
+        const stored = own(node, 'params')
+        const old = isRecord(stored) ? stored : {}
+        const x = split.x + shift(split.x)
+        split.steps.forEach((step, i) => {
+            const params: Rec = {}
+            for (const key of Object.keys(types(step.type)?.params ?? {})) {
+                if (Object.hasOwn(old, key)) params[key] = old[key]
+            }
+            const next: Rec = { id: split.ids[i], type: step.type, x: x + STEP_X * i, y: own(node, 'y'), params }
+            if (i === 0 && Object.hasOwn(node, 'label')) next.label = node.label
+            out.push(next)
+        })
+    }
+
+    // The chain wires come first: `sanitizeGraph` reads only the first `MAX_WIRES` wires.
+    const wires: unknown[] = []
+    for (const s of found.values()) {
+        s.steps.forEach((step, i) => {
+            if (i > 0) wires.push({ from: s.ids[i - 1], to: s.ids[i], input: step.input })
+        })
+    }
+    const storedWires = own(raw, 'wires')
+    for (const w of Array.isArray(storedWires) ? storedWires.slice(0, MAX_WIRES) : []) {
+        const from = isRecord(w) ? own(w, 'from') : undefined
+        const split = typeof from === 'string' ? found.get(from) : undefined
+        wires.push(isRecord(w) && split ? { ...w, from: split.ids[split.ids.length - 1] } : w)
+    }
+
+    const storedExposed = own(raw, 'exposed')
+    const exposed = (Array.isArray(storedExposed) ? storedExposed.slice(0, MAX_EXPOSED) : []).map((e: unknown) => {
+        if (typeof e !== 'string') return e
+        const dot = e.indexOf('.')
+        const key = e.slice(dot + 1)
+        const owner = dot > 0 ? found.get(e.slice(0, dot))?.owner.get(key) : undefined
+        return owner === undefined ? e : `${owner}.${key}`
+    })
+    return { ...raw, nodes: out, wires, exposed }
+}

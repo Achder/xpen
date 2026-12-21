@@ -1,0 +1,303 @@
+import { describe, expect, it } from 'vitest'
+import type { ParamSchema } from '../define'
+import { defaultParams } from '../params'
+import { coreTemplate, splitTemplate } from '../templates'
+import { compileGraph } from './compile'
+import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
+import { getNodeType } from './nodes'
+import { missingNodeTypes } from './panel'
+import { coreSplits, expandSplits, ringsChain, type SplitStep } from './splits'
+import { graphOf, testTypes } from './test-nodes'
+import { defineNode, type NodeLookup, type SpecOverride, type Template } from './types'
+
+/** Shapes through, with one param: a chain node that owns a key of the old node. */
+const shade = defineNode({
+    type: 'shade',
+    name: 'Shade',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'shapes',
+    params: { shade: { kind: 'number', label: 'Shade', min: 0, max: 10, step: 1, default: 1, hint: 'Shade' } },
+    lineArt: (_p, _c, inputs) => inputs.shapes,
+})
+const types: NodeLookup = (t) => (t === 'shade' ? shade : testTypes(t))
+/** The old type `old` becomes `dots` → `hide` → `shade` → `ink`. */
+const chain: SplitStep[] = [
+    { suffix: '', type: 'dots', input: '' },
+    { suffix: 'hide', type: 'hide', input: 'shapes' },
+    { suffix: 'shade', type: 'shade', input: 'shapes' },
+    { suffix: 'ink', type: 'ink', input: 'shapes' },
+]
+const table = new Map([['old', chain]])
+const expand = (raw: unknown) => expandSplits(raw, table, types)
+const clean = (raw: unknown) => sanitizeGraph(expand(raw), types)
+
+/** Stored by an older build: `core` (old) → `n1` → place → border → plot; `core.tone` and `plot.pen` unpinned. */
+const stored = () => ({
+    version: 1,
+    nodes: [
+        { id: 'core', type: 'old', x: 0, y: 0, label: 'Rings', params: { n: 5, tone: '#ff0000', shade: 7, gone: 1 } },
+        { id: 'place', type: 'inset', x: 220, y: 0, params: { inset: 2 } },
+        { id: 'plot', type: 'out', x: 660, y: 0, params: { penMode: 'multi', pen: 3 } },
+        { id: 'border', type: 'inset', x: 440, y: 0, params: { inset: 1 } },
+        { id: 'n1', type: 'inset', x: 110, y: 200, params: { inset: 4 } } as Record<string, unknown>,
+    ],
+    wires: [
+        { from: 'core', to: 'n1', input: 'art' },
+        { from: 'n1', to: 'place', input: 'art' },
+        { from: 'place', to: 'border', input: 'art' },
+        { from: 'border', to: 'plot', input: 'art' },
+    ],
+    exposed: ['core.n', 'core.shade', 'place.inset', 'plot.penMode', 'border.inset', 'n1.inset'] as unknown[],
+})
+const wire = (from: string, to: string, input: string) => ({ from, to, input })
+/** `stored()` expanded and sanitized. */
+const expanded = {
+    version: 1,
+    nodes: [
+        { id: 'core', type: 'dots', x: 0, y: 0, label: 'Rings', params: { n: 5, tone: '#ff0000' } },
+        { id: 'core-hide', type: 'hide', x: 220, y: 0, params: {} },
+        { id: 'core-shade', type: 'shade', x: 440, y: 0, params: { shade: 7 } },
+        { id: 'core-ink', type: 'ink', x: 660, y: 0, params: {} },
+        { id: 'place', type: 'inset', x: 880, y: 0, params: { inset: 2 } },
+        { id: 'plot', type: 'out', x: 1320, y: 0, params: { penMode: 'multi', pen: 3 } },
+        { id: 'border', type: 'inset', x: 1100, y: 0, params: { inset: 1 } },
+        { id: 'n1', type: 'inset', x: 770, y: 200, params: { inset: 4 } },
+    ],
+    wires: [
+        wire('core', 'core-hide', 'shapes'),
+        wire('core-hide', 'core-shade', 'shapes'),
+        wire('core-shade', 'core-ink', 'shapes'),
+        wire('core-ink', 'n1', 'art'),
+        wire('n1', 'place', 'art'),
+        wire('place', 'border', 'art'),
+        wire('border', 'plot', 'art'),
+    ],
+    exposed: ['core.n', 'core-shade.shade', 'place.inset', 'plot.penMode', 'border.inset', 'n1.inset'],
+}
+/** Runs `fn` with `old` in the split table of the build. */
+const withSplit = (fn: () => void) => {
+    coreSplits.set('old', chain)
+    try {
+        fn()
+    } finally {
+        coreSplits.delete('old')
+    }
+}
+
+describe('expandSplits', () => {
+    it('replaces a split node by its chain: ids, order, values, pins, wires, label and positions', () => {
+        expect(clean(stored())).toEqual(expanded)
+    })
+    it('runs at the start of sanitizeGraph with the split table of the build', () => {
+        expect(sanitizeGraph(stored(), types)).toBeNull()
+        withSplit(() => expect(sanitizeGraph(stored(), types)).toEqual(expanded))
+    })
+    it('gives two split nodes two chains whose ids do not collide', () => {
+        const raw = {
+            nodes: [
+                { id: 'core', type: 'old', x: 0, y: 0, params: { n: 2 } },
+                { id: 'n1', type: 'old', x: 100, y: 300, params: { n: 4 } },
+                { id: 'j', type: 'join', x: 220, y: 0, params: {} },
+                { id: 'plot', type: 'out', x: 440, y: 0, params: {} },
+            ],
+            wires: [wire('core', 'j', 'back'), wire('n1', 'j', 'front'), wire('j', 'plot', 'art')],
+            exposed: ['core.n', 'n1.n'],
+        }
+        const g = clean(raw)!
+        const ids = ['core', 'core-hide', 'core-shade', 'core-ink', 'n1', 'n1-hide', 'n1-shade', 'n1-ink', 'j', 'plot']
+        expect(g.nodes.map((n) => n.id)).toEqual(ids)
+        expect(g.nodes.map((n) => n.x)).toEqual([0, 220, 440, 660, 760, 980, 1200, 1420, 1540, 1760])
+        expect(g.wires).toContainEqual(wire('core-ink', 'j', 'back'))
+        expect(g.wires).toContainEqual(wire('n1-ink', 'j', 'front'))
+        expect(g.wires).toContainEqual(wire('n1-shade', 'n1-ink', 'shapes'))
+        expect(g.wires).toHaveLength(9)
+        expect(g.exposed).toEqual(['core.n', 'n1.n'])
+        expect(g.nodes[4].params.n).toBe(4)
+    })
+    it('returns input that is not a stored graph as it is', () => {
+        for (const raw of [null, 5, 'x', [stored()], { nodes: 3 }, { nodes: { 0: stored().nodes[0] } }]) {
+            expect(expand(raw)).toBe(raw)
+        }
+    })
+    it('returns a graph with no split type as the same object', () => {
+        const g = graphOf([['o', 'out']], [])
+        expect(expand(g)).toBe(g)
+        for (const type of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+            const raw = { ...stored(), nodes: stored().nodes.map((n, i) => (i === 0 ? { ...n, type } : n)) }
+            expect(expand(raw)).toBe(raw)
+        }
+    })
+    it('reads own properties only', () => {
+        const inherited = { ...stored(), nodes: [Object.create(stored().nodes[0]), ...stored().nodes.slice(1)] }
+        expect(expand(inherited)).toBe(inherited)
+        const raw = stored()
+        raw.nodes[0].params = Object.create({ n: 9 })
+        expect(clean(raw)!.nodes[0].params.n).toBe(3)
+    })
+    it('skips a node that is not a record, and the graph stays invalid', () => {
+        const raw = { ...stored(), nodes: [...stored().nodes, null] }
+        expect(() => expand(raw)).not.toThrow()
+        expect(clean(raw)).toBeNull()
+    })
+    it('takes no values from params that are an array', () => {
+        const raw = stored()
+        raw.nodes[0].params = [5, 7] as never
+        const g = clean(raw)!
+        expect(g.nodes[0].params).toEqual({ n: 3, tone: '#000000' })
+        expect(g.nodes[2].params).toEqual({ shade: 1 })
+    })
+    it('ignores a __proto__ key in params', () => {
+        const raw = stored()
+        raw.nodes[0].params = JSON.parse('{"__proto__": {"shade": 9}, "n": 6}')
+        const g = clean(raw)!
+        expect(g.nodes[0].params).toEqual({ n: 6, tone: '#000000' })
+        expect(g.nodes[2].params).toEqual({ shade: 1 })
+        expect(({} as Record<string, unknown>).shade).toBeUndefined()
+    })
+    it('makes a graph invalid, without throwing, when a new id is too long', () => {
+        const raw = stored()
+        raw.nodes[0].id = 'a'.repeat(32)
+        expect(() => expand(raw)).not.toThrow()
+        expect(clean(raw)).toBeNull()
+    })
+    it('makes a graph invalid when a new id is taken', () => {
+        const raw = stored()
+        raw.nodes[4].id = 'core-hide'
+        expect(clean(raw)).toBeNull()
+    })
+    it('leaves a graph of more than MAX_NODES nodes invalid, also when the chains make it too big', () => {
+        const extra = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: 'src', params: {} }))
+        const big = { ...stored(), nodes: [...stored().nodes, ...extra(295)] }
+        expect(expand(big)).toBe(big)
+        expect(clean(big)).toBeNull()
+        const full = { ...stored(), nodes: [...stored().nodes, ...extra(MAX_NODES - 5)] }
+        expect(clean(full)).toBeNull()
+        expect(clean({ ...full, nodes: full.nodes.slice(0, MAX_NODES - 3) })).not.toBeNull()
+    })
+    it('maps a pin of a key that no chain node has to nothing', () => {
+        const raw = stored()
+        raw.exposed.push('core.gone', 7, '.n', 'core')
+        expect(clean(raw)!.exposed).toEqual(expanded.exposed)
+    })
+})
+
+describe('ringsChain', () => {
+    it('is the source, hidden lines, spread pens, ramp colours and background, each wired to the one before', () => {
+        const steps = ringsChain('swirly-src')
+        expect(steps.map((s) => s.suffix)).toEqual(['', 'hidden', 'pens', 'colours', 'bg'])
+        expect(steps.map((s) => s.type)).toEqual([
+            'swirly-src',
+            'hidden-lines',
+            'spread-pens',
+            'ramp-colours',
+            'background',
+        ])
+        for (const step of steps.slice(1)) {
+            expect(getNodeType(step.type)!.inputs.map((i) => i.key)).toContain(step.input)
+        }
+    })
+})
+
+describe('missingNodeTypes', () => {
+    it('does not list a split type', () => {
+        const raw = {
+            nodes: [
+                { id: 'core', type: 'old' },
+                { id: 'n1', type: 'future' },
+            ],
+        }
+        expect(missingNodeTypes(raw)).toEqual(['old', 'future'])
+        withSplit(() => expect(missingNodeTypes(raw)).toEqual(['future']))
+    })
+})
+
+describe('splitTemplate', () => {
+    const grid = getNodeType('grid')!.params as ParamSchema
+    const background = getNodeType('background')!.params as ParamSchema
+    const gridChain: SplitStep[] = [
+        { suffix: '', type: 'grid', input: '' },
+        { suffix: 'bg', type: 'background', input: 'art' },
+    ]
+    /** Grid's own order is xShapes, yShapes, …, bgEnd. Background has bgEnd too: Grid, first in the chain, owns it. */
+    const sheet: ParamSchema = {
+        bgEnd: { ...grid.bgEnd, default: '#123456', hint: 'Sheet end' } as ParamSchema[string],
+        xShapes: { ...grid.xShapes, default: 7, reset: 9, hint: 'Columns' } as ParamSchema[string],
+        yShapes: grid.yShapes,
+    }
+    const t = () => splitTemplate('t', 'T', gridChain, sheet)
+    /** Compiled as the registry compiles a built-in template. */
+    const compiled = (template: Template) => {
+        const specs: Record<string, SpecOverride> = {}
+        for (const n of template.graph.nodes) {
+            for (const [key, value] of Object.entries(n.params)) {
+                const ref = `${n.id}.${key}`
+                specs[ref] = { default: value, ...(template.specs?.[ref] ?? {}) }
+            }
+        }
+        return compileGraph(structureOf(template.graph), getNodeType, { specs, order: template.order })
+    }
+    const keysOf = (id: string, type: string) => Object.keys(getNodeType(type)!.params).map((k) => `${id}.${k}`)
+
+    it('is the chain then place, border and plot, with the values of the sheet on the nodes that own its keys', () => {
+        const { graph } = t()
+        expect(graph.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual([
+            ['core', 'grid', 0, 0],
+            ['core-bg', 'background', 220, 0],
+            ['place', 'position', 440, 0],
+            ['plot', 'plot', 880, 0],
+            ['border', 'border', 660, 0],
+        ])
+        expect(graph.wires).toEqual([
+            wire('core', 'core-bg', 'art'),
+            wire('core-bg', 'place', 'art'),
+            wire('place', 'border', 'art'),
+            wire('border', 'plot', 'art'),
+        ])
+        expect(graph.nodes[0].params).toEqual({ ...defaultParams(grid), bgEnd: '#123456', xShapes: 7 })
+        expect(graph.nodes[1].params.bgEnd).toBe((background.bgEnd as { default: string }).default)
+        expect(sanitizeGraph(graph)).toEqual(graph)
+    })
+    it('exposes the sheet keys of the chain and every param of the other nodes', () => {
+        expect(t().graph.exposed).toEqual([
+            'core.xShapes',
+            'core.yShapes',
+            'core.bgEnd',
+            ...keysOf('place', 'position'),
+            ...keysOf('plot', 'plot'),
+            ...keysOf('border', 'border'),
+        ])
+    })
+    it('orders the params as the sheet and takes its resets and hints, not its defaults', () => {
+        expect(t().order).toEqual(['core.bgEnd', 'core.xShapes', 'core.yShapes'])
+        const ys = grid.yShapes as { reset?: number; hint?: string }
+        expect(t().specs).toStrictEqual({
+            'core.bgEnd': { hint: 'Sheet end' },
+            'core.xShapes': { reset: 9, hint: 'Columns' },
+            'core.yShapes': { reset: ys.reset, hint: ys.hint },
+        })
+    })
+    it('compiles to a tool with the sheet keys first, in sheet order, with their defaults, resets and hints', () => {
+        const tool = compiled(t())
+        expect(Object.keys(tool.params).slice(0, 3)).toEqual(['bgEnd', 'xShapes', 'yShapes'])
+        expect(tool.params.bgEnd).toMatchObject({ default: '#123456', hint: 'Sheet end' })
+        expect(tool.params.xShapes).toMatchObject({ default: 7, reset: 9, hint: 'Columns' })
+        expect(tool.params.yShapes).toEqual(grid.yShapes)
+        expect(tool.params['core-bg.bgEnd']).toMatchObject({
+            default: (background.bgEnd as { default: string }).default,
+        })
+    })
+    it('throws when a sheet key has no node in the chain', () => {
+        expect(() => splitTemplate('t', 'T', gridChain, { ...sheet, nope: grid.xShapes })).toThrow(/nope/)
+    })
+    it('is what the old template graph of the core type expands to', () => {
+        const old = coreTemplate('t', 'T', 'grid', true).graph
+        const got = sanitizeGraph(expandSplits(old, new Map([['grid', gridChain]])))!
+        const want = splitTemplate('t', 'T', gridChain, grid).graph
+        expect(structureKey(structureOf(got))).toBe(structureKey(structureOf(want)))
+        expect(got.wires).toEqual(want.wires)
+        expect(got.exposed).toEqual(want.exposed)
+        expect(got.nodes.map((n) => [n.x, n.y])).toEqual(want.nodes.map((n) => [n.x, n.y]))
+        expect(got.nodes[0].params).toEqual(want.nodes[0].params)
+    })
+})

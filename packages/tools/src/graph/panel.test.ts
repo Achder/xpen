@@ -5,21 +5,22 @@ import { toolOf } from './values'
 import { getTemplate, templates } from '../templates'
 
 const swirly = () => getTemplate('swirly')!.graph
-/** Swirly plus a second Swirly node `n1`, both with `stride` exposed. */
-const two = () => setExposed(addNode(swirly(), 'swirly', { x: 0, y: 0 }), ['core.stride', 'n1.stride'], true)
+const grid = () => getTemplate('grid')!.graph
+/** Grid plus a second Grid node `n1`, both with `xShapes` exposed. */
+const two = () => setExposed(addNode(grid(), 'grid', { x: 0, y: 0 }), ['core.xShapes', 'n1.xShapes'], true)
 
 describe('nodeName', () => {
     it('is the type name, numbered from the second node of a type', () => {
-        const g = addNode(swirly(), 'swirly', { x: 0, y: 0 })
-        expect(nodeName(swirly(), 'core')).toBe('Swirly')
-        expect(nodeName(g, 'core')).toBe('Swirly')
-        expect(nodeName(g, 'n1')).toBe('Swirly 2')
+        const g = addNode(grid(), 'grid', { x: 0, y: 0 })
+        expect(nodeName(grid(), 'core')).toBe('Grid')
+        expect(nodeName(g, 'core')).toBe('Grid')
+        expect(nodeName(g, 'n1')).toBe('Grid 2')
     })
     it('prefers the label, counts labelled nodes of the type, and returns an unknown id', () => {
-        const g = addNode(swirly(), 'swirly', { x: 0, y: 0 })
+        const g = addNode(grid(), 'grid', { x: 0, y: 0 })
         const labelled = { ...g, nodes: g.nodes.map((n) => (n.id === 'core' ? { ...n, label: 'Rings' } : n)) }
         expect(nodeName(labelled, 'core')).toBe('Rings')
-        expect(nodeName(labelled, 'n1')).toBe('Swirly 2')
+        expect(nodeName(labelled, 'n1')).toBe('Grid 2')
         expect(nodeName(g, 'nope')).toBe('nope')
     })
 })
@@ -51,38 +52,38 @@ describe('panelSchema', () => {
         const g = two()
         const schema = panelSchema(g, null)
         const { params } = toolOf(g)
-        const section = (params.stride as { section?: string }).section ?? 'Parameters'
-        expect((schema.stride as { section?: string }).section).toBe(`${section} · Swirly`)
-        expect((schema['n1.stride'] as { section?: string }).section).toBe(`${section} · Swirly 2`)
-        expect(schema.stride).toEqual({ ...params.stride, section: `${section} · Swirly` })
-        expect(schema.stride).not.toBe(params.stride)
+        const section = (params.xShapes as { section?: string }).section ?? 'Parameters'
+        expect((schema.xShapes as { section?: string }).section).toBe(`${section} · Grid`)
+        expect((schema['n1.xShapes'] as { section?: string }).section).toBe(`${section} · Grid 2`)
+        expect(schema.xShapes).toEqual({ ...params.xShapes, section: `${section} · Grid` })
+        expect(schema.xShapes).not.toBe(params.xShapes)
     })
     it('adds the node name to the sections of two source nodes of different types that show params', () => {
-        const g = setExposed(addNode(getTemplate('grid')!.graph, 'swirly', { x: 0, y: 0 }), ['n1.stride'], true)
+        const g = setExposed(addNode(getTemplate('waves')!.graph, 'grid', { x: 0, y: 0 }), ['n1.xShapes'], true)
         const schema = panelSchema(g, null)
         const { params, owners } = toolOf(g)
-        const names: Record<string, string> = { core: 'Grid', n1: 'Swirly' }
+        const names: Record<string, string> = { core: 'Waves', n1: 'Grid' }
         for (const key of Object.keys(schema)) {
             const section = (params[key] as { section?: string }).section ?? 'Parameters'
             const name = names[owners[key].node]
             expect((schema[key] as { section?: string }).section).toBe(name ? `${section} · ${name}` : section)
         }
-        expect(Object.values(owners).some((o) => o.node === 'n1' && o.key === 'stride')).toBe(true)
+        expect(Object.values(owners).some((o) => o.node === 'n1' && o.key === 'xShapes')).toBe(true)
         // The position node is no source: its sections stay.
         const place = Object.keys(schema).find((k) => owners[k].node === 'place')!
         expect(schema[place]).toBe(params[place])
     })
     it('keeps the sections when only one of two nodes of a type shows params', () => {
-        const g = setExposed(two(), ['n1.stride'], false)
-        expect(panelSchema(g, null).stride).toBe(toolOf(g).params.stride)
+        const g = setExposed(two(), ['n1.xShapes'], false)
+        expect(panelSchema(g, null).xShapes).toBe(toolOf(g).params.xShapes)
     })
 })
 
 describe('exposedKey', () => {
     it('is <node>.<param> of a flat key', () => {
         const g = two()
-        expect(exposedKey(g, 'stride')).toBe('core.stride')
-        expect(exposedKey(g, 'n1.stride')).toBe('n1.stride')
+        expect(exposedKey(g, 'xShapes')).toBe('core.xShapes')
+        expect(exposedKey(g, 'n1.xShapes')).toBe('n1.xShapes')
         expect(exposedKey(g, 'nope')).toBeNull()
         expect(exposedKey(g, 'constructor')).toBeNull()
     })
@@ -106,7 +107,6 @@ describe('missingNodeTypes', () => {
 })
 
 describe('panelSchema sections of shared labels', () => {
-    const grid = () => getTemplate('grid')!.graph
     const sectionOf = (spec: unknown) => (spec as { section?: string }).section
     it('names only the section where two nodes show a param with the same section and label', () => {
         const g = setExposed(addNode(grid(), 'background', { x: 0, y: 0 }), ['n1.bgAngle'], true)
