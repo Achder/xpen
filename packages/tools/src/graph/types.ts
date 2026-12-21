@@ -31,6 +31,12 @@ export interface ShapeLines {
     hides: boolean
     /** The pen of each part (Spread Pens); absent: pen 1. */
     pens?: number[]
+    /** The outlines that shape i hides with (nonzero rule), index = part. Absent: the lines of the shape. */
+    fills?: number[][][]
+    /** True after Hidden Lines removed hidden lines: the lines are pieces. */
+    cut?: boolean
+    /** True when the lines come from the prepared data of the source: to read them again costs nothing. */
+    prepared?: boolean
 }
 export interface FillStyle {
     fill: string
@@ -162,6 +168,8 @@ export interface SpecOverride {
     default?: ParamValue
     reset?: number
     hint?: string
+    /** Reads the flat values of the tool (not the values of the node). */
+    visibleWhen?: (values: Record<string, ParamValue>) => boolean
 }
 export interface Template {
     id: string

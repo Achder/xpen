@@ -37,7 +37,8 @@ export function coreTemplate(id: string, name: string, coreType: string, positio
 /**
  * A built-in template whose core is a chain: `<chain>` → place → border → plot, with the sheet of the old tool. A sheet
  * key belongs to the first chain node that has it; that node takes the sheet default, is exposed with it, and the sheet
- * gives the param order and its resets and hints. Chain params that the sheet does not have are not exposed.
+ * gives the param order and its resets and hints, and its `visibleWhen` where the node has none. Chain params that the
+ * sheet does not have are not exposed.
  */
 export function splitTemplate(id: string, name: string, chain: readonly SplitStep[], sheet: ParamSchema): Template {
     const ids = chain.map((step, i) => (i === 0 ? 'core' : `core-${step.suffix}`))
@@ -62,6 +63,9 @@ export function splitTemplate(id: string, name: string, chain: readonly SplitSte
         const over: SpecOverride = {}
         if (spec.kind === 'number' && spec.reset !== undefined) over.reset = spec.reset
         if (spec.hint !== undefined) over.hint = spec.hint
+        // a rule of the sheet that the node lacks reads the flat values of the tool
+        const ownRule = schemaOf(owner.get(key)!)[key].visibleWhen
+        if (spec.visibleWhen !== undefined && ownRule === undefined) over.visibleWhen = spec.visibleWhen
         specs[`${owner.get(key)}.${key}`] = over
     }
     const inChain = new Set(ids)

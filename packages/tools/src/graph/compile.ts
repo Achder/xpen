@@ -125,8 +125,10 @@ export function compileGraph(
         if (over.hint !== undefined) out.hint = over.hint
         if (out.kind === 'number' && out.tint) out.tint = out.tint.map((k) => flatKey(id, k))
         if (out.kind === 'number' && out.pair) out.pair = { ...out.pair, y: flatKey(id, out.pair.y) }
+        // the rule of a sheet reads the flat values of the tool; the node's own rule reads the values of the node
         const when = spec.visibleWhen
-        if (when) out.visibleWhen = (P) => when(local(P, id))
+        if (over.visibleWhen) out.visibleWhen = over.visibleWhen
+        else if (when) out.visibleWhen = (P) => when(local(P, id))
         return out
     }
 

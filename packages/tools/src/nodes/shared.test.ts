@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { colorRamp, linearGradient } from '../color/mix'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
-import { defineNode, type NodeLookup } from '../graph/types'
+import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
 import { seesaw } from '../form'
 import type { ParamValue } from '../define'
 import { defaultParams } from '../params'
-import { occludeGeometry, packParts, unpackParts, unpackPieces } from '../occlude'
+import { occludeGeometry, packParts, unpackParts, unpackPieces, type PackedParts } from '../occlude'
 import { backgroundNode } from './background'
 import { hiddenLinesNode } from './hidden-lines'
 import { rampColoursNode } from './ramp-colours'
@@ -115,7 +115,7 @@ describe('hidden lines', () => {
             const x = 10 + i * 10
             return { lines: [[x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10]], pen: i }
         })
-        expect(data.h).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 3 })
+        expect(data.h).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 3, cut: true })
     })
 
     it('keeps a shape with no lines in the count', () => {
@@ -145,7 +145,7 @@ describe('hidden lines', () => {
             const x = 10 + i * 10
             return { pen: i, points: [x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10] }
         })
-        expect(data.h).toEqual({ lines: packParts(lines), count: 3 })
+        expect(data.h).toEqual({ lines: packParts(lines), count: 3, cut: false })
         expect(tool.lineArt(p, { frame }, data)).toEqual(tool.lineArt(p, { frame }, null))
         expect(tool.lineArt(p, { frame }, data).map((l) => l.pen)).toEqual([4, 5, 6])
     })
@@ -202,6 +202,64 @@ describe('hidden lines', () => {
         const before = counter.reads
         tool.lineArt(p, { frame }, data)
         expect(counter.reads).toBe(before)
+    })
+
+    /** Two open rows, back to front: row 0 at y 30, row 1 at y 20; with `outlines` each hides the area below it. */
+    const rows = (over: Partial<ShapeLines> = {}, outlines = true): ShapeLines => ({
+        count: 2,
+        hides: true,
+        lines: [
+            { part: 0, points: [10, 30, 90, 30] },
+            { part: 1, points: [10, 20, 90, 20] },
+        ],
+        ...(outlines && {
+            fills: [[[0, 30, 100, 30, 100, 50, 0, 50, 0, 30]], [[0, 20, 100, 20, 100, 50, 0, 50, 0, 20]]],
+        }),
+        ...over,
+    })
+    const run = (v: ShapeLines) => {
+        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v })
+        return { data, out: hiddenLinesNode.lineArt({} as never, { frame }, { shapes: v }, data as never) }
+    }
+
+    it('hides with the outlines of the shapes when they have them, and says the lines are cut', () => {
+        const v = rows()
+        const { data, out } = run(v)
+        const shapes = [0, 1].map((i) => ({ lines: [v.lines[i].points], fill: v.fills![i], pen: i }))
+        expect(data).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 2, cut: true })
+        // the row below the front row is hidden; the outlines are used up
+        expect(out.lines.map((l) => l.part)).toEqual([1])
+        expect(out).toEqual({
+            count: 2,
+            lines: unpackPieces((data as { lines: PackedParts }).lines),
+            hides: false,
+            cut: true,
+        })
+        expect(out).not.toHaveProperty('fills')
+    })
+
+    it('hides with the lines of an open shape when it has no outlines: an open row hides nothing', () => {
+        const { data, out } = run(rows({}, false))
+        expect(data).toMatchObject({ count: 2, cut: true })
+        expect(out.lines.map((l) => l.part).sort()).toEqual([0, 1])
+    })
+
+    it('keeps no data for lines that the source prepared and that hide nothing; the line art is the input', () => {
+        const v = rows({ hides: false, prepared: true, pens: [3, 4] })
+        const { data, out } = run(v)
+        expect(data).toBeNull()
+        expect(out).toBe(v)
+    })
+
+    it('packs the lines of a source that did not prepare them, and says they are not cut', () => {
+        const v = rows({ hides: false }, false)
+        const { data, out } = run(v)
+        expect(data).toEqual({
+            lines: packParts(v.lines.map((l) => ({ pen: l.part, points: l.points }))),
+            count: 2,
+            cut: false,
+        })
+        expect(out).toEqual({ count: 2, lines: v.lines, hides: false, cut: false })
     })
 
     it('is a heavy node that uses the frame', () => {

@@ -3,9 +3,10 @@ import { defineNode } from '../graph/types'
 
 /**
  * The visible lines of the shapes (all of them while the shapes do not hide each other), the pen of each holding its
- * shape index; null or absent: not prepared, the line art reads its input.
+ * shape index; `cut`: hidden lines were removed. null or absent: not prepared (or the source prepared its lines and
+ * they hide nothing), the line art reads its input.
  */
-type Data = { lines: PackedParts; count: number } | null
+type Data = { lines: PackedParts; count: number; cut: boolean } | null
 
 /** Removes what the shapes hide of the shapes behind them: each shape is solid. */
 export const hiddenLinesNode = defineNode({
@@ -22,19 +23,23 @@ export const hiddenLinesNode = defineNode({
 
     prepare(_p, ctx, inputs): Data {
         const v = inputs.shapes
+        // the source reads its own prepared lines again at no cost: no second copy here
+        if (!v.hides && v.prepared) return null
         // the lines as they are: the line art then never runs the source again
-        if (!v.hides)
-            return { lines: packParts(v.lines.map((l) => ({ pen: l.part, points: l.points }))), count: v.count }
+        if (!v.hides) {
+            const lines = packParts(v.lines.map((l) => ({ pen: l.part, points: l.points })))
+            return { lines, count: v.count, cut: false }
+        }
         const lines: number[][][] = Array.from({ length: v.count }, () => [])
         for (const l of v.lines) if (l.part >= 0 && l.part < v.count) lines[l.part].push(l.points)
-        // the pen holds the shape index until Spread Pens picks the pens
-        const shapes = lines.map((ls, i) => ({ lines: ls, pen: i }))
-        return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count: v.count }
+        // the pen holds the shape index until Spread Pens picks the pens; no outline: the shape hides with its lines
+        const shapes = lines.map((ls, i) => ({ lines: ls, fill: v.fills?.[i], pen: i }))
+        return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count: v.count, cut: true }
     },
 
+    // with data the outlines are used up: the nodes after this one get no `fills`
     lineArt(_p, _ctx, inputs, data) {
-        if (data) return { count: data.count, lines: unpackPieces(data.lines), hides: false }
-        const { count, lines, hides } = inputs.shapes
-        return { count, lines, hides }
+        if (data) return { count: data.count, lines: unpackPieces(data.lines), hides: false, cut: data.cut }
+        return inputs.shapes
     },
 })

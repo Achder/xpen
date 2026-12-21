@@ -3,10 +3,12 @@ import type { ParamSchema } from './define'
 import { compileGraph } from './graph/compile'
 import { sanitizeGraph, structureOf } from './graph/graph'
 import { getNodeType } from './graph/nodes'
-import { getTemplate, templates } from './templates'
+import { getTemplate, splitTemplate, templates } from './templates'
 import type { CompiledTool, GraphStructure, Wire } from './graph/types'
 import { getTool, gridTool, toolFor } from './registry'
 import { hiddenParams } from './test-variants'
+import type { SplitStep } from './graph/splits'
+import { defaultParams, visibleParams } from './params'
 
 test('there is one built-in template for each studio tool, in order', () => {
     expect(templates.map((t) => t.id)).toEqual([
@@ -106,4 +108,50 @@ describe.each(['swirly', 'squaddle', 'wordy'])('%s edited: the sheet stays', (id
 test('the core types of the built-in templates are all different', () => {
     const cores = templates.map((t) => t.graph.nodes.find((n) => n.id === 'core')!.type)
     expect(new Set(cores).size).toBe(templates.length)
+})
+
+describe('a visibleWhen of a sheet', () => {
+    const grid = getNodeType('grid')!.params as ParamSchema
+    const chain: SplitStep[] = [
+        { suffix: '', type: 'grid', input: '' },
+        { suffix: 'bg', type: 'background', input: 'art' },
+    ]
+
+    test('splitTemplate copies it for a key whose node has no rule, and not for a key whose node has one', () => {
+        const rule = () => true
+        const t = splitTemplate('t', 'T', chain, {
+            xShapes: { ...grid.xShapes, visibleWhen: rule } as ParamSchema[string],
+            rowPen: { ...grid.rowPen, visibleWhen: rule } as ParamSchema[string],
+            bgStart: grid.bgStart,
+        })
+        expect(grid.xShapes.visibleWhen).toBeUndefined()
+        expect(grid.rowPen.visibleWhen).toBeDefined()
+        expect(t.specs!['core.xShapes'].visibleWhen).toBe(rule)
+        expect(t.specs!['core.rowPen']).not.toHaveProperty('visibleWhen')
+        expect(t.specs!['core.bgStart']).not.toHaveProperty('visibleWhen')
+    })
+
+    test.each(['swirly', 'squaddle', 'wordy'])('%s: no spec of the template has one', (id) => {
+        const specs = Object.values(getTemplate(id)!.specs!)
+        expect(specs.length).toBeGreaterThan(0)
+        expect(specs.filter((s) => Object.hasOwn(s, 'visibleWhen'))).toEqual([])
+    })
+
+    test('stays in the tool of an edited graph (one added node)', () => {
+        const t = getTemplate('swirly')!
+        const ref = 'core-bg.bgStart'
+        expect(Object.hasOwn(t.specs!, ref)).toBe(true)
+        const before = t.specs![ref]
+        const rule = () => false
+        t.specs![ref] = { ...before, visibleWhen: rule }
+        try {
+            const s = structureOf(t.graph)
+            const tool = toolFor({ nodes: [...s.nodes, { id: 'm-rule', type: 'merge' }], wires: s.wires })
+            const flat = tool.flatKey('core-bg', 'bgStart')
+            expect(tool.params[flat].visibleWhen).toBe(rule)
+            expect(visibleParams(tool.params, defaultParams(tool.params), 'color')).not.toContain(flat)
+        } finally {
+            t.specs![ref] = before
+        }
+    })
 })

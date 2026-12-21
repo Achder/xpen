@@ -1,6 +1,6 @@
 import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
-import type { Tool } from '../define'
+import type { ParamValue, Tool } from '../define'
 import { draftPrepare } from '../draft'
 import { defaultParams, visibleParams } from '../params'
 import { compileGraph } from './compile'
@@ -180,6 +180,23 @@ describe('compileGraph params', () => {
         const single = visibleParams(tool.params, { ...d(tool), penMode: 'single' }, 'lineArt')
         expect(single).not.toContain('multiOnly')
         expect(single).not.toContain('b.multiOnly')
+    })
+
+    it('shows a param by the rule of a sheet, which reads the flat values of the tool in place of the node rule', () => {
+        const rule = (v: Record<string, ParamValue>) => v.n === 2
+        const tool = compileGraph(structureOf(S2), testTypes, {
+            specs: { 'b.alpha': { visibleWhen: rule }, 'b.multiOnly': { visibleWhen: rule } },
+        })
+        const shown = (over: Record<string, ParamValue>) =>
+            visibleParams(tool.params, { ...d(tool), ...over }, 'lineArt')
+        // `n` is the flat key of a's `n`: b's own `n` is `b.n`
+        expect(shown({ n: 2, 'b.n': 1, penMode: 'single' })).toEqual(expect.arrayContaining(['b.alpha', 'b.multiOnly']))
+        const hidden = shown({ n: 1, 'b.n': 2, penMode: 'multi' })
+        expect(hidden).not.toContain('b.alpha')
+        expect(hidden).not.toContain('b.multiOnly')
+        // a's own rule stays
+        expect(hidden).toContain('multiOnly')
+        expect(visibleParams(tool.params, {}, 'lineArt')).not.toContain('b.alpha')
     })
 })
 
