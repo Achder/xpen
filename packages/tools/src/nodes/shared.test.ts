@@ -7,7 +7,7 @@ import { defineNode, type NodeLookup } from '../graph/types'
 import { seesaw } from '../form'
 import type { ParamValue } from '../define'
 import { defaultParams } from '../params'
-import { occludeGeometry, packParts } from '../occlude'
+import { occludeGeometry, packParts, unpackParts, unpackPieces } from '../occlude'
 import { backgroundNode } from './background'
 import { hiddenLinesNode } from './hidden-lines'
 import { rampColoursNode } from './ramp-colours'
@@ -92,6 +92,19 @@ const params = (tool: ReturnType<typeof chain>, over: Record<string, ParamValue>
     ...over,
 })
 const parts = (g: { pen: number; points: number[] }[]) => g.map((l) => l.pen)
+
+describe('unpackPieces', () => {
+    it('gives the points of unpackParts and the stored parts', () => {
+        const packed = packParts([
+            { pen: 2, points: [0, 0, 1, 1] },
+            { pen: 0, points: [5, 5, 6, 6, 7, 7] },
+            { pen: 2, points: [9, 9, 8, 8] },
+        ])
+        const pieces = unpackPieces(packed)
+        expect(pieces.map((l) => l.part)).toEqual([2, 0, 2])
+        expect(pieces.map((l) => l.points)).toEqual(unpackParts(packed, [0, 1, 2]).map((l) => l.points))
+    })
+})
 
 describe('hidden lines', () => {
     it('prepares the packed visible lines of the shapes, one pen index each', () => {
@@ -185,9 +198,9 @@ describe('spread pens', () => {
 
     it('spreads the pen list over the shapes in multi mode, counting hidden shapes', () => {
         const tool = chain(...FULL)
-        const p = params(tool, { n: 3, empty: 1, hides: false, penMode: 'multi', pens: [2, 5] })
-        // shape 3 has no lines but takes part in the spread: [2, 2, 5, 5]
-        expect(parts(tool.lineArt(p, { frame }, undefined))).toEqual([2, 2, 5])
+        const p = params(tool, { n: 3, empty: 1, hides: false, penMode: 'multi', pens: [1, 2, 3] })
+        // shape 3 has no lines but takes part in the spread: 4 shapes give [1, 1, 2, 3], 3 shapes would give [1, 2, 3]
+        expect(parts(tool.lineArt(p, { frame }, undefined))).toEqual([1, 1, 2])
     })
 })
 
@@ -283,10 +296,8 @@ describe('unwired and misplaced nodes', () => {
             const p = params(tool, { penMode })
             const data = tool.prepare?.(p, { frame })
             expect(tool.lineArt(p, { frame }, data)).toEqual([])
-            const { target, calls } = recorder()
-            tool.color?.(target, p, { frame }, data)
             // with no source the tool has no colour mode
-            expect(calls).toHaveLength(0)
+            expect(tool.color).toBeUndefined()
         }
     })
 
