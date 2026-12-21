@@ -1,6 +1,13 @@
 import { getTemplate, valuesOf, withValue, type Graph } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { OLD_SWIRLY_PINNED, OLD_WAVES_CORE, OLD_WAVES_PINNED, oldCoreGraph } from './old-graph.fixture'
+import {
+    OLD_KNOT_CORE,
+    OLD_KNOT_PINNED,
+    OLD_SWIRLY_PINNED,
+    OLD_WAVES_CORE,
+    OLD_WAVES_PINNED,
+    oldCoreGraph,
+} from './old-graph.fixture'
 import { presetName, resetPresetsStore, usePresets } from './presets'
 import { useStudio } from './studio'
 
@@ -180,4 +187,22 @@ test('a stored preset of the old Waves core applies to the working graph with it
     expect(valuesOf(g)).toMatchObject({ amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5], taper: 0.6 })
     expect(g.exposed).toContain('core-connect.connect')
     expect(g.exposed).not.toContain('core.taper')
+})
+
+test('a stored preset of the old Knot core applies to the working graph with its values', async () => {
+    const core = { ...OLD_KNOT_CORE, lines: 'grid', ringPen: 2, fog: 0.6, lightYaw: 10, fill: false, gridStep: 7 }
+    const preset = { name: 'Old', graph: oldCoreGraph('knot', core, OLD_KNOT_PINNED), savedAt: 'x' }
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { knot: [preset] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    const stored = usePresets.getState().presets.knot[0]
+    expect(useStudio.getState().applyPreset('knot', stored.graph)).toEqual({ applied: true })
+    const g = useStudio.getState().graphs.knot
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'border', 'plot'].sort()
+    )
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('knot-tube')
+    expect(valuesOf(g)).toMatchObject(core)
+    expect(g.exposed).toContain('core-pens.ringPen')
+    expect(g.exposed).toContain('core-colours.fog')
+    expect(g.exposed).not.toContain('core.gridStep')
 })

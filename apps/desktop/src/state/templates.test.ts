@@ -1,6 +1,15 @@
 import { getTemplate, withValue } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { OLD_DISPLACE_CORE, OLD_DISPLACE_PINNED, OLD_SWIRLY_PINNED, oldCoreGraph } from './old-graph.fixture'
+import {
+    OLD_DISPLACE_CORE,
+    OLD_DISPLACE_PINNED,
+    OLD_FABRIC_CORE,
+    OLD_FABRIC_PINNED,
+    OLD_KNOT_CORE,
+    OLD_KNOT_PINNED,
+    OLD_SWIRLY_PINNED,
+    oldCoreGraph,
+} from './old-graph.fixture'
 import {
     allTemplates,
     findTemplate,
@@ -177,4 +186,74 @@ test('a stored user template with an old Displace core and a Merge node loads; t
         ['core-bg', 'front'],
     ])
     expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-fill'])
+})
+
+/** Stores a user template of one old core node whose art goes into a Merge node, and returns it as loaded. */
+async function loadWithMerge(coreType: string, core: Record<string, unknown>, pinned: readonly string[]) {
+    const old = oldCoreGraph(coreType, core, pinned)
+    const graph = {
+        ...old,
+        nodes: [...old.nodes, { id: 'n1', type: 'merge', x: 100, y: 100, params: {} }],
+        wires: [
+            { from: 'core', to: 'n1', input: 'back' },
+            { from: 'core', to: 'n1', input: 'front' },
+            { from: 'n1', to: 'place', input: 'art' },
+            ...old.wires.slice(1),
+        ],
+    }
+    const entry = { id: 'user:00000000-0000-4000-8000-000000000003', name: 'Mine', graph, savedAt: 'x' }
+    localStorage.setItem(KEY, JSON.stringify({ state: { stored: [entry] }, version: 1 }))
+    await useTemplates.persist.rehydrate()
+    return useTemplates.getState().templates[0]
+}
+
+test('a stored user template with an old Fabric core and a Merge node loads; the Merge wires come from core-bg', async () => {
+    const t = await loadWithMerge('fabric', { ...OLD_FABRIC_CORE, fill: false, columnPen: 3 }, OLD_FABRIC_PINNED)
+    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
+        [
+            'core',
+            'core-hidden',
+            'core-pens',
+            'core-join',
+            'core-colours',
+            'core-bg',
+            'n1',
+            'place',
+            'border',
+            'plot',
+        ].sort()
+    )
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('fabric-sheet')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.params.fill).toBe(false)
+    expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.columnPen).toBe(3)
+    expect(
+        t.graph.wires
+            .filter((w) => w.to === 'n1')
+            .map((w) => [w.from, w.input])
+            .sort()
+    ).toEqual([
+        ['core-bg', 'back'],
+        ['core-bg', 'front'],
+    ])
+    expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden'])
+})
+
+test('a stored user template with an old Knot core and a Merge node loads; the Merge wires come from core-colours', async () => {
+    const t = await loadWithMerge('knot', { ...OLD_KNOT_CORE, lines: 'grid', ringPen: 2 }, OLD_KNOT_PINNED)
+    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'n1', 'place', 'border', 'plot'].sort()
+    )
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('knot-tube')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.params.lines).toBe('grid')
+    expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.ringPen).toBe(2)
+    expect(
+        t.graph.wires
+            .filter((w) => w.to === 'n1')
+            .map((w) => [w.from, w.input])
+            .sort()
+    ).toEqual([
+        ['core-colours', 'back'],
+        ['core-colours', 'front'],
+    ])
+    expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden'])
 })

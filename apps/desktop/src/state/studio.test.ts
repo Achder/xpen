@@ -29,7 +29,15 @@ import {
 import {
     OLD_DISPLACE_CORE,
     OLD_DISPLACE_PINNED,
+    OLD_FABRIC_CORE,
+    OLD_FABRIC_PINNED,
+    OLD_KNOT_CORE,
+    OLD_KNOT_PINNED,
+    OLD_ORB_CORE,
+    OLD_ORB_PINNED,
     OLD_SWIRLY_PINNED,
+    OLD_TWIST_CORE,
+    OLD_TWIST_PINNED,
     OLD_WAVES_CORE,
     OLD_WAVES_PINNED,
     oldCoreGraph,
@@ -866,4 +874,175 @@ test('a stored Displace graph of one core node loads as the 10 nodes of the temp
     expect(values('displace').softness).toBe(0.5)
     expect(g.exposed).not.toContain('core.softness')
     expect(toolOf(g).id).toBe('displace')
+})
+
+/** The params that one node of the working graph holds. */
+const paramsOf = (id: string, nodeId: string) => graph(id).nodes.find((n) => n.id === nodeId)!.params
+const typesOf = (id: string) => Object.fromEntries(graph(id).nodes.map((n) => [n.id, n.type]))
+
+test('a stored Twist graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_TWIST_CORE,
+        tilt: -0.3,
+        fill: false,
+        pens: [2, 5],
+        fillEnd: '#123456',
+        bgStart: '#222222',
+        bulgePhase: 30,
+    }
+    storeOld('twist', oldCoreGraph('twist', core, OLD_TWIST_PINNED))
+    await useStudio.persist.rehydrate()
+    const g = graph('twist')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(SPLIT_IDS.sort())
+    expect(typesOf('twist')).toMatchObject({
+        core: 'twist-stack',
+        'core-hidden': 'hidden-lines',
+        'core-pens': 'spread-pens',
+        'core-colours': 'twist-colours',
+        'core-bg': 'background',
+    })
+    expect(paramsOf('twist', 'core')).toMatchObject({ tilt: -0.3, fill: false, bulgePhase: 30, shape: 'polygon' })
+    expect(paramsOf('twist', 'core-pens')).toEqual({ pens: [2, 5] })
+    expect(paramsOf('twist', 'core-colours')).toMatchObject({ fillEnd: '#123456', strokeEnd: '#3a3a3a' })
+    expect(paramsOf('twist', 'core-bg')).toMatchObject({ bgStart: '#222222', bgEnd: '#e8e4dc' })
+    expect(values('twist')).toMatchObject(core)
+    for (const pin of ['core.tilt', 'core.fill', 'core-pens.pens', 'core-colours.fillEnd', 'core-bg.bgStart']) {
+        expect(g.exposed).toContain(pin)
+    }
+    // bulgePhase is not pinned: the value is kept, the pin stays removed
+    expect(g.exposed).not.toContain('core.bulgePhase')
+    expect(g.exposed).not.toContain('core.pens')
+    expect(toolOf(g).id).toBe('twist')
+})
+
+test('a stored Orb graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_ORB_CORE,
+        slices: 40,
+        fill: true,
+        pens: [2, 5],
+        front: '#123456',
+        bgStart: '#222222',
+        strokeAlpha: 0.5,
+    }
+    storeOld('orb', oldCoreGraph('orb', core, OLD_ORB_PINNED))
+    await useStudio.persist.rehydrate()
+    const g = graph('orb')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(SPLIT_IDS.sort())
+    expect(typesOf('orb')).toMatchObject({
+        core: 'orb-slices',
+        'core-hidden': 'hidden-lines',
+        'core-pens': 'spread-pens',
+        'core-colours': 'orb-colours',
+        'core-bg': 'background',
+    })
+    expect(paramsOf('orb', 'core')).toMatchObject({ slices: 40, fill: true, lobes: 6 })
+    expect(paramsOf('orb', 'core-pens')).toEqual({ pens: [2, 5] })
+    expect(paramsOf('orb', 'core-colours')).toMatchObject({ front: '#123456', strokeAlpha: 0.5, back: '#1d3557' })
+    expect(paramsOf('orb', 'core-bg')).toMatchObject({ bgStart: '#222222', bgEnd: '#1b2a3a' })
+    expect(values('orb')).toMatchObject(core)
+    for (const pin of ['core.slices', 'core.fill', 'core-pens.pens', 'core-colours.front', 'core-bg.bgStart']) {
+        expect(g.exposed).toContain(pin)
+    }
+    // strokeAlpha is not pinned: the value is kept, the pin stays removed
+    expect(g.exposed).not.toContain('core-colours.strokeAlpha')
+    expect(g.exposed).not.toContain('core.strokeAlpha')
+    expect(g.exposed).not.toContain('core.front')
+    expect(toolOf(g).id).toBe('orb')
+})
+
+test('a stored Knot graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_KNOT_CORE,
+        lines: 'grid',
+        fill: false,
+        ringPen: 2,
+        lengthPen: 3,
+        lightYaw: 10,
+        fog: 0.6,
+        bgStart: '#222222',
+        gridStep: 7,
+    }
+    storeOld('knot', oldCoreGraph('knot', core, OLD_KNOT_PINNED))
+    await useStudio.persist.rehydrate()
+    const g = graph('knot')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'border', 'plot'].sort()
+    )
+    expect(typesOf('knot')).toMatchObject({
+        core: 'knot-tube',
+        'core-hidden': 'hidden-lines',
+        'core-pens': 'knot-pens',
+        'core-join': 'join-edges',
+        'core-colours': 'knot-colours',
+    })
+    expect(paramsOf('knot', 'core')).toMatchObject({ lines: 'grid', fill: false, lightYaw: 10, gridStep: 7 })
+    expect(paramsOf('knot', 'core-pens')).toEqual({ ringPen: 2, lengthPen: 3 })
+    expect(paramsOf('knot', 'core-join')).toEqual({})
+    expect(paramsOf('knot', 'core-colours')).toMatchObject({ fog: 0.6, bgStart: '#222222', bgEnd: '#231338' })
+    expect(values('knot')).toMatchObject(core)
+    for (const pin of [
+        'core.lines',
+        'core.fill',
+        'core.lightYaw',
+        'core-pens.ringPen',
+        'core-pens.lengthPen',
+        'core-colours.fog',
+        'core-colours.bgStart',
+    ]) {
+        expect(g.exposed).toContain(pin)
+    }
+    // gridStep is not pinned: the value is kept, the pin stays removed
+    expect(g.exposed).not.toContain('core.gridStep')
+    expect(g.exposed).not.toContain('core.fog')
+    expect(g.exposed).not.toContain('core.ringPen')
+    expect(toolOf(g).id).toBe('knot')
+})
+
+test('a stored Fabric graph of one core node loads as the 9 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_FABRIC_CORE,
+        fill: false,
+        rowPen: 2,
+        columnPen: 3,
+        sheen: 0.2,
+        sheenColor: '#123456',
+        bgEnd: '#222222',
+        gloss: 30,
+    }
+    storeOld('fabric', oldCoreGraph('fabric', core, OLD_FABRIC_PINNED))
+    await useStudio.persist.rehydrate()
+    const g = graph('fabric')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'core-bg', 'place', 'border', 'plot'].sort()
+    )
+    expect(typesOf('fabric')).toMatchObject({
+        core: 'fabric-sheet',
+        'core-hidden': 'hidden-lines',
+        'core-pens': 'fabric-pens',
+        'core-join': 'join-edges',
+        'core-colours': 'fabric-colours',
+        'core-bg': 'background',
+    })
+    expect(paramsOf('fabric', 'core')).toMatchObject({ fill: false, sheen: 0.2, gloss: 30, lines: 'rows' })
+    expect(paramsOf('fabric', 'core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
+    expect(paramsOf('fabric', 'core-join')).toEqual({})
+    expect(paramsOf('fabric', 'core-colours')).toMatchObject({ sheenColor: '#123456', mid: '#7c1632' })
+    expect(paramsOf('fabric', 'core-bg')).toMatchObject({ bgEnd: '#222222', bgStart: '#14040c' })
+    expect(values('fabric')).toMatchObject(core)
+    for (const pin of [
+        'core.fill',
+        'core.sheen',
+        'core-pens.rowPen',
+        'core-pens.columnPen',
+        'core-colours.sheenColor',
+        'core-bg.bgEnd',
+    ]) {
+        expect(g.exposed).toContain(pin)
+    }
+    // gloss is not pinned: the value is kept, the pin stays removed
+    expect(g.exposed).not.toContain('core.gloss')
+    expect(g.exposed).not.toContain('core.sheenColor')
+    expect(g.exposed).not.toContain('core.columnPen')
+    expect(toolOf(g).id).toBe('fabric')
 })
