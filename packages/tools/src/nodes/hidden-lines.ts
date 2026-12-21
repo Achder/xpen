@@ -8,7 +8,9 @@ import { defineNode } from '../graph/types'
  */
 type Data = { lines: PackedParts; count: number; cut: boolean } | null
 
-/** Removes what the shapes hide of the shapes behind them: each shape is solid. */
+/**
+ * Removes what the shapes hide of the shapes behind them: each shape is solid. Gives no pens: Spread Pens goes after it.
+ */
 export const hiddenLinesNode = defineNode({
     type: 'hidden-lines',
     name: 'Hidden Lines',
@@ -28,7 +30,7 @@ export const hiddenLinesNode = defineNode({
         // the lines as they are: the line art then never runs the source again
         if (!v.hides) {
             const lines = packParts(v.lines.map((l) => ({ pen: l.part, points: l.points })))
-            return { lines, count: v.count, cut: false }
+            return { lines, count: v.count, cut: v.cut === true }
         }
         const lines: number[][][] = Array.from({ length: v.count }, () => [])
         for (const l of v.lines) if (l.part >= 0 && l.part < v.count) lines[l.part].push(l.points)
@@ -40,6 +42,9 @@ export const hiddenLinesNode = defineNode({
     // with data the outlines are used up: the nodes after this one get no `fills`
     lineArt(_p, _ctx, inputs, data) {
         if (data) return { count: data.count, lines: unpackPieces(data.lines), hides: false, cut: data.cut }
-        return inputs.shapes
+        // the templates take this path: the input as it is, its lines still packed
+        if (!inputs.shapes.pens) return inputs.shapes
+        const { pens: _, ...rest } = inputs.shapes
+        return rest
     },
 })

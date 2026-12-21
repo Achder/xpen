@@ -4,7 +4,7 @@ import { defineNode, type ShapeLines } from '../graph/types'
 function serpentine(lines: readonly number[][]): number[] {
     const out: number[] = []
     lines.forEach((l, i) => {
-        if (i % 2 === 0) out.push(...l)
+        if (i % 2 === 0) for (const x of l) out.push(x)
         else for (let k = l.length - 2; k >= 0; k -= 2) out.push(l[k], l[k + 1])
     })
     return out

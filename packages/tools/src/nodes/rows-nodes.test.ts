@@ -193,6 +193,12 @@ describe('connect rows', () => {
         expect(connect(cut)).toBe(cut)
     })
 
+    it('takes one very long row and keeps its points', () => {
+        const points = Array.from({ length: 600_000 }, (_, k) => k)
+        const v = shapes({ count: 1, lines: [{ part: 0, points }] })
+        expect(connect(v).lines).toEqual([{ part: 0, points }])
+    })
+
     it('has the connect toggle of Waves, without its rule', () => {
         const { visibleWhen: _, ...spec } = wavesSheet.connect
         expect(connectRowsNode.params).toEqual({ connect: spec })
@@ -355,6 +361,15 @@ describe('the row nodes in odd graphs', () => {
 
     it('runs the row source into Join Lines with no Hidden Lines: the lines are not cut, nothing joins', () => {
         expect(run(['test-rows', 'join-lines', 'ramp-colours'])).toMatchObject({ counts: [2, 2], calls: { length: 2 } })
+    })
+
+    it('drops the pens of Spread Pens before Hidden Lines with Fill on and with Fill off', () => {
+        const tool = chain('wave-rows', 'fill-below', 'spread-pens', 'hidden-lines', 'wave-colours')
+        for (const fill of [true, false]) {
+            const p = params(tool, { fill, penMode: 'multi', pens: [2, 5], rows: 10, detail: 20 })
+            const pens = new Set(tool.lineArt(p, ctx, tool.prepare!(p, ctx)).map((l) => l.pen))
+            expect([fill, [...pens]]).toEqual([fill, [1]])
+        }
     })
 
     it('runs Plain Background after rings and rows', () => {

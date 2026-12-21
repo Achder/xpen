@@ -25,8 +25,8 @@ export type NodeOptions = Record<string, { value: string; label: string; default
 export interface ShapeLines {
     /** The number of shapes, also those that draw nothing or are fully hidden. */
     count: number
-    /** What plots, in drawing order. */
-    lines: { part: number; points: number[] }[]
+    /** What plots, in drawing order. Read only: it can be a getter. */
+    readonly lines: { part: number; points: number[] }[]
     /** True while a shape still hides what is behind it (the source fills its shapes; Hidden Lines has not run). */
     hides: boolean
     /** The pen of each part (Spread Pens); absent: pen 1. */
@@ -35,7 +35,10 @@ export interface ShapeLines {
     fills?: number[][][]
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean
-    /** True when the lines come from the prepared data of the source: to read them again costs nothing. */
+    /**
+     * True when the lines come from the prepared data of the source: they can be unpacked at the first read. A node
+     * that changes the lines at a cost must drop the flag.
+     */
     prepared?: boolean
 }
 export interface FillStyle {

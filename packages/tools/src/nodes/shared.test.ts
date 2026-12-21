@@ -245,10 +245,28 @@ describe('hidden lines', () => {
     })
 
     it('keeps no data for lines that the source prepared and that hide nothing; the line art is the input', () => {
-        const v = rows({ hides: false, prepared: true, pens: [3, 4] })
+        const v = rows({ hides: false, prepared: true })
         const { data, out } = run(v)
         expect(data).toBeNull()
         expect(out).toBe(v)
+    })
+
+    it('gives no pens, with data and without', () => {
+        const prepared = rows({ hides: false, prepared: true, pens: [3, 4] })
+        const { pens: _, ...rest } = prepared
+        expect(run(prepared)).toEqual({ data: null, out: rest })
+        expect(run(prepared).out).not.toHaveProperty('pens')
+        for (const v of [rows({ pens: [3, 4] }), rows({ hides: false, pens: [3, 4] }, false)])
+            expect(run(v).out).not.toHaveProperty('pens')
+    })
+
+    it('keeps the cut of lines that a Hidden Lines before it cut', () => {
+        const v = rows({ hides: false, cut: true }, false)
+        const { data, out } = run(v)
+        expect(data).toMatchObject({ cut: true })
+        expect(out).toEqual({ count: 2, lines: v.lines, hides: false, cut: true })
+        // two Hidden Lines in a row
+        expect(run(out).out.cut).toBe(true)
     })
 
     it('packs the lines of a source that did not prepare them, and says they are not cut', () => {
