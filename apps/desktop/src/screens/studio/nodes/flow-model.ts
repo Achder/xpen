@@ -1,8 +1,8 @@
-import { getNodeType, nodeName, type Graph, type NodeInput, type Wire } from '@xpen/tools'
+import { getNodeType, nodeName, type Graph, type NodeInput, type SocketType, type Wire } from '@xpen/tools'
 import type { Edge, Node } from '@xyflow/react'
 
 /** A graph node as the library shows it: its name and sockets, no params. */
-export type FlowNode = Node<{ name: string; inputs: readonly NodeInput[]; hasOutput: boolean }, 'graph'>
+export type FlowNode = Node<{ name: string; inputs: readonly NodeInput[]; outputType: SocketType | null }, 'graph'>
 
 const NO_INPUTS: readonly NodeInput[] = []
 
@@ -18,7 +18,7 @@ export function flowNodes(prev: readonly FlowNode[], graph: Graph): FlowNode[] {
         const type = getNodeType(n.type)
         const name = nodeName(graph, n.id)
         const inputs = type?.inputs ?? NO_INPUTS
-        const hasOutput = !!type && type.output !== null
+        const outputType = type?.output ?? null
         const p = before.get(n.id)
         const position = p?.dragging ? p.position : { x: n.x, y: n.y }
         if (
@@ -27,12 +27,12 @@ export function flowNodes(prev: readonly FlowNode[], graph: Graph): FlowNode[] {
             p.position.y === position.y &&
             p.data.name === name &&
             p.data.inputs === inputs &&
-            p.data.hasOutput === hasOutput
+            p.data.outputType === outputType
         )
             return p
         // Only the Plot node (no output) cannot be deleted; a node of an unknown type can.
         const deletable = type?.output !== null
-        return { ...p, id: n.id, type: 'graph', position, data: { name, inputs, hasOutput }, deletable }
+        return { ...p, id: n.id, type: 'graph', position, data: { name, inputs, outputType }, deletable }
     })
 }
 

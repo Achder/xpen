@@ -9,6 +9,17 @@ const withMerge: Graph = {
 }
 
 describe('flowNodes', () => {
+    test('nodes carry the socket types of their node type', () => {
+        const nodes = flowNodes([], getTemplate('swirly')!.graph)
+        const node = (id: string) => nodes.find((n) => n.id === id)!.data
+        expect(node('core').outputType).toBe('shapes')
+        expect(node('core').inputs).toEqual([])
+        expect(node('core-colours').inputs.map((i) => i.type)).toEqual(['shapes'])
+        expect(node('core-colours').outputType).toBe('art')
+        expect(node('core-bg').inputs.map((i) => i.type)).toEqual(['art'])
+        expect(node('plot').outputType).toBeNull()
+    })
+
     test('gives one library node per graph node', () => {
         const nodes = flowNodes([], withMerge)
         expect(nodes.map((n) => n.id)).toEqual(['core', 'place', 'plot', 'border', 'n1'])
@@ -17,7 +28,7 @@ describe('flowNodes', () => {
         expect(merge.position).toEqual({ x: 10, y: 20 })
         expect(merge.data.name).toBe('Merge')
         expect(merge.data.inputs.map((i) => i.key)).toEqual(['back', 'front'])
-        expect(merge.data.hasOutput).toBe(true)
+        expect(merge.data.outputType).toBe('art')
         expect(nodes.find((n) => n.id === 'core')!.data.name).toBe('Grid')
         expect(nodes.find((n) => n.id === 'place')!.position).toEqual({ x: 220, y: 0 })
     })
@@ -25,7 +36,7 @@ describe('flowNodes', () => {
     test('the Plot node is the only one that cannot be deleted', () => {
         const nodes = flowNodes([], withMerge)
         expect(nodes.filter((n) => n.deletable === false).map((n) => n.id)).toEqual(['plot'])
-        expect(nodes.find((n) => n.id === 'plot')!.data.hasOutput).toBe(false)
+        expect(nodes.find((n) => n.id === 'plot')!.data.outputType).toBeNull()
     })
 
     test('names come from nodeName (labels and numbers)', () => {

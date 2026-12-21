@@ -1,6 +1,8 @@
 import { getTemplate, valuesOf, withValue, type Graph } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { OLD_SWIRLY_PINNED, oldCoreGraph } from './old-graph.fixture'
 import { presetName, resetPresetsStore, usePresets } from './presets'
+import { useStudio } from './studio'
 
 const grid = getTemplate('grid')!.graph
 const gridWith = (xShapes: number) => withValue(grid, 'xShapes', xShapes)
@@ -135,4 +137,19 @@ test('presets of a user template survive a rehydrate', async () => {
     localStorage.setItem('xpen-presets-2', raw)
     await usePresets.persist.rehydrate()
     expect(usePresets.getState().presets[USER_ID].map((p) => p.name)).toEqual(['Mine'])
+})
+
+test('a stored preset of the old Swirly core applies to the working graph with its values', async () => {
+    const preset = {
+        name: 'Old',
+        graph: oldCoreGraph('swirly', { stride: 0.8, fillStart: '#123456', pens: [2, 5] }, OLD_SWIRLY_PINNED),
+        savedAt: 'x',
+    }
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { swirly: [preset] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    const stored = usePresets.getState().presets.swirly[0]
+    expect(useStudio.getState().applyPreset('swirly', stored.graph)).toEqual({ applied: true })
+    const g = useStudio.getState().graphs.swirly
+    expect(g.nodes).toHaveLength(8)
+    expect(valuesOf(g)).toMatchObject({ stride: 0.8, fillStart: '#123456', pens: [2, 5] })
 })

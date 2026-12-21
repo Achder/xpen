@@ -1,5 +1,6 @@
 import { getTemplate, withValue } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { OLD_SWIRLY_PINNED, oldCoreGraph } from './old-graph.fixture'
 import {
     allTemplates,
     findTemplate,
@@ -110,4 +111,29 @@ test('remove deletes the entry', async () => {
     expect(names()).toEqual(['B'])
     expect(findTemplate(a.id)).toBeUndefined()
     await vi.waitFor(() => expect(storedJson()).toHaveLength(1))
+})
+
+test('a stored user template with an old Swirly core and a Merge node loads; the Merge wires come from the last core node', async () => {
+    const old = oldCoreGraph('swirly', { stride: 0.8 }, OLD_SWIRLY_PINNED)
+    const graph = {
+        ...old,
+        nodes: [...old.nodes, { id: 'n1', type: 'merge', x: 100, y: 100, params: {} }],
+        wires: [
+            { from: 'core', to: 'n1', input: 'back' },
+            { from: 'core', to: 'n1', input: 'front' },
+            { from: 'n1', to: 'place', input: 'art' },
+            ...old.wires.slice(1),
+        ],
+    }
+    const entry = { id: 'user:00000000-0000-4000-8000-000000000001', name: 'Mine', graph, savedAt: 'x' }
+    localStorage.setItem(KEY, JSON.stringify({ state: { stored: [entry] }, version: 1 }))
+    await useTemplates.persist.rehydrate()
+    const [t] = useTemplates.getState().templates
+    expect(t.graph.nodes).toHaveLength(9)
+    const merge = t.graph.wires.filter((w) => w.to === 'n1')
+    expect(merge.map((w) => [w.from, w.input]).sort()).toEqual([
+        ['core-bg', 'back'],
+        ['core-bg', 'front'],
+    ])
+    expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden'])
 })

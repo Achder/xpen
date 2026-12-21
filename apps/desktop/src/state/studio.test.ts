@@ -10,6 +10,7 @@ import {
     nodeTypes,
     swirlyTool,
     templates,
+    toolOf,
     valuesOf,
     type Graph,
     type Template,
@@ -24,6 +25,7 @@ import {
     resetStudioStore,
     useStudio,
 } from './studio'
+import { OLD_SWIRLY_PINNED, oldCoreGraph } from './old-graph.fixture'
 import { resetTemplatesStore, useTemplates } from './templates'
 
 /** The name of the stored graphs; an older build keeps its own data under `OLD_KEY`. */
@@ -748,4 +750,59 @@ test('the editor state and user template graphs survive a reload; bad keys and v
     localStorage.setItem(KEY, JSON.stringify({ state: { editorHeight: 'tall' }, version: 2 }))
     await useStudio.persist.rehydrate()
     expect(s().editorHeight).toBe(280)
+})
+
+/** The stored state of the Studio in the shape of the build before the split cores. */
+function storeOld(templateId: string, old: unknown, offsetCopies?: unknown) {
+    localStorage.setItem(
+        KEY,
+        JSON.stringify({ state: { templateId, graphs: { [templateId]: old }, offsetCopies }, version: 1 })
+    )
+}
+const SPLIT_IDS = ['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg', 'place', 'plot', 'border']
+
+test('a stored Swirly graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+    const old = oldCoreGraph(
+        'swirly',
+        { stride: 0.8, fillStart: '#123456', pens: [2, 5], rotation: 0.3 },
+        OLD_SWIRLY_PINNED
+    )
+    storeOld('swirly', old, { swirly: [{ seed: 0.5, pens: { 1: 3 } }] })
+    await useStudio.persist.rehydrate()
+    const g = graph('swirly')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS].sort())
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('swirly-rings')
+    expect(values('swirly')).toMatchObject({ stride: 0.8, fillStart: '#123456', pens: [2, 5] })
+    expect(g.exposed).toContain('core.stride')
+    expect(g.exposed).toContain('core-colours.fillStart')
+    expect(g.exposed).toContain('core-pens.pens')
+    expect(g.exposed).not.toContain('core.rotation')
+    expect(g.exposed).not.toContain('core-colours.fillAlphaScale')
+    expect(toolOf(g).id).toBe('swirly')
+    expect(useStudio.getState().offsetCopies.swirly).toEqual([{ seed: 0.5, pens: { 1: 3 } }])
+})
+
+test('a stored Squaddle graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+    const old = oldCoreGraph('squaddle', { xStride: 0.7, shapes: 7 }, ['xStride', 'shapes', 'pens', 'fillStart'])
+    storeOld('squaddle', old)
+    await useStudio.persist.rehydrate()
+    const g = graph('squaddle')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS].sort())
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('squaddle-shapes')
+    expect(values('squaddle')).toMatchObject({ xStride: 0.7, shapes: 7 })
+    expect(g.exposed).toContain('core.xStride')
+    expect(g.exposed).toContain('core-colours.fillStart')
+    expect(toolOf(g).id).toBe('squaddle')
+})
+
+test('a stored Wordy graph keeps the pin and the value of fillAlphaScale', async () => {
+    const old = oldCoreGraph('wordy', { text: 'hi', fillAlphaScale: 0.5 }, ['text', 'fillAlphaScale'])
+    storeOld('wordy', old)
+    await useStudio.persist.rehydrate()
+    const g = graph('wordy')
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wordy-copies')
+    expect(g.nodes.find((n) => n.id === 'core-colours')!.params.fillAlphaScale).toBe(0.5)
+    expect(g.exposed).toContain('core-colours.fillAlphaScale')
+    expect(g.exposed).toContain('core.text')
+    expect(toolOf(g).id).toBe('wordy')
 })
