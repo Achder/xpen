@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
 import { defaultParams } from '../params'
-import { coreTemplate, splitTemplate } from '../templates'
+import { squaddleSheet } from '../squaddle/squaddle'
+import { swirlySheet } from '../swirly/swirly'
+import { coreTemplate, getTemplate, splitTemplate } from '../templates'
+import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import { getNodeType } from './nodes'
@@ -9,6 +12,7 @@ import { missingNodeTypes } from './panel'
 import { coreSplits, expandSplits, ringsChain, type SplitStep } from './splits'
 import { graphOf, testTypes } from './test-nodes'
 import { defineNode, type NodeLookup, type SpecOverride, type Template } from './types'
+import { toolOf } from './values'
 
 /** Shapes through, with one param: a chain node that owns a key of the old node. */
 const shade = defineNode({
@@ -175,6 +179,23 @@ describe('expandSplits', () => {
         expect(clean(full)).toBeNull()
         expect(clean({ ...full, nodes: full.nodes.slice(0, MAX_NODES - 3) })).not.toBeNull()
     })
+    it('gives a stored value of a key that two chain nodes have to the first of them only', () => {
+        const twice: SplitStep[] = [
+            { suffix: '', type: 'dots', input: '' },
+            { suffix: 's1', type: 'shade', input: 'shapes' },
+            { suffix: 's2', type: 'shade', input: 'shapes' },
+            { suffix: 'ink', type: 'ink', input: 'shapes' },
+        ]
+        const raw = { ...stored(), exposed: ['core.shade'] }
+        const g = sanitizeGraph(expandSplits(raw, new Map([['old', twice]]), types), types)!
+        expect(g.nodes.slice(0, 4).map((n) => [n.id, n.params])).toEqual([
+            ['core', { n: 5, tone: '#ff0000' }],
+            ['core-s1', { shade: 7 }],
+            ['core-s2', { shade: 1 }],
+            ['core-ink', {}],
+        ])
+        expect(g.exposed).toEqual(['core-s1.shade'])
+    })
     it('maps a pin of a key that no chain node has to nothing', () => {
         const raw = stored()
         raw.exposed.push('core.gone', 7, '.n', 'core')
@@ -299,5 +320,42 @@ describe('splitTemplate', () => {
         expect(got.exposed).toEqual(want.exposed)
         expect(got.nodes.map((n) => [n.x, n.y])).toEqual(want.nodes.map((n) => [n.x, n.y]))
         expect(got.nodes[0].params).toEqual(want.nodes[0].params)
+    })
+})
+
+describe('a graph of a built-in tool as the plan-2 build stored it', () => {
+    /** The tool, the sheet of its old core node, and the keys the split chain added that the old node did not have. */
+    const cases = [
+        ['swirly', swirlySheet, ['fillAlphaScale', 'strokeAlphaScale']],
+        ['squaddle', squaddleSheet, ['fillAlphaScale', 'strokeAlphaScale']],
+        ['wordy', wordySheet, []],
+    ] as const
+    const chainIds = new Set(['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg'])
+
+    it.each(cases)('loads %s as the graph of its template', (id, sheet, added) => {
+        const template = getTemplate(id)!
+        const core: Record<string, unknown> = defaultParams(sheet as ParamSchema)
+        for (const key of added) delete core[key]
+        const defaults = (type: string) => defaultParams(getNodeType(type)!.params)
+        const old = {
+            version: 1,
+            nodes: [
+                { id: 'core', type: id, x: 0, y: 0, params: core },
+                { id: 'place', type: 'position', x: 220, y: 0, params: defaults('position') },
+                { id: 'plot', type: 'plot', x: 660, y: 0, params: defaults('plot') },
+                { id: 'border', type: 'border', x: 440, y: 0, params: defaults('border') },
+            ],
+            wires: [wire('core', 'place', 'art'), wire('place', 'border', 'art'), wire('border', 'plot', 'art')],
+            // the old core node had every key the chain nodes of the template pin
+            exposed: template.graph.exposed.map((ref) => {
+                const [node, key] = ref.split('.')
+                return chainIds.has(node) ? `core.${key}` : ref
+            }),
+        }
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        expect(g.nodes).toEqual(template.graph.nodes)
+        expect(g.wires).toEqual(template.graph.wires)
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed))
+        expect(toolOf(g).id).toBe(id)
     })
 })

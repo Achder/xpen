@@ -764,7 +764,7 @@ const SPLIT_IDS = ['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg'
 test('a stored Swirly graph of one core node loads as the 8 nodes of the template, with its values', async () => {
     const old = oldCoreGraph(
         'swirly',
-        { stride: 0.8, fillStart: '#123456', pens: [2, 5], rotation: 0.3 },
+        { stride: 0.8, fillStart: '#123456', pens: [2, 5], rotation: 120 },
         OLD_SWIRLY_PINNED
     )
     storeOld('swirly', old, { swirly: [{ seed: 0.5, pens: { 1: 3 } }] })
@@ -772,12 +772,14 @@ test('a stored Swirly graph of one core node loads as the 8 nodes of the templat
     const g = graph('swirly')
     expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS].sort())
     expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('swirly-rings')
-    expect(values('swirly')).toMatchObject({ stride: 0.8, fillStart: '#123456', pens: [2, 5] })
+    // rotation is not pinned: its value is kept all the same
+    expect(values('swirly')).toMatchObject({ stride: 0.8, fillStart: '#123456', pens: [2, 5], rotation: 120 })
     expect(g.exposed).toContain('core.stride')
     expect(g.exposed).toContain('core-colours.fillStart')
     expect(g.exposed).toContain('core-pens.pens')
     expect(g.exposed).not.toContain('core.rotation')
     expect(g.exposed).not.toContain('core-colours.fillAlphaScale')
+    expect(g.exposed).not.toContain('core-colours.strokeAlphaScale')
     expect(toolOf(g).id).toBe('swirly')
     expect(useStudio.getState().offsetCopies.swirly).toEqual([{ seed: 0.5, pens: { 1: 3 } }])
 })

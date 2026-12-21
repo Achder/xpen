@@ -97,9 +97,10 @@ export function expandSplits(
         const old = isRecord(stored) ? stored : {}
         const x = split.x + shift(split.x)
         split.steps.forEach((step, i) => {
+            // a stored value goes to the first chain node with the key, as its pin does
             const params: Rec = {}
             for (const key of Object.keys(types(step.type)?.params ?? {})) {
-                if (Object.hasOwn(old, key)) params[key] = old[key]
+                if (Object.hasOwn(old, key) && split.owner.get(key) === split.ids[i]) params[key] = old[key]
             }
             const next: Rec = { id: split.ids[i], type: step.type, x: x + STEP_X * i, y: own(node, 'y'), params }
             if (i === 0 && Object.hasOwn(node, 'label')) next.label = node.label
