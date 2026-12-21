@@ -25,6 +25,7 @@ export function ringsChain(sourceType: string): readonly SplitStep[] {
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
     ['squaddle', ringsChain('squaddle-shapes')],
+    ['wordy', ringsChain('wordy-copies')],
 ])
 
 /** The room between two nodes of a chain. */

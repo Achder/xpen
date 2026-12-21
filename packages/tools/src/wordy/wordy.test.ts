@@ -2,11 +2,13 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { defaultParams, sanitizeParams } from '../params'
-import { tools } from '../registry'
+import { getNodeType } from '../graph/nodes'
+import { ringsChain } from '../graph/splits'
+import { tools, wordyTool } from '../registry'
 import { colorRamp } from '../color/mix'
 import { seesaw } from '../form'
 import { OUTLINE_FONTS, getFont } from './fonts'
-import { wordyTool } from './wordy'
+import { wordyCopiesNode, wordySheet } from './wordy'
 
 type Params = Parameters<typeof wordyTool.lineArt>[0]
 
@@ -15,6 +17,9 @@ function defaults(over: Partial<Params> = {}): Params {
 }
 
 const frame = { w: 100, h: 141 }
+
+/** The prepared data of the Hidden Lines node of the Wordy template. */
+const hidden = (data: unknown) => (data as Record<string, unknown>)['core-hidden']
 
 interface Call {
     kind: string
@@ -66,8 +71,8 @@ describe('wordyTool', () => {
         })
 
         // a later copy follows the ramp at its t (fill scale 0.2 does not touch the color)
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], p.colorSpace)
+        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd] as string[], p.colorSpace as string)
+        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd] as string[], p.colorSpace as string)
         expect(paths[5].style.fill).toBe(fillRamp(1))
         expect(paths[3].style.fill).toBe(fillRamp(0.5))
         expect(paths[4].style.stroke).toBe(strokeRamp(1))
@@ -115,7 +120,7 @@ describe('wordyTool', () => {
         const length = (g: { points: number[] }[]) => g.reduce((s, l) => s + polylineLength(l.points), 0)
         const p = defaults({ shapes: 20, fill: true })
         const data = await wordyTool.prepare!(p, { frame })
-        expect(data).not.toBeNull()
+        expect(hidden(data)).not.toBeNull()
         const filled = wordyTool.lineArt(p, { frame }, data)
         const plain = wordyTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
@@ -123,9 +128,11 @@ describe('wordyTool', () => {
         expect(filled.every(({ pen, points }) => pen === 1 && points.every(Number.isFinite))).toBe(true)
     })
 
-    it('Fill is skipped without fill or with a Hershey font', () => {
-        expect(wordyTool.prepare!(defaults({ fill: false }), { frame })).toBeNull()
-        expect(wordyTool.prepare!(defaults({ fill: true, lineFont: 'futural' }), { frame })).toBeNull()
+    it('Fill is skipped without fill or with a Hershey font', async () => {
+        expect(hidden(await wordyTool.prepare!(defaults({ fill: false }), { frame }))).toBeNull()
+        expect(await wordyTool.prepare!(defaults({ fill: true, lineFont: 'futural' }), { frame })).toEqual({
+            'core-hidden': null,
+        })
     })
 
     it('blank text gives nothing and a hint', () => {
@@ -184,5 +191,66 @@ describe('wordyTool', () => {
         })
         const out = wordyTool.lineArt(p, { frame }, await wordyTool.prepare!(p, { frame }))
         expect(new Set(out.map((l) => l.pen))).toEqual(new Set([2, 5]))
+    })
+})
+
+describe('wordyCopiesNode and wordySheet', () => {
+    const copyKeys = [
+        'text',
+        'font',
+        'fontSize',
+        'fontScale',
+        'lineFont',
+        'shapes',
+        'rotation',
+        'fill',
+        'xStride',
+        'yStride',
+        'xAmplitude',
+        'yAmplitude',
+        'xWobbleFreq',
+        'yWobbleFreq',
+        'xWobblePhase',
+        'yWobblePhase',
+        'wobble',
+    ]
+
+    it('the copies node has the 17 copy keys of the sheet, with the same spec objects', () => {
+        expect(Object.keys(wordyCopiesNode.params)).toEqual(copyKeys)
+        for (const key of copyKeys) {
+            expect(wordyCopiesNode.params[key as keyof typeof wordyCopiesNode.params]).toBe(
+                wordySheet[key as keyof typeof wordySheet]
+            )
+        }
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
+        const fields = [
+            'kind',
+            'label',
+            'section',
+            'min',
+            'max',
+            'step',
+            'only',
+            'unit',
+            'control',
+            'visual',
+            'tint',
+            'options',
+        ] as const
+        type Specs = Record<string, Record<string, unknown>>
+        const shared = ringsChain('wordy-copies')
+            .slice(1)
+            .map((step) => getNodeType(step.type)!.params as unknown as Specs)
+        let checked = 0
+        for (const [key, spec] of Object.entries(wordySheet as unknown as Specs)) {
+            if (copyKeys.includes(key)) continue
+            const own = shared.find((params) => Object.hasOwn(params, key))
+            expect(own, key).toBeDefined()
+            for (const field of fields) expect(own![key][field], `${key}.${field}`).toEqual(spec[field])
+            checked++
+        }
+        expect(checked).toBe(16)
     })
 })

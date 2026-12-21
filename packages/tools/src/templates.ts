@@ -5,6 +5,7 @@ import type { SpecOverride, Template } from './graph/types'
 import { defaultParams } from './params'
 import { squaddleSheet } from './squaddle/squaddle'
 import { swirlySheet } from './swirly/swirly'
+import { wordySheet } from './wordy/wordy'
 
 /**
  * A built-in tool as a graph: the core node, its Position (unless the core places its art itself), the border and the
@@ -89,7 +90,7 @@ export const templates: Template[] = [
     coreTemplate('grid', 'Grid', 'grid', true),
     splitTemplate('swirly', 'Swirly', ringsChain('swirly-rings'), swirlySheet),
     splitTemplate('squaddle', 'Squaddle', ringsChain('squaddle-shapes'), squaddleSheet),
-    coreTemplate('wordy', 'Wordy', 'wordy', true),
+    splitTemplate('wordy', 'Wordy', ringsChain('wordy-copies'), wordySheet),
     coreTemplate('text', 'Text', 'text', false),
     coreTemplate('waves', 'Waves', 'waves', true),
     coreTemplate('knot', 'Knot', 'knot', true),
