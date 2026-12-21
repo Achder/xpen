@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
+import { fabricSheet } from '../fabric/fabric'
 import { knotSheet } from '../knot/knot'
 import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
@@ -357,6 +358,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['twist', twistSheet, []],
         ['orb', orbSheet, []],
         ['knot', knotSheet, []],
+        ['fabric', fabricSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -516,6 +518,36 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
             ...valuesOf(template.graph),
             ...changed,
             bgStart: '#123456',
+            penMode: 'multi',
+        })
+    })
+
+    it('loads a Fabric graph with columns, multi pens, changed values and two pins removed', () => {
+        const template = getTemplate('fabric')!
+        const changed = { lines: 'columns', fill: false, rows: 60, sheen: 0.2, rowPen: 2, columnPen: 3, mid: '#123456' }
+        const core = { ...defaultParams(fabricSheet), ...changed, bgStart: '#654321' }
+        const old = oldGraph('fabric', core)
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.lines' && ref !== 'core.columnPen')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ lines: 'columns', fill: false, rows: 60, sheen: 0.2 })
+        expect(params('core-hidden')).toEqual({})
+        expect(params('core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
+        expect(params('core-join')).toEqual({})
+        expect(params('core-colours')).toMatchObject({ mid: '#123456' })
+        expect(params('core-bg')).toMatchObject({ bgStart: '#654321' })
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.lines', 'core-pens.columnPen']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('fabric')
+        expect(valuesOf(g)).toEqual({
+            ...valuesOf(template.graph),
+            ...changed,
+            bgStart: '#654321',
             penMode: 'multi',
         })
     })

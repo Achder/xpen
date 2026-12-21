@@ -1,12 +1,13 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { defineTool, type NumberSpec, type ParamValue, type ParamValues } from '../define'
+import { colorParams, colorRamp } from '../color/mix'
+import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { isDraft } from '../draft'
+import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
 import { dot, lambert, normalize, type Vec3 } from '../mesh3d'
 import { simplex3 } from '../noise'
 import { isMulti } from '../border'
-import { joinByPen, occludeGeometry, packParts, unpackParts, type PackedParts } from '../occlude'
+import { kindPensNode } from '../nodes/kind-pens'
+import { shapeGeometry } from '../nodes/ramp-colours'
 
 const shape = 'Shape'
 const flow = 'Flow'
@@ -35,7 +36,8 @@ const num = <const M extends Partial<NumberSpec> = {}>(
 const color = (label: string, section: string, def: string) =>
     ({ kind: 'color', label, section, only: 'color', default: def }) as const
 
-const params = {
+/** The params of the Fabric tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const fabricSheet = {
     fill: {
         kind: 'toggle',
         label: 'Fill',
@@ -193,9 +195,32 @@ const params = {
     ...colorParams('oklch'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the sheet: the shape, flow and line keys of the sheet and the light, with the same specs. */
+const sheetParams = {
+    fill: fabricSheet.fill,
+    folds: fabricSheet.folds,
+    foldScale: fabricSheet.foldScale,
+    foldDepth: fabricSheet.foldDepth,
+    sharpness: fabricSheet.sharpness,
+    flowAngle: fabricSheet.flowAngle,
+    slide: fabricSheet.slide,
+    warp: fabricSheet.warp,
+    warpScale: fabricSheet.warpScale,
+    noise: fabricSheet.noise,
+    seed: fabricSheet.seed,
+    rows: fabricSheet.rows,
+    detail: fabricSheet.detail,
+    lines: fabricSheet.lines,
+    tilt: fabricSheet.tilt,
+    lightYaw: fabricSheet.lightYaw,
+    lightPitch: fabricSheet.lightPitch,
+    sheen: fabricSheet.sheen,
+    gloss: fabricSheet.gloss,
+}
 
-/** The sheet as a grid of screen points, strip by strip far → near, plus the line art. */
+type P = ParamValues<typeof sheetParams>
+
+/** The sheet as a grid of screen points, with the strips to paint far → near. */
 interface Data {
     /** Grid points (rows + 1) × (cols + 1), 2 numbers each, row by row from the top of the sheet. */
     pts: Float64Array
@@ -207,12 +232,13 @@ interface Data {
     order: Uint32Array
     /** Column lines are drawn at every `colStep`-th grid column. */
     colStep: number
-    /** The visible pieces, unjoined; each is a row (part 0) or a column (part 1) line. */
-    lines: PackedParts
+    /** The grid keeps every `f`-th of the `fullCols` columns of the full grid: f > 1 in a draft only. */
+    f: number
+    fullCols: number
 }
 
+/** Params that change the grid. */
 const GEOMETRY = [
-    'fill',
     'folds',
     'foldScale',
     'foldDepth',
@@ -390,8 +416,8 @@ function quadNormals(rows: number, cols: number, view: Float64Array): Float64Arr
     return normals
 }
 
-/** The grid, strip order, lines owned by each strip and the visible line art. */
-export function fabricData(p: P, frame: Size): Data {
+/** The grid and the strips to paint, far → near. */
+function fabricGrid(p: P, frame: Size): Data {
     const size = (frame.w + frame.h) / 2
     const folds = makeFolds(p, size)
     const t = Math.max(-80, Math.min(80, p.tilt)) * RAD
@@ -406,7 +432,6 @@ export function fabricData(p: P, frame: Size): Data {
     const bleedX = maxSide + 2
     const rows = Math.max(1, Math.ceil((frame.h + 2 * bleedY) / spacing))
     const top = frame.h / 2 - (rows * spacing) / 2
-    const drawRows = p.lines !== 'columns'
     const drawCols = p.lines !== 'rows'
     const fullCols = Math.max(1, Math.round((Math.max(20, p.detail) * (frame.w + 2 * bleedX)) / frame.w))
     const step = (frame.w + 2 * bleedX) / fullCols
@@ -435,6 +460,30 @@ export function fabricData(p: P, frame: Size): Data {
     // one further down the sheet is nearer when tilt > 0 (further up when tilt < 0), whatever their z. So the strips
     // paint top → bottom for tilt ≥ 0 and bottom → top otherwise.
     const down = st >= 0
+    const order: number[] = []
+    for (let s = 0; s < rows; s++) {
+        const j = down ? s : rows - 1 - s
+        let minY = Infinity
+        let maxY = -Infinity
+        for (let k = j * (cols + 1); k < (j + 2) * (cols + 1); k++) {
+            minY = Math.min(minY, pts[2 * k + 1])
+            maxY = Math.max(maxY, pts[2 * k + 1])
+        }
+        if (maxY >= 0 && minY <= frame.h) order.push(j)
+    }
+    return { pts, normals, rows, cols, order: Uint32Array.from(order), colStep: lineStep, f, fullCols }
+}
+
+/**
+ * The lines of the strips, far → near: strip k of the order is shape k, with its row line or lines (part 0), then its
+ * column segments (part 1). With Fill: the outline of each strip, which hides what is behind it.
+ */
+function stripLines(p: P, data: Data): ShapeLines {
+    const { pts, rows, cols, order, colStep: lineStep, f, fullCols } = data
+    // the paint order of `fabricGrid`
+    const down = Math.sin(Math.max(-80, Math.min(80, p.tilt)) * RAD) >= 0
+    const drawRows = p.lines !== 'columns'
+    const drawCols = p.lines !== 'rows'
     // a plain loop: Array.from on a typed array is several times slower, and there are two row copies per strip
     const rowLine = (j: number) => {
         const line = new Array<number>((cols + 1) * 2)
@@ -449,85 +498,59 @@ export function fabricData(p: P, frame: Size): Data {
         ring.push(lo[0], lo[1])
         return ring
     }
-    const order: number[] = []
-    for (let s = 0; s < rows; s++) {
-        const j = down ? s : rows - 1 - s
-        let minY = Infinity
-        let maxY = -Infinity
-        for (let k = j * (cols + 1); k < (j + 2) * (cols + 1); k++) {
-            minY = Math.min(minY, pts[2 * k + 1])
-            maxY = Math.max(maxY, pts[2 * k + 1])
-        }
-        if (maxY >= 0 && minY <= frame.h) order.push(j)
-    }
-
-    const shapes = order.map((j) => {
-        const lines: number[][] = []
-        // the part of each line: 0 rows, 1 columns
-        const pens: number[] = []
+    const lines: ShapeLines['lines'][number][] = []
+    const fills: number[][][] | undefined = p.fill ? new Array(order.length) : undefined
+    for (let shape = 0; shape < order.length; shape++) {
+        const j = order[shape]
         // a row line between two strips belongs to the nearer one
         if (drawRows) {
-            lines.push(rowLine(down ? j : j + 1))
-            pens.push(0)
-            if (j === (down ? rows - 1 : 0)) {
-                lines.push(rowLine(down ? j + 1 : j))
-                pens.push(0)
-            }
+            lines.push({ part: 0, shape, points: rowLine(down ? j : j + 1) })
+            if (j === (down ? rows - 1 : 0)) lines.push({ part: 0, shape, points: rowLine(down ? j + 1 : j) })
         }
         if (drawCols) {
+            // the bound of the full grid: a draft keeps the last column at the right edge
             for (let i = 0; i * f <= fullCols; i += lineStep) {
                 const a = j * (cols + 1) + i
                 const b = a + cols + 1
-                lines.push([pts[2 * a], pts[2 * a + 1], pts[2 * b], pts[2 * b + 1]])
-                pens.push(1)
+                lines.push({ part: 1, shape, points: [pts[2 * a], pts[2 * a + 1], pts[2 * b], pts[2 * b + 1]] })
             }
         }
-        return { lines, pens, fill: [strip(j)] }
-    })
-    const visible = p.fill
-        ? occludeGeometry(shapes, frame)
-        : shapes.flatMap((s) => s.lines.map((points, i) => ({ pen: s.pens[i], points })))
-    return {
-        pts,
-        normals,
-        rows,
-        cols,
-        order: Uint32Array.from(order),
-        colStep: lineStep,
-        lines: packParts(visible),
+        if (fills) fills[shape] = [strip(j)]
     }
+    return { count: 2, shapeCount: order.length, lines, hides: p.fill, fills }
 }
 
 /** Shade levels: neighbouring quads with the same level are painted as one polygon. */
 const LEVELS = 160
 
-export const fabricTool = defineTool<typeof params, Data>({
-    id: 'fabric',
-    name: 'Fabric',
-    params,
+/** A sheet of cloth in folds, as strips that hide each other; its lines are rows (part 0) and columns (part 1). */
+export const fabricSheetNode = defineNode({
+    type: 'fabric-sheet',
+    name: 'Fabric Sheet',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: sheetParams,
     canvas: (_p, frame) => [
         { kind: 'drag', label: 'Tilt the cloth', y: { key: 'tilt', per: 160 / frame.h } },
         // Folds run both ways: 180° is a full turn of their direction.
         { kind: 'rotate', label: 'Fold angle', key: 'flowAngle', sign: 1, wrap: true },
     ],
+    // the grid takes a moment, and the tool runs off the main thread only when every heavy node does
     worker: true,
     gpuPreview: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare: (p, { frame }) => fabricData(p, frame),
+    prepare: (p, { frame }): Data => fabricGrid(p, frame),
 
-    color(target, p, { frame }, data) {
-        const { pts, normals, cols, order, colStep } = data ?? fabricData(p, frame)
-        const ramp = colorRamp([p.shadow, p.mid, p.sheenColor], p.colorSpace)
-        const strokeColor = colorRamp([p.strokeColor], p.colorSpace)(0)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-        const drawStroke = p.strokeAlpha > 0 && strokeWidth > 0
+    // Built from the grid at a cost, so not `prepared`: Hidden Lines builds them one time, in its prepare.
+    lineArt: (p, _ctx, _inputs, data) => stripLines(p, data),
+
+    // each strip, far → near: runs of quads lit alike, each in the ramp colour of its light, then the strip's lines
+    paints(p, ctx, _inputs, data) {
+        const { pts, normals, cols, order, colStep } = data
         const down = p.tilt >= 0
-
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
 
         // Blinn-Phong half vector between the light and the viewer, for the satin sheen
         const cp = Math.cos(p.lightPitch * RAD)
@@ -548,42 +571,91 @@ export const fabricTool = defineTool<typeof params, Data>({
             ring.push(pts[k], pts[k + 1])
         }
 
-        for (const j of order) {
-            // runs of quads with the same shade, as one polygon each
-            for (let i0 = 0; i0 < cols;) {
-                const level = shadeOf(3 * (j * cols + i0))
-                let i1 = i0 + 1
-                while (i1 < cols && shadeOf(3 * (j * cols + i1)) === level) i1++
-                const ring: number[] = []
-                for (let i = i0; i <= i1; i++) point(j, i, ring)
-                for (let i = i1; i >= i0; i--) point(j + 1, i, ring)
-                const fill = ramp(level / (LEVELS - 1))
-                // a hairline in the fill color hides the seams between neighbouring runs
-                target.path([ring], true, { fill, fillOpacity: 1, stroke: fill, strokeWidth: 0.12, strokeOpacity: 1 })
-                i0 = i1
+        const n = order.length
+        const shapes: ShapePaints['shapes'] = new Array(n)
+        for (let s = 0; s < n; s++) {
+            const j = order[s]
+            shapes[s] = {
+                t: s / Math.max(1, n - 1),
+                paint(target, fill, stroke, ramp) {
+                    const colourOf = ramp ?? (() => fill.fill)
+                    // runs of quads with the same shade, as one polygon each
+                    for (let i0 = 0; i0 < cols;) {
+                        const level = shadeOf(3 * (j * cols + i0))
+                        let i1 = i0 + 1
+                        while (i1 < cols && shadeOf(3 * (j * cols + i1)) === level) i1++
+                        const ring: number[] = []
+                        for (let i = i0; i <= i1; i++) point(j, i, ring)
+                        for (let i = i1; i >= i0; i--) point(j + 1, i, ring)
+                        const colour = colourOf(level / (LEVELS - 1))
+                        // a hairline in the fill color hides the seams between neighbouring runs
+                        target.path([ring], true, {
+                            fill: colour,
+                            fillOpacity: 1,
+                            stroke: colour,
+                            strokeWidth: 0.12,
+                            strokeOpacity: 1,
+                        })
+                        i0 = i1
+                    }
+                    if (!(stroke.strokeOpacity > 0 && stroke.strokeWidth > 0)) return
+                    const lines: number[][] = []
+                    if (p.lines !== 'columns') {
+                        const row: number[] = []
+                        for (let i = 0; i <= cols; i++) point(down ? j : j + 1, i, row)
+                        lines.push(row)
+                    }
+                    if (p.lines !== 'rows') {
+                        for (let i = 0; i <= cols; i += colStep) {
+                            const seg: number[] = []
+                            point(j, i, seg)
+                            point(j + 1, i, seg)
+                            lines.push(seg)
+                        }
+                    }
+                    target.path(lines, false, stroke)
+                },
             }
-            if (!drawStroke) continue
-            const lines: number[][] = []
-            if (p.lines !== 'columns') {
-                const row: number[] = []
-                for (let i = 0; i <= cols; i++) point(down ? j : j + 1, i, row)
-                lines.push(row)
-            }
-            if (p.lines !== 'rows') {
-                for (let i = 0; i <= cols; i += colStep) {
-                    const seg: number[] = []
-                    point(j, i, seg)
-                    point(j + 1, i, seg)
-                    lines.push(seg)
-                }
-            }
-            target.path(lines, false, { stroke: strokeColor, strokeOpacity: p.strokeAlpha, strokeWidth })
         }
+        return { strokeUnit: ctx.frame.w / 100, shapes }
     },
+})
 
-    lineArt(p, { frame }, data) {
-        // one pen in single mode, so rows and columns still join
-        const pens = isMulti(p) ? [p.rowPen, p.columnPen] : [1, 1]
-        return joinByPen(unpackParts((data ?? fabricData(p, frame)).lines, pens), 0.25) satisfies Geometry
+// The pens of the sheet without their rule: it reads `lines` of Fabric Sheet, so the sheet keeps it.
+const { visibleWhen: _rowRule, ...rowPen } = fabricSheet.rowPen
+const { visibleWhen: _columnRule, ...columnPen } = fabricSheet.columnPen
+
+/** Gives the rows and the columns a pen each. */
+export const fabricPensNode = kindPensNode('fabric-pens', 'Fabric Pens', 'rowPen', 'columnPen', {
+    first: rowPen,
+    second: columnPen,
+})
+
+/** Paints the strips in a ramp of three colours over their light, and their lines in one colour. */
+export const fabricColoursNode = defineNode({
+    type: 'fabric-colours',
+    name: 'Fabric Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        shadow: fabricSheet.shadow,
+        mid: fabricSheet.mid,
+        sheenColor: fabricSheet.sheenColor,
+        strokeColor: fabricSheet.strokeColor,
+        strokeAlpha: fabricSheet.strokeAlpha,
+        strokeWidth: fabricSheet.strokeWidth,
+        colorSpace: fabricSheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, _ctx, inputs) {
+        const v = inputs.shapes
+        const ramp = colorRamp([p.shadow, p.mid, p.sheenColor], p.colorSpace)
+        const stroke = {
+            stroke: colorRamp([p.strokeColor], p.colorSpace)(0),
+            strokeOpacity: p.strokeAlpha,
+            strokeWidth: p.strokeWidth * v.strokeUnit,
+        }
+        for (const s of v.shapes) s.paint(target, { fill: ramp(s.t), fillOpacity: 1 }, stroke, ramp)
     },
 })

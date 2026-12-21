@@ -83,6 +83,19 @@ export const knotChain: readonly SplitStep[] = [
     { suffix: 'colours', type: 'knot-colours', input: 'shapes' },
 ]
 
+/**
+ * Fabric: sheet → `hidden` (hidden-lines) → `pens` (fabric-pens) → `join` (join-edges) → `colours` (fabric-colours) →
+ * `bg` (background).
+ */
+export const fabricChain: readonly SplitStep[] = [
+    { suffix: '', type: 'fabric-sheet', input: '' },
+    { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+    { suffix: 'pens', type: 'fabric-pens', input: 'shapes' },
+    { suffix: 'join', type: 'join-edges', input: 'shapes' },
+    { suffix: 'colours', type: 'fabric-colours', input: 'shapes' },
+    { suffix: 'bg', type: 'background', input: 'art' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -93,6 +106,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['twist', twistChain],
     ['orb', orbChain],
     ['knot', knotChain],
+    ['fabric', fabricChain],
 ])
 
 /** The room between two nodes of a chain. */
