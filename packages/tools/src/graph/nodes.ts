@@ -5,7 +5,7 @@ import { fabricTool } from '../fabric/fabric'
 import { gridTool } from '../grid/grid'
 import { importTool } from '../import/tool'
 import { knotTool } from '../knot/knot'
-import { orbTool } from '../orb/orb'
+import { orbColoursNode, orbSlicesNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
 import { connectRowsNode } from '../nodes/connect-rows'
 import { fillBelowNode } from '../nodes/fill-below'
@@ -41,7 +41,7 @@ export const mergeNode = defineNode({
 })
 
 /** The studio tools as source nodes: the node type is the tool id. */
-const coreNodes = [gridTool, textTool, knotTool, cityTool, fabricTool, orbTool, ribbonTool, importTool].map(coreNode)
+const coreNodes = [gridTool, textTool, knotTool, cityTool, fabricTool, ribbonTool, importTool].map(coreNode)
 
 /** Every node type, by its permanent `type` name. */
 export const nodeTypes = new Map<string, AnyNodeType>(
@@ -69,6 +69,8 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         displaceColoursNode,
         twistStackNode,
         twistColoursNode,
+        orbSlicesNode,
+        orbColoursNode,
     ].map((t): [string, AnyNodeType] => [t.type, t])
 )
 

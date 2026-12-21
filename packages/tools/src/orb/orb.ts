@@ -1,20 +1,12 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type NumberSpec, type ParamValue, type ParamValues } from '../define'
+import { colorParams, colorRamp } from '../color/mix'
+import { penListParam } from '../border'
+import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
+import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
-import {
-    occludeGeometry,
-    packLines,
-    packParts,
-    unpackLines,
-    unpackParts,
-    type PackedLines,
-    type PackedParts,
-} from '../occlude'
-import { spreadPens } from '../pens'
+import { shapeGeometry } from '../nodes/ramp-colours'
+import { packLines, unpackLines, type PackedLines } from '../occlude'
 
 const sphere = 'Sphere'
 const texture = 'Texture'
@@ -36,7 +28,8 @@ const num = <const M extends Partial<NumberSpec> = {}>(
 const textured = (p: Record<string, ParamValue>) => (p.dents as number) > 0
 const lobed = (p: Record<string, ParamValue>) => (p.lobeDepth as number) > 0
 
-const params = {
+/** The params of the Orb tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const orbSheet = {
     slices: num('Slices', sphere, 3, 160, 22, 1, { hint: 'How many ring slices cut the sphere.', visual: 'count' }),
     tilt: num('Tilt', sphere, 1, 89, 18, 0.1, {
         hint: 'How far the sphere turns toward you: low is thin rings, high is round rings.',
@@ -201,21 +194,37 @@ const params = {
     pens: penListParam('The pens, spread evenly across the slices.'),
 } as const
 
-type P = ParamValues<typeof params>
-
-/** The slice outlines in frame mm, front to back, and the line art. */
-interface Data {
-    outlines: PackedLines
-    /** The visible lines, each with the slice it belongs to (counted across the orb) as its part. */
-    lines: PackedParts
-    /** How many slices. */
-    count: number
+/** The params of the slices: the sphere, texture and deform keys of the sheet, with the same specs. */
+const sliceParams = {
+    slices: orbSheet.slices,
+    tilt: orbSheet.tilt,
+    fill: orbSheet.fill,
+    rotation: orbSheet.rotation,
+    scale: orbSheet.scale,
+    dents: orbSheet.dents,
+    grain: orbSheet.grain,
+    seed: orbSheet.seed,
+    stretch: orbSheet.stretch,
+    flatten: orbSheet.flatten,
+    taper: orbSheet.taper,
+    bend: orbSheet.bend,
+    twist: orbSheet.twist,
+    lobeDepth: orbSheet.lobeDepth,
+    lobes: orbSheet.lobes,
 }
 
+type P = ParamValues<typeof sliceParams>
+
+/** The slice outlines in frame mm, front to back, with the index of each slice across the orb. */
+interface Data {
+    outlines: PackedLines
+    index: Uint16Array
+}
+
+/** Params that change the outlines. */
 const GEOMETRY = [
     'slices',
     'tilt',
-    'fill',
     'rotation',
     'scale',
     'dents',
@@ -347,61 +356,98 @@ function place(slices: number[][], p: P, frame: Size): number[][] {
     return turned.map((l) => l.map((v, i) => (i % 2 === 0 ? ox + v * k : oy + v * k)))
 }
 
-export function orbData(p: P, frame: Size): Data {
-    const rings = orbRings(p)
-    const outlines = place(
-        rings.map((r) => r.line),
-        p,
-        frame
-    )
-    // with Fill a ring hides the rings behind it; the pen holds the slice index until `lineArt` picks the pens
-    const lines = p.fill
-        ? occludeGeometry(outlines.map((l, i) => ({ lines: [l], pen: rings[i].index })).reverse(), frame)
-        : outlines.map((points, i) => ({ pen: rings[i].index, points }))
-    return { outlines: packLines(outlines), lines: packParts(lines), count: rings.length }
-}
-
-export const orbTool = defineTool<typeof params, Data>({
-    id: 'orb',
-    name: 'Orb',
-    params,
+/** The slices of the orb, nearest first; with Fill on, each hides what is behind it. */
+export const orbSlicesNode = defineNode({
+    type: 'orb-slices',
+    name: 'Orb Slices',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: sliceParams,
     canvas: (_p, frame) => [
         { kind: 'drag', label: 'Tilt the orb', y: { key: 'tilt', per: 180 / frame.h } },
         { kind: 'rotate', label: 'Orb rotation', key: 'rotation', sign: -1 },
         { kind: 'scale', label: 'Orb scale', key: 'scale' },
     ],
-    // hidden-line removal over many large slices takes a moment, so it runs off the main thread
+    // Hidden Lines over many large slices takes a moment, and the tool runs off the main thread only when every heavy
+    // node does.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare: (p, { frame }) => orbData(p, frame),
-
-    color(target, p, { frame }, data) {
-        const outlines = unpackLines((data ?? orbData(p, frame)).outlines)
-        const shade = colorRamp([p.back, p.front], p.colorSpace)
-        const strokeColor = colorRamp([p.strokeColor], p.colorSpace)(0)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
-        // back to front
-        outlines.reverse().forEach(({ points }, i) => {
-            target.path([points], true, {
-                fill: shade(outlines.length > 1 ? i / (outlines.length - 1) : 0),
-                fillOpacity: p.fillAlpha,
-                stroke: strokeColor,
-                strokeOpacity: strokeWidth > 0 ? p.strokeAlpha : 0,
-                strokeWidth,
-            })
-        })
+    prepare(p, { frame }): Data {
+        const rings = orbRings(p)
+        const outlines = place(
+            rings.map((r) => r.line),
+            p,
+            frame
+        )
+        return { outlines: packLines(outlines), index: Uint16Array.from(rings, (r) => r.index) }
     },
 
-    lineArt(p, { frame }, data) {
-        const { lines, count } = data ?? orbData(p, frame)
-        return unpackParts(
-            lines,
-            isMulti(p) ? spreadPens(p.pens, count) : new Array<number>(count).fill(1)
-        ) satisfies Geometry
+    // The outlines hide back to front, the reverse of the list, so the shape of outline k is n − 1 − k; the pens go by
+    // the slice index across the orb. Unpacked at the first read: with Fill off Hidden Lines' prepare reads none.
+    lineArt(p, _ctx, _inputs, data) {
+        const n = data.index.length
+        let lines: ShapeLines['lines'] | undefined
+        return {
+            count: n,
+            shapeCount: n,
+            get lines() {
+                return (lines ??= unpackLines(data.outlines).map(({ points }, k) => ({
+                    part: data.index[k],
+                    shape: n - 1 - k,
+                    points,
+                })))
+            },
+            hides: p.fill,
+            prepared: true,
+        }
+    },
+
+    // one path for each outline, back to front: its fill and its stroke
+    paints(_p, ctx, _inputs, data) {
+        const outlines = unpackLines(data.outlines).reverse()
+        const n = outlines.length
+        return {
+            strokeUnit: ctx.frame.w / 100,
+            shapes: outlines.map(({ points }, i) => ({
+                t: n > 1 ? i / (n - 1) : 0,
+                paint: (target, fill, stroke) => target.path([points], true, { ...fill, ...stroke }),
+            })),
+        }
+    },
+})
+
+/** Paints the slices in a fill ramp of two colours from back to front, with one stroke colour. */
+export const orbColoursNode = defineNode({
+    type: 'orb-colours',
+    name: 'Orb Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        back: orbSheet.back,
+        front: orbSheet.front,
+        fillAlpha: orbSheet.fillAlpha,
+        strokeColor: orbSheet.strokeColor,
+        strokeAlpha: orbSheet.strokeAlpha,
+        strokeWidth: orbSheet.strokeWidth,
+        colorSpace: orbSheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, _ctx, inputs) {
+        const v = inputs.shapes
+        const shade = colorRamp([p.back, p.front], p.colorSpace)
+        const strokeColor = colorRamp([p.strokeColor], p.colorSpace)(0)
+        const strokeWidth = p.strokeWidth * v.strokeUnit
+        for (const s of v.shapes) {
+            s.paint(
+                target,
+                { fill: shade(s.t), fillOpacity: p.fillAlpha },
+                { stroke: strokeColor, strokeOpacity: strokeWidth > 0 ? p.strokeAlpha : 0, strokeWidth },
+                shade
+            )
+        }
     },
 })

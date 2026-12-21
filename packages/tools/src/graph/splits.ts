@@ -60,6 +60,17 @@ export const twistChain: readonly SplitStep[] = [
     { suffix: 'bg', type: 'background', input: 'art' },
 ]
 
+/**
+ * Orb: slices → `hidden` (hidden-lines) → `pens` (spread-pens) → `colours` (orb-colours) → `bg` (background).
+ */
+export const orbChain: readonly SplitStep[] = [
+    { suffix: '', type: 'orb-slices', input: '' },
+    { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+    { suffix: 'pens', type: 'spread-pens', input: 'shapes' },
+    { suffix: 'colours', type: 'orb-colours', input: 'shapes' },
+    { suffix: 'bg', type: 'background', input: 'art' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -68,6 +79,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['waves', wavesChain],
     ['displace', displaceChain],
     ['twist', twistChain],
+    ['orb', orbChain],
 ])
 
 /** The room between two nodes of a chain. */

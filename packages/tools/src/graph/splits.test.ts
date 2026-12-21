@@ -4,6 +4,7 @@ import { displaceSheet } from '../displace/displace'
 import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
+import { orbSheet } from '../orb/orb'
 import { coreTemplate, getTemplate, splitTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
 import { twistSheet } from '../twist/twist'
@@ -353,6 +354,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['waves', wavesSheet, []],
         ['displace', displaceSheet, []],
         ['twist', twistSheet, []],
+        ['orb', orbSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -460,6 +462,30 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         const unpinned = ['core.tilt', 'core-colours.fillStart']
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('twist')
+        expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3], penMode: 'multi' })
+    })
+
+    it('loads an Orb graph with mixed depth order, multi pens, changed values and two pins removed', () => {
+        const template = getTemplate('orb')!
+        const changed = { slices: 160, tilt: 1, dents: 0.06, grain: 12, fill: true, front: '#123456', bgAngle: 45 }
+        const core = { ...defaultParams(orbSheet), ...changed, pens: [2, 3] }
+        const old = oldGraph('orb', core)
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.tilt' && ref !== 'core.back')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ slices: 160, tilt: 1, dents: 0.06, grain: 12, fill: true })
+        expect(params('core-hidden')).toEqual({})
+        expect(params('core-pens')).toEqual({ pens: [2, 3] })
+        expect(params('core-colours').front).toBe('#123456')
+        expect(params('core-bg').bgAngle).toBe(45)
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.tilt', 'core-colours.back']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('orb')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3], penMode: 'multi' })
     })
 })
