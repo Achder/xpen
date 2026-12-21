@@ -1,11 +1,9 @@
-import { createHash } from 'node:crypto'
-import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
-import type { ParamSpec, ParamValue, Tool } from './define'
+import type { ParamValue, Tool } from './define'
 import { draftPrepare } from './draft'
 import { defaultParams, visibleParams } from './params'
 import { squaddleTool, swirlyTool, wordyTool } from './registry'
-import { hashOf } from './test-variants'
+import { hashOf, recordColor, sha, specRow } from './test-variants'
 import { HERSHEY_FONTS } from './wordy/hershey'
 
 /**
@@ -211,10 +209,6 @@ const print = Boolean(process.env.PINNED_PRINT)
 const printed: Record<string, string> = {}
 const printedKeys: Record<string, string[]> = {}
 
-function sha(text: string): string {
-    return createHash('sha256').update(text).digest('hex').slice(0, 16)
-}
-
 function check(name: string, hash: string) {
     printed[name] = hash
     if (!print) expect(hash).toBe(PINNED[name])
@@ -289,18 +283,7 @@ describe.each(Object.keys(tools))('%s pinned', (id) => {
         const frame = { w: 100, h: 150 }
         const p = valuesOf(id, over)
         const data = await tool.prepare!(p, { frame })
-        const record = (d: unknown) => {
-            const calls: unknown[] = []
-            const target = new Proxy({} as VectorTarget, {
-                get:
-                    (_, method: string) =>
-                    (...args: unknown[]) =>
-                        calls.push([method, args.slice(0, -1), args.at(-1)]),
-            })
-            tool.color!(target, p, { frame }, d)
-            // typed arrays and arrays give the same JSON; key order of the styles is kept
-            return sha(JSON.stringify(calls, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v as any) : v)))
-        }
+        const record = (d: unknown) => recordColor(tool, p, { frame }, d)
         check(`${id} colour ${name} prepared`, record(data))
         check(`${id} colour ${name} null`, record(null))
     })
@@ -314,29 +297,7 @@ describe.each(Object.keys(tools))('%s pinned', (id) => {
     })
 
     it('schema specs', () => {
-        const rows = (printedKeys[id] ?? KEYS[id]).map((key) => {
-            const s = tool.params[key] as ParamSpec & Record<string, unknown>
-            return [
-                key,
-                s.kind,
-                s.label,
-                s.section,
-                s.default,
-                s.min,
-                s.max,
-                s.step,
-                s.reset,
-                s.only,
-                s.hint,
-                s.unit,
-                s.control,
-                s.visual,
-                s.tint,
-                s.pair,
-                s.options,
-                s.maxLength,
-            ]
-        })
+        const rows = (printedKeys[id] ?? KEYS[id]).map((key) => specRow(key, tool.params[key]))
         check(`${id} specs`, sha(JSON.stringify(rows)))
     })
 
