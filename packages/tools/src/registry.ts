@@ -2,11 +2,21 @@ import type { Tool } from './define'
 import { compileGraph } from './graph/compile'
 import { structureKey, structureOf } from './graph/graph'
 import { getNodeType } from './graph/nodes'
-import type { CompiledTool, GraphStructure } from './graph/types'
+import type { CompiledTool, GraphStructure, SpecOverride } from './graph/types'
 import { templates } from './templates'
 
 // The studio tools: each built-in template compiled, with the template's id and name.
-const builtIns = templates.map((t) => compileGraph(structureOf(t.graph), getNodeType, { id: t.id, name: t.name }))
+const builtIns = templates.map((t) => {
+    // The default of a param is the template's value, then the template's own sheet on top.
+    const specs: Record<string, SpecOverride> = {}
+    for (const n of t.graph.nodes) {
+        for (const [key, value] of Object.entries(n.params)) {
+            const ref = `${n.id}.${key}`
+            specs[ref] = { default: value, ...(t.specs && Object.hasOwn(t.specs, ref) ? t.specs[ref] : {}) }
+        }
+    }
+    return compileGraph(structureOf(t.graph), getNodeType, { id: t.id, name: t.name, specs, order: t.order })
+})
 const builtIn = (id: string) => builtIns.find((t) => t.id === id)!
 
 export const gridTool = builtIn('grid')

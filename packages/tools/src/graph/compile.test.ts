@@ -131,6 +131,39 @@ describe('compileGraph params', () => {
         expect(view.params.yaw.pair.y).toBe('pitch')
     })
 
+    it('lets a sheet change the default, reset and hint of the named param only', () => {
+        const plain = compile(S2)
+        const tool = compileGraph(structureOf(S2), testTypes, {
+            specs: {
+                'b.n': { default: 7, reset: 3, hint: 'Own' },
+                'b.multiOnly': { reset: 5, default: true },
+                'nope.n': { default: 9 },
+                'b.nope': { default: 9 },
+            },
+        })
+        expect(tool.params['b.n']).toMatchObject({ default: 7, reset: 3, hint: 'Own' })
+        expect(tool.params['b.n'].kind === 'number' && tool.params['b.n'].min).toBe(-100)
+        expect(tool.params['n']).toEqual(plain.params['n'])
+        expect(tool.params['b.alpha']).toEqual(plain.params['b.alpha'])
+        // A reset on a param that is not a number is ignored.
+        expect(tool.params['b.multiOnly']).not.toHaveProperty('reset')
+        expect(tool.params['b.multiOnly']).toMatchObject({ default: true })
+        expect(tool.params['b.multiOnly'].visibleWhen).toBeDefined()
+        expect(Object.keys(tool.params)).toEqual(Object.keys(plain.params))
+        expect(tool.owners).toEqual(plain.owners)
+        expect(tool.flatKey('b', 'n')).toBe('b.n')
+    })
+
+    it('puts the params of an order first, in that order, then the others in node order', () => {
+        const plain = Object.keys(compile(S2).params)
+        const tool = compileGraph(structureOf(S2), testTypes, { order: ['b.seed', 'a.seed', 'zz.n', 'b.seed'] })
+        const keys = Object.keys(tool.params)
+        expect(keys.slice(0, 2)).toEqual(['b.seed', 'seed'])
+        expect(keys.slice(2)).toEqual(plain.filter((k) => k !== 'b.seed' && k !== 'seed'))
+        expect(Object.keys(tool.owners)).toEqual(Object.keys(compile(S2).owners))
+        expect(tool.flatKey('b', 'seed')).toBe('b.seed')
+    })
+
     it('gives each node its own values', () => {
         const tool = compile(S2)
         expect(tool.lineArt({ ...d(tool), n: 1, 'b.n': 2 }, { frame }, undefined)).toEqual([

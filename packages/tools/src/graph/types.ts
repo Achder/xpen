@@ -154,10 +154,20 @@ export interface GraphStructure {
     nodes: readonly { id: string; type: string }[]
     wires: readonly Wire[]
 }
+/** What a built-in template changes in the spec of a param of its tool. */
+export interface SpecOverride {
+    default?: ParamValue
+    reset?: number
+    hint?: string
+}
 export interface Template {
     id: string
     name: string
     graph: Graph
+    /** Built-in only, by `<nodeId>.<paramKey>`. */
+    specs?: Record<string, SpecOverride>
+    /** Built-in only: `<nodeId>.<paramKey>` in the order of the tool's params; other params follow in node order. */
+    order?: readonly string[]
 }
 export type NodeLookup = (type: string) => NodeType<any, any, any, any> | undefined
 export interface CompiledTool extends Tool<any, any> {

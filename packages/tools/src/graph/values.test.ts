@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultParams } from '../params'
-import { swirlyTool } from '../registry'
-import { getTemplate } from '../templates'
+import { swirlyTool, getTool } from '../registry'
+import { getTemplate, templates } from '../templates'
 import { graphFromValues, toolOf, valuesOf, withValue } from './values'
 
 const G = getTemplate('swirly')!.graph
@@ -11,6 +11,13 @@ describe('valuesOf', () => {
         expect(valuesOf(G)).toEqual(defaultParams(swirlyTool.params))
         expect(Object.keys(valuesOf(G))).toEqual(Object.keys(swirlyTool.params))
         expect(valuesOf(G)).toBe(valuesOf(G))
+    })
+
+    it('is the default values of the tool for every built-in template', () => {
+        for (const t of templates) {
+            const tool = getTool(t.id)!
+            expect(defaultParams(tool.params), t.id).toEqual(valuesOf(t.graph))
+        }
     })
 })
 

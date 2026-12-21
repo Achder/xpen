@@ -22,6 +22,7 @@ import type {
     NodeType,
     ShapePaints,
     SocketType,
+    SpecOverride,
 } from './types'
 
 type Values = Record<string, ParamValue>
@@ -41,7 +42,12 @@ const emptyColor = (type: SocketType): ColorValues[SocketType] => (type === 'art
 export function compileGraph(
     structure: GraphStructure,
     types: NodeLookup = getNodeType,
-    opts: { id?: string; name?: string } = {}
+    opts: {
+        id?: string
+        name?: string
+        specs?: Record<string, SpecOverride>
+        order?: readonly string[]
+    } = {}
 ): CompiledTool {
     const problem = checkStructure(structure, types)
     if (problem !== null) throw new Error(problem)
@@ -98,10 +104,25 @@ export function compileGraph(
         return values
     }
 
+    // The params: the `order` entries first, in that order; then the others in node order.
     const params: ParamSchema = {}
-    for (const [flat, { node: id, key }] of Object.entries(owners)) params[flat] = flatSpec(node(id).params[key], id)
-    function flatSpec(spec: ParamSpec, id: string): ParamSpec {
-        const out = { ...spec }
+    const sheet = opts.specs ?? {}
+    const flatOf = (ref: string) =>
+        Object.keys(owners).find((flat) => `${owners[flat].node}.${owners[flat].key}` === ref)
+    const flats = [...(opts.order ?? []).flatMap((ref) => flatOf(ref) ?? []), ...Object.keys(owners)]
+    for (const flat of new Set(flats)) {
+        const { node: id, key } = owners[flat]
+        params[flat] = flatSpec(
+            node(id).params[key],
+            id,
+            Object.hasOwn(sheet, `${id}.${key}`) ? sheet[`${id}.${key}`] : {}
+        )
+    }
+    function flatSpec(spec: ParamSpec, id: string, over: SpecOverride): ParamSpec {
+        const out: ParamSpec = { ...spec }
+        if (over.default !== undefined && 'default' in out) (out as { default: ParamValue }).default = over.default
+        if (over.reset !== undefined && out.kind === 'number') out.reset = over.reset
+        if (over.hint !== undefined) out.hint = over.hint
         if (out.kind === 'number' && out.tint) out.tint = out.tint.map((k) => flatKey(id, k))
         if (out.kind === 'number' && out.pair) out.pair = { ...out.pair, y: flatKey(id, out.pair.y) }
         const when = spec.visibleWhen
