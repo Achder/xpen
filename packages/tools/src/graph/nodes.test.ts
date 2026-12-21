@@ -66,3 +66,13 @@ describe('foundation nodes', () => {
         expect(chainTool(base).fixedInCopies).toEqual(new Set(['placeRotation', 'placeScale', 'placeX', 'placeY']))
     })
 })
+
+describe('shared nodes', () => {
+    it('registers Hidden Lines, Spread Pens, Ramp Colours and Background, each with an output', () => {
+        for (const type of ['hidden-lines', 'spread-pens', 'ramp-colours', 'background']) {
+            const t = getNodeType(type)
+            expect(t?.type).toBe(type)
+            expect(t?.output).not.toBeNull()
+        }
+    })
+})

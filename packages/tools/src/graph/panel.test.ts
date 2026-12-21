@@ -104,3 +104,31 @@ describe('missingNodeTypes', () => {
         expect(missingNodeTypes({ nodes: [null, 'x', 4, { type: 'toString' }] })).toEqual(['toString'])
     })
 })
+
+describe('panelSchema sections of shared labels', () => {
+    const grid = () => getTemplate('grid')!.graph
+    const sectionOf = (spec: unknown) => (spec as { section?: string }).section
+    it('names only the section where two nodes show a param with the same section and label', () => {
+        const g = setExposed(addNode(grid(), 'background', { x: 0, y: 0 }), ['n1.bgAngle'], true)
+        const schema = panelSchema(g, null)
+        const { params, owners } = toolOf(g)
+        for (const key of Object.keys(schema)) {
+            const own = owners[key]
+            const section = sectionOf(params[key]) ?? 'Parameters'
+            if (own.node === 'n1') expect(sectionOf(schema[key])).toBe('Background · Background')
+            else if (section === 'Background') expect(sectionOf(schema[key])).toBe('Background · Grid')
+            else expect(schema[key]).toBe(params[key])
+        }
+        expect(Object.values(schema).some((s) => sectionOf(s) === 'Background · Grid')).toBe(true)
+    })
+    it('names no section of Grid for nodes with a shapes input', () => {
+        let g = addNode(addNode(grid(), 'ramp-colours', { x: 0, y: 0 }), 'spread-pens', { x: 0, y: 0 })
+        g = setExposed(g, ['n1.fillStart', 'n2.pens'], true)
+        const schema = panelSchema(g, null)
+        const { params, owners } = toolOf(g)
+        for (const key of Object.keys(schema)) {
+            if (owners[key].node === 'core') expect(schema[key]).toBe(params[key])
+        }
+        expect(Object.keys(schema).some((k) => owners[k].node === 'n1')).toBe(true)
+    })
+})

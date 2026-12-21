@@ -324,6 +324,11 @@ export function unpackParts({ parts, ...lines }: PackedParts, pens: readonly num
     return unpackLines(lines).map((l, i) => ({ pen: pens[parts[i]], points: l.points }))
 }
 
+/** The lines of `packed` with the part each belongs to (the points are a copy). */
+export function unpackPieces({ parts, ...lines }: PackedParts): { part: number; points: number[] }[] {
+    return unpackLines(lines).map((l, i) => ({ part: parts[i], points: l.points }))
+}
+
 export function unpackLines({ points, ends }: PackedLines, pen = 1): Geometry {
     const out: Geometry = []
     let start = 0

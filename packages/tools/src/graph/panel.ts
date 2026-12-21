@@ -25,24 +25,36 @@ export function panelSchema(graph: Graph, selected: string | null): ParamSchema 
     const keys = Object.keys(params).filter((flat) =>
         all ? owners[flat].node === selected : exposed.has(`${owners[flat].node}.${owners[flat].key}`)
     )
-    // A node gets its name in its sections when another node of its type shows params, or when it is a source (no art
-    // input) and another source shows params: sources share sections and labels ("Background", "Bg Angle").
+    // A node gets its name in all its sections when another node of its type shows params, or when it is a source (no
+    // inputs) and another source shows params: sources share sections and labels ("Background", "Bg Angle"). A section
+    // alone gets the name when another node shows a param with the same section and label.
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
-    const isSource = (type: string) => getNodeType(type)?.inputs.every((i) => i.type !== 'art') ?? false
+    const isSource = (type: string) => getNodeType(type)?.inputs.length === 0
     const shownOf = new Map<string, Set<string>>()
     const shownSources = new Set<string>()
+    const sectionOf = (flat: string) => (params[flat] as { section?: string }).section ?? 'Parameters'
+    const nodesOfLabel = new Map<string, Set<string>>()
     for (const flat of keys) {
         const id = owners[flat].node
         const type = typeOf.get(id)!
         shownOf.set(type, (shownOf.get(type) ?? new Set()).add(id))
         if (isSource(type)) shownSources.add(id)
+        const label = `${sectionOf(flat)}\0${params[flat].label}`
+        nodesOfLabel.set(label, (nodesOfLabel.get(label) ?? new Set()).add(id))
+    }
+    // `<node id>\0<section>` of the sections that share a label with another node
+    const clashing = new Set<string>()
+    for (const flat of keys) {
+        if (nodesOfLabel.get(`${sectionOf(flat)}\0${params[flat].label}`)!.size > 1) {
+            clashing.add(`${owners[flat].node}\0${sectionOf(flat)}`)
+        }
     }
     const out: ParamSchema = {}
     for (const flat of keys) {
         const { node: id } = owners[flat]
         const type = typeOf.get(id)!
         const named = shownOf.get(type)!.size > 1 || (shownSources.has(id) && shownSources.size > 1)
-        if (!named) {
+        if (!named && !clashing.has(`${id}\0${sectionOf(flat)}`)) {
             out[flat] = params[flat]
         } else {
             const spec = params[flat]

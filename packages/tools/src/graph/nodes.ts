@@ -6,6 +6,10 @@ import { gridTool } from '../grid/grid'
 import { importTool } from '../import/tool'
 import { knotTool } from '../knot/knot'
 import { orbTool } from '../orb/orb'
+import { backgroundNode } from '../nodes/background'
+import { hiddenLinesNode } from '../nodes/hidden-lines'
+import { rampColoursNode } from '../nodes/ramp-colours'
+import { spreadPensNode } from '../nodes/spread-pens'
 import { positionNode } from '../placement'
 import { ribbonTool } from '../ribbon/ribbon'
 import { squaddleTool } from '../squaddle/squaddle'
@@ -50,8 +54,18 @@ const coreNodes = [
 ].map(coreNode)
 
 /** Every node type, by its permanent `type` name. */
-export const nodeTypes = new Map<string, NodeType<any, any>>(
-    [plotNode, borderNode, positionNode, mergeNode, ...coreNodes].map((t): [string, NodeType<any, any>] => [t.type, t])
+export const nodeTypes = new Map<string, NodeType<any, any, any, any>>(
+    [
+        plotNode,
+        borderNode,
+        positionNode,
+        mergeNode,
+        hiddenLinesNode,
+        spreadPensNode,
+        rampColoursNode,
+        backgroundNode,
+        ...coreNodes,
+    ].map((t): [string, NodeType<any, any, any, any>] => [t.type, t])
 )
 
 export const getNodeType: NodeLookup = (type) => nodeTypes.get(type)

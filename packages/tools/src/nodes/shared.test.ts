@@ -1,0 +1,305 @@
+import type { VectorTarget } from '@xpen/vector/types'
+import { describe, expect, it } from 'vitest'
+import { colorRamp, linearGradient } from '../color/mix'
+import { compileGraph } from '../graph/compile'
+import { getNodeType } from '../graph/nodes'
+import { defineNode, type NodeLookup } from '../graph/types'
+import { seesaw } from '../form'
+import type { ParamValue } from '../define'
+import { defaultParams } from '../params'
+import { occludeGeometry, packParts } from '../occlude'
+import { backgroundNode } from './background'
+import { hiddenLinesNode } from './hidden-lines'
+import { rampColoursNode } from './ramp-colours'
+
+const frame = { w: 100, h: 50 }
+const num = (label: string, d: number) =>
+    ({ kind: 'number', label, min: 0, max: 10, step: 1, default: d, hint: label }) as const
+
+/** `n` overlapping squares, back to front, then `empty` shapes with no lines; they hide what is behind them. */
+const squares = defineNode({
+    type: 'squares',
+    name: 'Squares',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: {
+        n: num('N', 3),
+        empty: num('Empty', 0),
+        hides: { kind: 'toggle', label: 'Hides', default: true, hint: 'H' },
+    },
+    lineArt: (p) => ({
+        count: p.n + p.empty,
+        hides: p.hides,
+        lines: Array.from({ length: p.n }, (_, i) => {
+            const x = 10 + i * 10
+            return { part: i, points: [x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10] }
+        }),
+    }),
+    paints: (p) => ({
+        strokeUnit: 2,
+        shapes: Array.from({ length: p.n + p.empty }, (_, i) => ({
+            t: i / 4,
+            paint: (target: VectorTarget, fill, stroke) => target.rect(i, 0, 1, 1, { ...fill, ...stroke }),
+        })),
+    }),
+})
+/** A source of art: one line on pen 3, painted as a rect. */
+const line = defineNode({
+    type: 'line',
+    name: 'Line',
+    category: 'source',
+    inputs: [],
+    output: 'art',
+    params: {},
+    lineArt: () => [{ pen: 3, points: [0, 0, 5, 5] }],
+    color: (target) => target.rect(1, 2, 3, 4, { fill: '#123456' }),
+})
+
+const lookup: NodeLookup = (t) => [squares, line].find((n) => n.type === t) ?? getNodeType(t)
+
+type Chain = [string, string][]
+/** `nodes` wired in a line, in order, ending in the plot node `plot`. */
+function chain(...nodes: Chain) {
+    const all = [...nodes, ['plot', 'plot']]
+    return compileGraph(
+        {
+            nodes: all.map(([id, type]) => ({ id, type })),
+            wires: all.slice(1).map(([to], i) => ({
+                from: all[i][0],
+                to,
+                input: getNodeType(all[i + 1][1])!.inputs[0].key,
+            })),
+        },
+        lookup
+    )
+}
+const FULL: Chain = [
+    ['s', 'squares'],
+    ['h', 'hidden-lines'],
+    ['sp', 'spread-pens'],
+    ['r', 'ramp-colours'],
+]
+
+function recorder() {
+    const calls: unknown[][] = []
+    const target = { rect: (...args: unknown[]) => void calls.push(['rect', ...args]) } as unknown as VectorTarget
+    return { target, calls }
+}
+// untyped values: the tests read the params of nodes that the lookup chooses
+const params = (tool: ReturnType<typeof chain>, over: Record<string, ParamValue> = {}): Record<string, any> => ({
+    ...defaultParams(tool.params),
+    ...over,
+})
+const parts = (g: { pen: number; points: number[] }[]) => g.map((l) => l.pen)
+
+describe('hidden lines', () => {
+    it('prepares the packed visible lines of the shapes, one pen index each', () => {
+        const tool = chain(...FULL)
+        const p = params(tool)
+        const data = tool.prepare!(p, { frame }) as { h: unknown }
+        const shapes = [0, 1, 2].map((i) => {
+            const x = 10 + i * 10
+            return { lines: [[x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10]], pen: i }
+        })
+        expect(data.h).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 3 })
+    })
+
+    it('keeps a shape with no lines in the count', () => {
+        const tool = chain(...FULL)
+        const data = tool.prepare!(params(tool, { empty: 1 }), { frame }) as { h: { count: number } }
+        expect(data.h.count).toBe(4)
+    })
+
+    it('hides lines: fewer points than the input, parts kept, pens from the pen list', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { penMode: 'multi', pens: [1, 2, 3] })
+        const data = tool.prepare!(p, { frame })
+        const art = tool.lineArt(p, { frame }, data)
+        expect(art.length).toBeGreaterThan(0)
+        expect(new Set(parts(art))).toEqual(new Set([1, 2, 3]))
+        const all = tool.lineArt({ ...p, hides: false }, { frame }, undefined)
+        // the front squares cut the ones behind them into more, shorter pieces
+        expect(art.length).toBe(5)
+        expect(all).toHaveLength(3)
+    })
+
+    it('without hiding gives no data and passes the input through', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { hides: false, penMode: 'multi', pens: [4, 5, 6] })
+        const data = tool.prepare!(p, { frame }) as { h: unknown }
+        expect(data.h).toBeNull()
+        expect(tool.lineArt(p, { frame }, data).map((l) => l.pen)).toEqual([4, 5, 6])
+    })
+
+    it('with no data gives all lines, parts kept', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { penMode: 'multi', pens: [7, 8, 9] })
+        const art = tool.lineArt(p, { frame }, null)
+        expect(art).toHaveLength(3)
+        expect(parts(art)).toEqual([7, 8, 9])
+    })
+
+    it('does not read its input when it has data', () => {
+        let reads = 0
+        const spy = defineNode({
+            ...squares,
+            type: 'spy',
+            lineArt: (p, ctx, i, d) => (reads++, squares.lineArt(p, ctx, i, d)),
+        })
+        const types: NodeLookup = (t) => (t === 'spy' ? spy : lookup(t))
+        const tool = compileGraph(
+            {
+                nodes: [
+                    { id: 's', type: 'spy' },
+                    { id: 'h', type: 'hidden-lines' },
+                    { id: 'r', type: 'ramp-colours' },
+                    { id: 'plot', type: 'plot' },
+                ],
+                wires: [
+                    { from: 's', to: 'h', input: 'shapes' },
+                    { from: 'h', to: 'r', input: 'shapes' },
+                    { from: 'r', to: 'plot', input: 'art' },
+                ],
+            },
+            types
+        )
+        const p = params(tool)
+        const data = tool.prepare!(p, { frame })
+        const before = reads
+        tool.lineArt(p, { frame }, data)
+        expect(reads).toBe(before)
+    })
+
+    it('is a heavy node that uses the frame', () => {
+        expect(hiddenLinesNode).toMatchObject({ worker: true, prepareUsesFrame: true, prepareDeps: [] })
+    })
+})
+
+describe('spread pens', () => {
+    it('gives every shape pen 1 in single mode', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { hides: false, penMode: 'single', pen: 1, pens: [2, 5] })
+        expect(parts(tool.lineArt(p, { frame }, null))).toEqual([1, 1, 1])
+    })
+
+    it('spreads the pen list over the shapes in multi mode, counting hidden shapes', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { n: 3, empty: 1, hides: false, penMode: 'multi', pens: [2, 5] })
+        // shape 3 has no lines but takes part in the spread: [2, 2, 5, 5]
+        expect(parts(tool.lineArt(p, { frame }, undefined))).toEqual([2, 2, 5])
+    })
+})
+
+describe('ramp colours', () => {
+    it('takes the pen of each line from its part, or pen 1 with no pens', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { hides: false, penMode: 'multi', pens: [4, 5, 6] })
+        expect(parts(tool.lineArt(p, { frame }, undefined))).toEqual([4, 5, 6])
+        const bare = chain(['s', 'squares'], ['r', 'ramp-colours'])
+        const art = bare.lineArt(params(bare, { penMode: 'multi' }), { frame }, undefined)
+        expect(parts(art)).toEqual([1, 1, 1])
+    })
+
+    it('paints each shape with the ramps, the alpha scales and the stroke unit, in the key order of the tool', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { fillAlphaScale: 0.5, strokeAlphaScale: -0.25 })
+        const { target, calls } = recorder()
+        tool.color!(target, p, { frame }, undefined)
+        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
+        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], p.colorSpace)
+        expect(calls).toHaveLength(3)
+        calls.forEach((c, i) => {
+            const t = i / 4
+            expect(c.slice(0, 5)).toEqual(['rect', i, 0, 1, 1])
+            expect(c[5]).toEqual({
+                fill: fillRamp(t),
+                fillOpacity: p.fillAlpha * seesaw(0.5, t),
+                stroke: strokeRamp(t),
+                strokeOpacity: p.strokeAlpha * seesaw(-0.25, t),
+                strokeWidth: p.strokeWidth * 2,
+            })
+            expect(Object.keys(c[5] as object)).toEqual([
+                'fill',
+                'fillOpacity',
+                'stroke',
+                'strokeOpacity',
+                'strokeWidth',
+            ])
+        })
+    })
+
+    it('leaves the fill opacity at the fill alpha with no scale', () => {
+        const tool = chain(...FULL)
+        const p = params(tool, { fillAlphaScale: 0 })
+        const { target, calls } = recorder()
+        tool.color!(target, p, { frame }, undefined)
+        for (const c of calls) expect(Object.is((c[5] as { fillOpacity: number }).fillOpacity, p.fillAlpha)).toBe(true)
+    })
+
+    it('has its params in the order of the brief, with the colour params last', () => {
+        expect(Object.keys(rampColoursNode.params).slice(0, 11)).toEqual([
+            'fillStart',
+            'fillMid',
+            'fillEnd',
+            'fillAlpha',
+            'fillAlphaScale',
+            'strokeStart',
+            'strokeMid',
+            'strokeEnd',
+            'strokeAlpha',
+            'strokeWidth',
+            'strokeAlphaScale',
+        ])
+        expect(Object.keys(rampColoursNode.params)).toContain('colorSpace')
+    })
+})
+
+describe('background', () => {
+    it('draws the gradient rect, then the art of its input; the line art is the input', () => {
+        const tool = chain(['l', 'line'], ['b', 'background'])
+        const p = params(tool, { bgAngle: 45, bgStart: '#112233', bgEnd: '#445566' })
+        const { target, calls } = recorder()
+        tool.color!(target, p, { frame }, undefined)
+        expect(calls).toEqual([
+            ['rect', 0, 0, 100, 50, { fill: linearGradient(frame, 45, ['#112233', '#445566'], 10) }],
+            ['rect', 1, 2, 3, 4, { fill: '#123456' }],
+        ])
+        expect(tool.lineArt({ ...p, penMode: 'multi' }, { frame }, undefined)).toEqual([
+            { pen: 3, points: [0, 0, 5, 5] },
+        ])
+        expect(Object.keys(backgroundNode.params)).toEqual(['bgAngle', 'bgStart', 'bgEnd'])
+    })
+})
+
+describe('unwired and misplaced nodes', () => {
+    const NODES = ['hidden-lines', 'spread-pens', 'ramp-colours', 'background']
+    it.each(['single', 'multi'])('runs every node with no input in %s mode', (penMode) => {
+        for (const type of NODES) {
+            const tool = chain(
+                ['x', type],
+                ...((getNodeType(type)!.output === 'shapes' ? [['r', 'ramp-colours']] : []) as Chain)
+            )
+            const p = params(tool, { penMode })
+            const data = tool.prepare?.(p, { frame })
+            expect(tool.lineArt(p, { frame }, data)).toEqual([])
+            const { target, calls } = recorder()
+            tool.color?.(target, p, { frame }, data)
+            // with no source the tool has no colour mode
+            expect(calls).toHaveLength(0)
+        }
+    })
+
+    it.each(['single', 'multi'])('runs a source straight into Ramp Colours in %s mode', (penMode) => {
+        const tool = chain(['s', 'squares'], ['r', 'ramp-colours'])
+        const p = params(tool, { penMode, pens: [2, 3] })
+        expect(parts(tool.lineArt(p, { frame }, undefined))).toEqual([1, 1, 1])
+    })
+
+    it.each(['single', 'multi'])('drops the pens when Spread Pens comes before Hidden Lines (%s)', (penMode) => {
+        const tool = chain(['s', 'squares'], ['sp', 'spread-pens'], ['h', 'hidden-lines'], ['r', 'ramp-colours'])
+        const p = params(tool, { penMode, pens: [2, 3], hides: false })
+        const data = tool.prepare!(p, { frame })
+        expect(parts(tool.lineArt(p, { frame }, data))).toEqual([1, 1, 1])
+    })
+})
