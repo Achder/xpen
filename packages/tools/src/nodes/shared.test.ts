@@ -137,11 +137,16 @@ describe('hidden lines', () => {
         expect(all).toHaveLength(3)
     })
 
-    it('without hiding gives no data and passes the input through', () => {
+    it('without hiding prepares all lines, which draw as the input does', () => {
         const tool = chain(...FULL)
         const p = params(tool, { hides: false, penMode: 'multi', pens: [4, 5, 6] })
         const data = tool.prepare!(p, { frame }) as { h: unknown }
-        expect(data.h).toBeNull()
+        const lines = [0, 1, 2].map((i) => {
+            const x = 10 + i * 10
+            return { pen: i, points: [x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10] }
+        })
+        expect(data.h).toEqual({ lines: packParts(lines), count: 3 })
+        expect(tool.lineArt(p, { frame }, data)).toEqual(tool.lineArt(p, { frame }, null))
         expect(tool.lineArt(p, { frame }, data).map((l) => l.pen)).toEqual([4, 5, 6])
     })
 
@@ -153,12 +158,13 @@ describe('hidden lines', () => {
         expect(parts(art)).toEqual([7, 8, 9])
     })
 
-    it('does not read its input when it has data', () => {
-        let reads = 0
+    /** Squares → Hidden Lines → Ramp Colours → Plot, with a count of the line art runs of the squares. */
+    function spied() {
+        const counter = { reads: 0 }
         const spy = defineNode({
             ...squares,
             type: 'spy',
-            lineArt: (p, ctx, i, d) => (reads++, squares.lineArt(p, ctx, i, d)),
+            lineArt: (p, ctx, i, d) => (counter.reads++, squares.lineArt(p, ctx, i, d)),
         })
         const types: NodeLookup = (t) => (t === 'spy' ? spy : lookup(t))
         const tool = compileGraph(
@@ -177,11 +183,25 @@ describe('hidden lines', () => {
             },
             types
         )
+        return { tool, counter }
+    }
+
+    it('without hiding reads the source once in prepare and not in the line art with that data', () => {
+        const { tool, counter } = spied()
+        const p = params(tool, { hides: false })
+        const data = tool.prepare!(p, { frame })
+        expect(counter.reads).toBe(1)
+        tool.lineArt(p, { frame }, data)
+        expect(counter.reads).toBe(1)
+    })
+
+    it('does not read its input when it has data', () => {
+        const { tool, counter } = spied()
         const p = params(tool)
         const data = tool.prepare!(p, { frame })
-        const before = reads
+        const before = counter.reads
         tool.lineArt(p, { frame }, data)
-        expect(reads).toBe(before)
+        expect(counter.reads).toBe(before)
     })
 
     it('is a heavy node that uses the frame', () => {

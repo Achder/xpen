@@ -1,7 +1,10 @@
 import { occludeGeometry, packParts, unpackPieces, type PackedParts } from '../occlude'
 import { defineNode } from '../graph/types'
 
-/** The visible lines of the shapes, or null while the shapes do not hide each other. */
+/**
+ * The visible lines of the shapes (all of them while the shapes do not hide each other), the pen of each holding its
+ * shape index; null or absent: not prepared, the line art reads its input.
+ */
 type Data = { lines: PackedParts; count: number } | null
 
 /** Removes what the shapes hide of the shapes behind them: each shape is solid. */
@@ -19,7 +22,9 @@ export const hiddenLinesNode = defineNode({
 
     prepare(_p, ctx, inputs): Data {
         const v = inputs.shapes
-        if (!v.hides) return null
+        // the lines as they are: the line art then never runs the source again
+        if (!v.hides)
+            return { lines: packParts(v.lines.map((l) => ({ pen: l.part, points: l.points }))), count: v.count }
         const lines: number[][][] = Array.from({ length: v.count }, () => [])
         for (const l of v.lines) if (l.part >= 0 && l.part < v.count) lines[l.part].push(l.points)
         // the pen holds the shape index until Spread Pens picks the pens

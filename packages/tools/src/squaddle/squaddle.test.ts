@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
 import { getNodeType } from '../graph/nodes'
 import { ringsChain } from '../graph/splits'
+import { unpackPieces, type PackedParts } from '../occlude'
 import { squaddleTool, tools } from '../registry'
 import { squaddleShapesNode, squaddleSheet } from './squaddle'
 
@@ -104,7 +105,16 @@ describe('squaddleTool', () => {
         const plain = squaddleTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) * 0.8)
-        expect(hidden(await squaddleTool.prepare!(defaults({ fill: false }), { frame }))).toBeNull()
+    })
+
+    it('without Fill the prepared data holds all lines, which draw as the line art with no data', async () => {
+        const p = defaults({ fill: false })
+        const data = await squaddleTool.prepare!(p, { frame })
+        const plain = squaddleTool.lineArt(p, { frame }, null)
+        const lines = hidden(data) as { lines: PackedParts; count: number }
+        expect(lines.count).toBe(3)
+        expect(unpackPieces(lines.lines).map((l) => l.points)).toEqual(plain.map((l) => l.points))
+        expect(squaddleTool.lineArt(p, { frame }, data)).toEqual(plain)
     })
 
     it('multi pens: the first half of the rings is pen 2, the second half pen 5', async () => {

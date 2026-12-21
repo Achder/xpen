@@ -418,7 +418,7 @@ function* placements(p: P, frame: { w: number; h: number }): Generator<Placement
     }
 }
 
-/** The copies of the text of the Wordy tool as shapes, back to front; with Fill on, each copy hides what is behind it. */
+/** The copies of the text of the Wordy tool as shapes, back to front; with Fill on and the outline font, each copy hides what is behind it. */
 export const wordyCopiesNode = defineNode({
     type: 'wordy-copies',
     name: 'Wordy Copies',

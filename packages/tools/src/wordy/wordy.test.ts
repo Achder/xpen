@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { defaultParams, sanitizeParams } from '../params'
 import { getNodeType } from '../graph/nodes'
 import { ringsChain } from '../graph/splits'
+import { unpackPieces, type PackedParts } from '../occlude'
 import { tools, wordyTool } from '../registry'
 import { colorRamp } from '../color/mix'
 import { seesaw } from '../form'
@@ -128,11 +129,16 @@ describe('wordyTool', () => {
         expect(filled.every(({ pen, points }) => pen === 1 && points.every(Number.isFinite))).toBe(true)
     })
 
-    it('Fill is skipped without fill or with a Hershey font', async () => {
-        expect(hidden(await wordyTool.prepare!(defaults({ fill: false }), { frame }))).toBeNull()
-        expect(await wordyTool.prepare!(defaults({ fill: true, lineFont: 'futural' }), { frame })).toEqual({
-            'core-hidden': null,
-        })
+    it('Fill is skipped without fill or with a Hershey font: the data holds all lines', async () => {
+        for (const p of [defaults({ fill: false }), defaults({ fill: true, lineFont: 'futural' })]) {
+            const data = await wordyTool.prepare!(p, { frame })
+            const plain = wordyTool.lineArt(p, { frame }, null)
+            const lines = hidden(data) as { lines: PackedParts; count: number }
+            // shapes + 1 copies
+            expect(lines.count).toBe(p.shapes + 1)
+            expect(unpackPieces(lines.lines).map((l) => l.points)).toEqual(plain.map((l) => l.points))
+            expect(wordyTool.lineArt(p, { frame }, data)).toEqual(plain)
+        }
     })
 
     it('blank text gives nothing and a hint', () => {

@@ -3,6 +3,7 @@ import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { getNodeType } from '../graph/nodes'
 import { ringsChain } from '../graph/splits'
+import { unpackPieces, type PackedParts } from '../occlude'
 import { swirlyTool, tools } from '../registry'
 import { swirlyRingsNode, swirlySheet } from './swirly'
 
@@ -100,7 +101,16 @@ describe('swirlyTool', () => {
         const plain = swirlyTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) - 1)
-        expect(hidden(await swirlyTool.prepare!(defaults({ fill: false }), { frame }))).toBeNull()
+    })
+
+    it('without Fill the prepared data holds all lines, which draw as the line art with no data', async () => {
+        const p = defaults({ fill: false })
+        const data = await swirlyTool.prepare!(p, { frame })
+        const plain = swirlyTool.lineArt(p, { frame }, null)
+        const lines = hidden(data) as { lines: PackedParts; count: number }
+        expect(lines.count).toBe(38)
+        expect(unpackPieces(lines.lines).map((l) => l.points)).toEqual(plain.map((l) => l.points))
+        expect(swirlyTool.lineArt(p, { frame }, data)).toEqual(plain)
     })
 
     it('multi pens: the outer half of the rings is pen 2, the inner half pen 5', () => {
