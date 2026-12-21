@@ -10,6 +10,7 @@ import { backgroundNode } from '../nodes/background'
 import { connectRowsNode } from '../nodes/connect-rows'
 import { fillBelowNode } from '../nodes/fill-below'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
+import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
 import { plainBackgroundNode } from '../nodes/plain-background'
 import { rampColoursNode } from '../nodes/ramp-colours'
@@ -58,6 +59,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         fillBelowNode,
         connectRowsNode,
         joinLinesNode,
+        joinEdgesNode,
         plainBackgroundNode,
         ...coreNodes,
         swirlyRingsNode,
