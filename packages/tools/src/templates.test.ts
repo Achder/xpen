@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
 import { sanitizeGraph, structureOf } from './graph/graph'
 import { getTemplate, templates } from './templates'
+import type { CompiledTool } from './graph/types'
 import { getTool, gridTool, toolFor } from './registry'
+import { hiddenParams } from './test-variants'
 
 test('there is one built-in template for each studio tool, in order', () => {
     expect(templates.map((t) => t.id)).toEqual([
@@ -24,7 +26,15 @@ test('there is one built-in template for each studio tool, in order', () => {
 
 test.each(templates)('$id: the graph is valid and exposes every param', (t) => {
     expect(sanitizeGraph(t.graph)).toEqual(t.graph)
-    expect(t.graph.exposed).toHaveLength(Object.keys(getTool(t.id)!.params).length)
+    const tool = getTool(t.id) as CompiledTool
+    const ref = (key: string) => `${tool.owners[key].node}.${tool.owners[key].key}`
+    const hidden = hiddenParams[t.id] ?? []
+    const keys = Object.keys(tool.params)
+    expect(keys.filter((k) => !t.graph.exposed.includes(ref(k)))).toEqual(hidden)
+    const shown = keys.filter((k) => !hidden.includes(k))
+    expect(t.graph.exposed).toHaveLength(shown.length)
+    // `exposed` is in node order, the params in tool order
+    expect([...t.graph.exposed].sort()).toEqual(shown.map(ref).sort())
 })
 
 test('toolFor gives the built-in tool for a built-in structure', () => {

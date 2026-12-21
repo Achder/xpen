@@ -9,6 +9,9 @@ import { defaultParams } from './params'
  */
 const DENSE = /count|lines|density|rows|cols|rings|layers|steps|detail|slices|amount|number/i
 
+/** For tests: the params of a built-in tool that its template does not expose, by template id, in tool order. */
+export const hiddenParams: Record<string, string[]> = { swirly: ['fillAlphaScale', 'strokeAlphaScale'] }
+
 export interface Variant {
     name: 'default' | 'dense'
     params: Record<string, ParamValue>

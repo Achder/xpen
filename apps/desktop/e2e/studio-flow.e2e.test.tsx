@@ -246,7 +246,8 @@ test('studio node editor: add a Merge node, save and apply a preset, then plot S
     fireEvent.input(screen.getByRole('slider', { name: 'Stride' }), { target: { value: '1' } })
     fireEvent.input(screen.getByRole('slider', { name: 'Radius X' }), { target: { value: '0.1' } })
     fireEvent.input(screen.getByRole('slider', { name: 'Radius Y' }), { target: { value: '0.05' } })
-    const rotation = () => useStudio.getState().graphs.swirly.nodes.find((n) => n.type === 'swirly')?.params.rotation
+    const rotation = () =>
+        useStudio.getState().graphs.swirly.nodes.find((n) => n.type === 'swirly-rings')?.params.rotation
 
     // Open the editor and add a Merge node.
     await user.click(screen.getByRole('button', { name: 'Nodes' }))

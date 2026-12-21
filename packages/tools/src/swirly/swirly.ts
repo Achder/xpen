@@ -1,10 +1,8 @@
-import type { Geometry } from '@xpen/vector/geometry'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type ParamValues } from '../define'
-import { occludeGeometry, packParts, unpackParts, type PackedParts } from '../occlude'
-import { spreadPens } from '../pens'
+import { colorParams } from '../color/mix'
+import { penListParam } from '../border'
+import type { ParamValues } from '../define'
 import { ellipseOutline } from '../ellipse'
+import { defineNode } from '../graph/types'
 
 const shape = 'Shape'
 const radius = 'Radius'
@@ -13,7 +11,8 @@ const fill = 'Fill'
 const stroke = 'Stroke'
 const background = 'Background'
 
-const params = {
+/** The params of the Swirly tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const swirlySheet = {
     stride: {
         kind: 'number',
         label: 'Stride',
@@ -235,10 +234,20 @@ const params = {
     pens: penListParam('The pens, spread evenly from the outermost ring to the innermost.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the rings: the shape keys of the sheet, with the same specs. */
+const ringParams = {
+    stride: swirlySheet.stride,
+    rotation: swirlySheet.rotation,
+    fill: swirlySheet.fill,
+    radiusX: swirlySheet.radiusX,
+    radiusY: swirlySheet.radiusY,
+    radiusMin: swirlySheet.radiusMin,
+    freq: swirlySheet.freq,
+    offsetX: swirlySheet.offsetX,
+    offsetY: swirlySheet.offsetY,
+}
 
-/** The visible lines with Fill on. */
-type Data = { lines: PackedParts; count: number } | null
+type P = ParamValues<typeof ringParams>
 
 interface Ellipse {
     t: number
@@ -287,48 +296,24 @@ function outlines(p: P, size: { w: number; h: number }): number[][] {
     return out
 }
 
-export const swirlyTool = defineTool<typeof params, Data>({
-    id: 'swirly',
-    name: 'Swirly',
-    params,
-    // Fill removes hidden lines, which takes up to about a second, so it runs off the main thread.
-    worker: true,
-    prepareDeps: ['stride', 'rotation', 'radiusMin', 'radiusX', 'radiusY', 'freq', 'offsetX', 'offsetY', 'fill'],
-    prepareUsesFrame: true,
-
-    prepare(p, { frame }) {
-        if (!p.fill) return null
-        const rings = outlines(p, frame)
-        // the pen holds the ring index until `lineArt` picks the pens
-        const shapes = rings.map((ring, i) => ({ lines: [ring], pen: i }))
-        return { lines: packParts(occludeGeometry(shapes, frame)), count: rings.length }
+/** The rings of the Swirly tool as shapes, back to front; with Fill on, each ring hides what is behind it. */
+export const swirlyRingsNode = defineNode({
+    type: 'swirly-rings',
+    name: 'Swirly Rings',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: ringParams,
+    lineArt(p, ctx) {
+        const rings = outlines(p, ctx.frame)
+        return { count: rings.length, lines: rings.map((points, part) => ({ part, points })), hides: p.fill }
     },
-
-    color(target, p, { frame }) {
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], p.colorSpace)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
-
-        for (const e of ellipses(p, frame)) {
-            target.ellipse(e.cx, e.cy, e.rx, e.ry, e.rotation, {
-                fill: fillRamp(e.t),
-                fillOpacity: p.fillAlpha,
-                stroke: strokeRamp(e.t),
-                strokeOpacity: p.strokeAlpha,
-                strokeWidth,
-            })
-        }
-    },
-
-    lineArt(p, { frame }, data) {
-        const rings = data ? null : outlines(p, frame)
-        const n = data ? data.count : rings!.length
-        const pens = isMulti(p) ? spreadPens(p.pens, n) : new Array<number>(n).fill(1)
-        if (data) return unpackParts(data.lines, pens)
-        return rings!.map((points, i): Geometry[number] => ({ pen: pens[i], points }))
-    },
+    // every ellipse, also those that `outlines` drops
+    paints: (p, ctx) => ({
+        strokeUnit: ctx.frame.w / 100,
+        shapes: Array.from(ellipses(p, ctx.frame), ({ t, cx, cy, rx, ry, rotation }) => ({
+            t,
+            paint: (target, fill, stroke) => target.ellipse(cx, cy, rx, ry, rotation, { ...fill, ...stroke }),
+        })),
+    }),
 })

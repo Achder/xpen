@@ -207,7 +207,7 @@ test('a selected node shows all its params with pins; Show pinned goes back', as
     useStudio.getState().setTemplate('swirly')
     useStudio.getState().setExposed('swirly', ['core.stride'], false)
     render(<StudioScreen initialSelectedNode="core" />)
-    expect(controls().getByText('Swirly')).toBeInTheDocument()
+    expect(controls().getByText('Swirly Rings')).toBeInTheDocument()
     const pin = controls().getByRole('button', { name: 'Pin Stride' })
     expect(pin).toHaveAttribute('aria-pressed', 'false')
 

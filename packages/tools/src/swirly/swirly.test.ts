@@ -1,8 +1,10 @@
 import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
-import { tools } from '../registry'
-import { swirlyTool } from './swirly'
+import { getNodeType } from '../graph/nodes'
+import { ringsChain } from '../graph/splits'
+import { swirlyTool, tools } from '../registry'
+import { swirlyRingsNode, swirlySheet } from './swirly'
 
 type Params = Parameters<typeof swirlyTool.lineArt>[0]
 
@@ -12,6 +14,9 @@ function defaults(over: Partial<Params> = {}): Params {
 }
 
 const frame = { w: 100, h: 150 }
+
+/** The prepared data of the Hidden Lines node of the Swirly template. */
+const hidden = (data: unknown) => (data as Record<string, unknown>)['core-hidden']
 
 describe('swirlyTool', () => {
     it('is registered right after grid', () => {
@@ -95,7 +100,7 @@ describe('swirlyTool', () => {
         const plain = swirlyTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) - 1)
-        expect(await swirlyTool.prepare!(defaults({ fill: false }), { frame })).toBeNull()
+        expect(hidden(await swirlyTool.prepare!(defaults({ fill: false }), { frame }))).toBeNull()
     })
 
     it('multi pens: the outer half of the rings is pen 2, the inner half pen 5', () => {
@@ -113,5 +118,48 @@ describe('swirlyTool', () => {
         expect(new Set(art.map((l) => l.pen))).toEqual(new Set([2, 5]))
         const single = swirlyTool.lineArt(defaults(), { frame }, await swirlyTool.prepare!(defaults(), { frame }))
         expect(art.map((l) => l.points)).toEqual(single.map((l) => l.points))
+    })
+})
+
+describe('swirlyRingsNode and swirlySheet', () => {
+    const ringKeys = ['stride', 'rotation', 'fill', 'radiusX', 'radiusY', 'radiusMin', 'freq', 'offsetX', 'offsetY']
+
+    it('the rings node has the 9 shape keys of the sheet, with the same spec objects', () => {
+        expect(Object.keys(swirlyRingsNode.params)).toEqual(ringKeys)
+        for (const key of ringKeys) {
+            expect(swirlyRingsNode.params[key as keyof typeof swirlyRingsNode.params]).toBe(
+                swirlySheet[key as keyof typeof swirlySheet]
+            )
+        }
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
+        const fields = [
+            'kind',
+            'label',
+            'section',
+            'min',
+            'max',
+            'step',
+            'only',
+            'unit',
+            'control',
+            'visual',
+            'tint',
+            'options',
+        ] as const
+        type Specs = Record<string, Record<string, unknown>>
+        const shared = ringsChain('swirly-rings')
+            .slice(1)
+            .map((step) => getNodeType(step.type)!.params as unknown as Specs)
+        let checked = 0
+        for (const [key, spec] of Object.entries(swirlySheet as unknown as Specs)) {
+            if (ringKeys.includes(key)) continue
+            const own = shared.find((params) => Object.hasOwn(params, key))
+            expect(own, key).toBeDefined()
+            for (const field of fields) expect(own![key][field], `${key}.${field}`).toEqual(spec[field])
+            checked++
+        }
+        expect(checked).toBe(14)
     })
 })

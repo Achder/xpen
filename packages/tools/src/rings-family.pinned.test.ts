@@ -265,6 +265,7 @@ function valuesOf(id: string, over: Values): Values {
 describe.each(Object.keys(tools))('%s pinned', (id) => {
     const tool = tools[id]
     const cases = [{ name: 'default', over: {} }, ...COMMON, ...LINE_ART[id]] as Case[]
+    const extra = ['fillAlphaScale', 'strokeAlphaScale'].filter((k) => !KEYS[id].includes(k))
 
     it.each(cases)('line art: $name', { timeout: 30_000 }, async ({ name, over, frame = { w: 100, h: 150 } }) => {
         const p = valuesOf(id, over)
@@ -308,7 +309,6 @@ describe.each(Object.keys(tools))('%s pinned', (id) => {
         const keys = Object.keys(tool.params)
         printedKeys[id] = keys.filter((k) => id === 'wordy' || !/AlphaScale$/.test(k))
         if (print) return
-        const extra = ['fillAlphaScale', 'strokeAlphaScale'].filter((k) => !KEYS[id].includes(k))
         expect(keys.filter((k) => !extra.includes(k))).toEqual(KEYS[id])
         expect(keys.filter((k) => extra.includes(k)).length).toBeLessThanOrEqual(extra.length)
     })
@@ -353,7 +353,7 @@ describe.each(Object.keys(tools))('%s pinned', (id) => {
     it.each(shown.flatMap((c) => (['lineArt', 'color'] as const).map((mode) => ({ ...c, mode }))))(
         'visible: $name $mode',
         ({ name, over, mode }) => {
-            const list = visibleParams(tool.params, valuesOf(id, over), mode)
+            const list = visibleParams(tool.params, valuesOf(id, over), mode).filter((k) => !extra.includes(k))
             check(`${id} visible ${name} ${mode}`, sha(JSON.stringify(list)))
         }
     )

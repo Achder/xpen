@@ -1,8 +1,9 @@
 import type { ParamSchema } from './define'
 import { getNodeType } from './graph/nodes'
-import type { SplitStep } from './graph/splits'
+import { ringsChain, type SplitStep } from './graph/splits'
 import type { SpecOverride, Template } from './graph/types'
 import { defaultParams } from './params'
+import { swirlySheet } from './swirly/swirly'
 
 /**
  * A built-in tool as a graph: the core node, its Position (unless the core places its art itself), the border and the
@@ -85,7 +86,7 @@ export function splitTemplate(id: string, name: string, chain: readonly SplitSte
 /** The built-in tools, in the order of the tool picker. */
 export const templates: Template[] = [
     coreTemplate('grid', 'Grid', 'grid', true),
-    coreTemplate('swirly', 'Swirly', 'swirly', true),
+    splitTemplate('swirly', 'Swirly', ringsChain('swirly-rings'), swirlySheet),
     coreTemplate('squaddle', 'Squaddle', 'squaddle', true),
     coreTemplate('wordy', 'Wordy', 'wordy', true),
     coreTemplate('text', 'Text', 'text', false),

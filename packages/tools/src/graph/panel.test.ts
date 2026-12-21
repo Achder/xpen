@@ -3,6 +3,7 @@ import { addNode, setExposed } from './edit'
 import { exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { toolOf } from './values'
 import { getTemplate, templates } from '../templates'
+import { hiddenParams } from '../test-variants'
 
 const swirly = () => getTemplate('swirly')!.graph
 const grid = () => getTemplate('grid')!.graph
@@ -27,10 +28,13 @@ describe('nodeName', () => {
 
 describe('panelSchema', () => {
     it('shows the exposed params of each built-in template in the order of the tool, as the tool specs', () => {
-        for (const { graph: g } of templates) {
+        for (const { id, graph: g } of templates) {
             const schema = panelSchema(g, null)
-            const { params } = toolOf(g)
-            expect(Object.keys(schema)).toEqual(Object.keys(params))
+            const { params, owners } = toolOf(g)
+            const hidden = hiddenParams[id] ?? []
+            const keys = Object.keys(params)
+            expect(keys.filter((k) => !g.exposed.includes(`${owners[k].node}.${owners[k].key}`))).toEqual(hidden)
+            expect(Object.keys(schema)).toEqual(keys.filter((k) => !hidden.includes(k)))
             for (const key of Object.keys(schema)) expect(schema[key]).toBe(params[key])
         }
     })
