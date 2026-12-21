@@ -26,7 +26,14 @@ import {
     resetStudioStore,
     useStudio,
 } from './studio'
-import { OLD_SWIRLY_PINNED, oldCoreGraph } from './old-graph.fixture'
+import {
+    OLD_DISPLACE_CORE,
+    OLD_DISPLACE_PINNED,
+    OLD_SWIRLY_PINNED,
+    OLD_WAVES_CORE,
+    OLD_WAVES_PINNED,
+    oldCoreGraph,
+} from './old-graph.fixture'
 import { resetTemplatesStore, useTemplates } from './templates'
 
 /** The name of the stored graphs; an older build keeps its own data under `OLD_KEY`. */
@@ -816,4 +823,47 @@ test('a stored Wordy graph keeps the pin and the value of fillAlphaScale', async
     expect(g.exposed).toContain('core-colours.fillAlphaScale')
     expect(g.exposed).toContain('core.text')
     expect(toolOf(g).id).toBe('wordy')
+})
+
+const ROW_IDS = ['core', 'core-fill', 'core-hidden', 'core-pens', 'core-colours', 'core-bg', 'place', 'plot', 'border']
+
+test('a stored Waves graph of one core node loads as the 10 nodes of the template, with its values', async () => {
+    const core = { ...OLD_WAVES_CORE, amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5], taper: 0.6 }
+    storeOld('waves', oldCoreGraph('waves', core, OLD_WAVES_PINNED))
+    await useStudio.persist.rehydrate()
+    const g = graph('waves')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...ROW_IDS, 'core-connect'].sort())
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wave-rows')
+    expect(g.nodes.find((n) => n.id === 'core-colours')!.type).toBe('wave-colours')
+    expect(g.nodes.find((n) => n.id === 'core-bg')!.type).toBe('background')
+    expect(values('waves')).toMatchObject({ amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5] })
+    expect(g.exposed).toContain('core.amplitude')
+    expect(g.exposed).toContain('core-connect.connect')
+    expect(g.exposed).toContain('core-colours.fillEnd')
+    expect(g.exposed).toContain('core-pens.pens')
+    expect(g.exposed).toContain('core-bg.bgStart')
+    // taper is not pinned: the value is kept, the pin stays removed
+    expect(values('waves').taper).toBe(0.6)
+    expect(g.exposed).not.toContain('core.taper')
+    expect(toolOf(g).id).toBe('waves')
+})
+
+test('a stored Displace graph of one core node loads as the 10 nodes of the template, with its values', async () => {
+    const core = { ...OLD_DISPLACE_CORE, flat: false, background: '#123456', pens: [2, 5], softness: 0.5 }
+    storeOld('displace', oldCoreGraph('displace', core, OLD_DISPLACE_PINNED))
+    await useStudio.persist.rehydrate()
+    const g = graph('displace')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...ROW_IDS, 'core-join'].sort())
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('displaced-rows')
+    expect(g.nodes.find((n) => n.id === 'core-colours')!.type).toBe('displace-colours')
+    expect(g.nodes.find((n) => n.id === 'core-bg')!.type).toBe('plain-background')
+    expect(values('displace')).toMatchObject({ flat: false, background: '#123456', pens: [2, 5] })
+    expect(g.exposed).toContain('core.flat')
+    expect(g.exposed).toContain('core-bg.background')
+    expect(g.exposed).toContain('core-colours.fillColor')
+    expect(g.exposed).toContain('core-pens.pens')
+    // softness is not pinned: the value is kept, the pin stays removed
+    expect(values('displace').softness).toBe(0.5)
+    expect(g.exposed).not.toContain('core.softness')
+    expect(toolOf(g).id).toBe('displace')
 })

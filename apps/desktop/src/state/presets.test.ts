@@ -1,6 +1,6 @@
 import { getTemplate, valuesOf, withValue, type Graph } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { OLD_SWIRLY_PINNED, oldCoreGraph } from './old-graph.fixture'
+import { OLD_SWIRLY_PINNED, OLD_WAVES_CORE, OLD_WAVES_PINNED, oldCoreGraph } from './old-graph.fixture'
 import { presetName, resetPresetsStore, usePresets } from './presets'
 import { useStudio } from './studio'
 
@@ -152,4 +152,32 @@ test('a stored preset of the old Swirly core applies to the working graph with i
     const g = useStudio.getState().graphs.swirly
     expect(g.nodes).toHaveLength(8)
     expect(valuesOf(g)).toMatchObject({ stride: 0.8, fillStart: '#123456', pens: [2, 5] })
+})
+
+test('a stored preset of the old Waves core applies to the working graph with its values', async () => {
+    const core = { ...OLD_WAVES_CORE, amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5], taper: 0.6 }
+    const preset = { name: 'Old', graph: oldCoreGraph('waves', core, OLD_WAVES_PINNED), savedAt: 'x' }
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { waves: [preset] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    const stored = usePresets.getState().presets.waves[0]
+    expect(useStudio.getState().applyPreset('waves', stored.graph)).toEqual({ applied: true })
+    const g = useStudio.getState().graphs.waves
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        [
+            'core',
+            'core-fill',
+            'core-hidden',
+            'core-pens',
+            'core-connect',
+            'core-colours',
+            'core-bg',
+            'place',
+            'plot',
+            'border',
+        ].sort()
+    )
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wave-rows')
+    expect(valuesOf(g)).toMatchObject({ amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5], taper: 0.6 })
+    expect(g.exposed).toContain('core-connect.connect')
+    expect(g.exposed).not.toContain('core.taper')
 })
