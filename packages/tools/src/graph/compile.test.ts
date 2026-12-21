@@ -4,8 +4,8 @@ import type { Tool } from '../define'
 import { draftPrepare } from '../draft'
 import { defaultParams, visibleParams } from '../params'
 import { compileGraph } from './compile'
-import { structureKey, structureOf } from './graph'
-import { graphOf, prepared, testTypes } from './test-nodes'
+import { checkStructure, structureKey, structureOf } from './graph'
+import { dotsCalls, graphOf, prepared, testTypes } from './test-nodes'
 import { defineNode, type Graph, type NodeLookup } from './types'
 
 const frame = { w: 100, h: 50 }
@@ -394,5 +394,166 @@ describe('placement of the later nodes', () => {
     it('reaches a source node, and two nodes in a row multiply the scale and add the turn', () => {
         expect(run(['t1', 't2'])).toEqual([{ scale: 4, rotation: 60 }])
         expect(run(['t1', 't2'], { k: 3, 't2.deg': 15 })).toEqual([{ scale: 6, rotation: 45 }])
+    })
+})
+
+/** `[id, type]` nodes wired in a row into `o:out`, each to the first input of the next. */
+function chainOf(...nodes: [string, string][]): Graph {
+    const all: [string, string][] = [...nodes, ['o', 'out']]
+    return graphOf(
+        all,
+        all.slice(1).map(([to, type], i) => [all[i][0], to, testTypes(type)!.inputs[0].key])
+    )
+}
+/** `d:dots → h:hide → k:ink → o:out` */
+const DOTS = chainOf(['d', 'dots'], ['h', 'hide'], ['k', 'ink'])
+/** `d:dots → h:hide → k:ink → i:inset → o:out` */
+const DOTS_INSET = chainOf(['d', 'dots'], ['h', 'hide'], ['k', 'ink'], ['i', 'inset'])
+
+describe('compileGraph shapes', () => {
+    it('prepares a heavy node with the line art of its input, in its own frame', () => {
+        const tool = compile(DOTS)
+        expect(tool.prepare!({ ...d(tool), n: 5 }, { frame })).toEqual({ h: { seen: 5, w: 100 } })
+        const inner = compile(DOTS_INSET)
+        expect(inner.prepare!({ ...d(inner), inset: 5 }, { frame })).toEqual({ h: { seen: 3, w: 90 } })
+    })
+
+    it('does not evaluate the input of a node that has its data', () => {
+        const tool = compile(DOTS)
+        const p = d(tool)
+        const data = tool.prepare!(p, { frame })
+        const before = dotsCalls.n
+        expect(tool.lineArt(p, { frame }, data)).toEqual([{ pen: 1, points: [100, 3] }])
+        expect(dotsCalls.n).toBe(before)
+        expect(tool.lineArt(p, { frame }, null)).toEqual([
+            { pen: 1, points: [0, 0] },
+            { pen: 1, points: [1, 0] },
+            { pen: 1, points: [2, 0] },
+        ])
+        expect(dotsCalls.n).toBe(before + 1)
+    })
+
+    it('prepares again for a line art param upstream, not for a colour param or the pen mode', () => {
+        const tool = compile(DOTS_INSET)
+        expect(tool.prepareDeps).toContain('n')
+        expect(tool.prepareDeps).toContain('inset')
+        expect(tool.prepareDeps).not.toContain('tone')
+        expect(tool.prepareDeps).not.toContain('penMode')
+        expect(tool.worker).toBe(true)
+        expect(tool.prepareUsesFrame).toBe(true)
+    })
+
+    it('prepares two chains, each with the params of its own source', () => {
+        const tool = compile(
+            graphOf(
+                [
+                    ['d', 'dots'],
+                    ['h', 'hide'],
+                    ['k', 'ink'],
+                    ['d2', 'dots'],
+                    ['h2', 'hide'],
+                    ['k2', 'ink'],
+                    ['j', 'join'],
+                    ['o', 'out'],
+                ],
+                [
+                    ['d', 'h', 'shapes'],
+                    ['h', 'k', 'shapes'],
+                    ['k', 'j', 'back'],
+                    ['d2', 'h2', 'shapes'],
+                    ['h2', 'k2', 'shapes'],
+                    ['k2', 'j', 'front'],
+                    ['j', 'o', 'art'],
+                ]
+            )
+        )
+        expect(tool.prepare!({ ...d(tool), 'd2.n': 4 }, { frame })).toEqual({
+            h: { seen: 3, w: 100 },
+            h2: { seen: 4, w: 100 },
+        })
+        expect([...tool.prepareDeps!].sort()).toEqual(['d2.n', 'n'])
+    })
+
+    it('prepares a heavy node after the heavy node upstream of it, with its data', async () => {
+        const sync = compile(chainOf(['d', 'dots'], ['h1', 'hide'], ['h2', 'hide'], ['k', 'ink']))
+        expect(sync.prepare!(d(sync), { frame })).toEqual({ h1: { seen: 3, w: 100 }, h2: { seen: 4, w: 100 } })
+        const later = compile(chainOf(['d', 'dots'], ['s', 'slow'], ['h', 'hide'], ['k', 'ink']))
+        const data = later.prepare!(d(later), { frame })
+        expect(data).toBeInstanceOf(Promise)
+        expect(await data).toEqual({ s: { seen: 3, w: 100 }, h: { seen: 4, w: 100 } })
+    })
+
+    it('stays synchronous while no prepare returns a Promise', () => {
+        const tool = compile(DOTS)
+        const { value } = draftPrepare(() => tool.prepare!(d(tool), { frame }))
+        expect(value).not.toBeInstanceOf(Promise)
+        expect(value).toEqual({ h: { seen: 3, w: 100 } })
+    })
+
+    it('paints the shapes of the source through a node without paints', () => {
+        const tool = compile(DOTS)
+        const { target, calls } = recorder()
+        tool.color!(target, { ...d(tool), tone: '#123456' }, { frame }, tool.prepare!(d(tool), { frame }))
+        expect(calls).toEqual([0, 1, 2].map((i) => ['rect', i, 0, 1, 1, { fill: '#123456' }]))
+    })
+
+    it('has no color when a shapes source has no paints', () => {
+        const bare = defineNode({
+            type: 'bare',
+            name: 'Bare',
+            category: 'source',
+            inputs: [],
+            output: 'shapes',
+            params: {},
+            lineArt: () => ({ count: 0, lines: [], hides: false }),
+        })
+        const types: NodeLookup = (t) => (t === 'bare' ? bare : testTypes(t))
+        const g = structureOf(DOTS)
+        const tool = compileGraph(
+            { ...g, nodes: g.nodes.map((n) => (n.id === 'd' ? { ...n, type: 'bare' } : n)) },
+            types
+        )
+        expect(tool.color).toBeUndefined()
+        expect(compile(DOTS).color).toBeDefined()
+    })
+
+    it('gives empty shapes for an input without a wire', () => {
+        const alone = compile(chainOf(['k', 'ink']))
+        expect(alone.lineArt(d(alone), { frame }, undefined)).toEqual([])
+        expect(alone.prepare).toBeUndefined()
+        expect(alone.color).toBeUndefined()
+        const tool = compile(
+            graphOf(
+                [
+                    ['a', 'src'],
+                    ['k', 'ink'],
+                    ['j', 'join'],
+                    ['o', 'out'],
+                ],
+                [
+                    ['a', 'j', 'back'],
+                    ['k', 'j', 'front'],
+                    ['j', 'o', 'art'],
+                ]
+            )
+        )
+        const { target, calls } = recorder()
+        tool.color!(target, d(tool), { frame }, undefined)
+        expect(calls).toEqual([['rect', 0, 0, 100, 50, { fill: '#000000' }]])
+    })
+
+    it('refuses a wire from a shapes output to an art input', () => {
+        const g = graphOf(
+            [
+                ['d', 'dots'],
+                ['i', 'inset'],
+                ['o', 'out'],
+            ],
+            [
+                ['d', 'i', 'art'],
+                ['i', 'o', 'art'],
+            ]
+        )
+        expect(checkStructure(structureOf(g), testTypes)).toBe('Wire from d does not fit i.art')
     })
 })

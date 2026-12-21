@@ -1,4 +1,5 @@
 import { mapPoints } from '@xpen/vector/geometry'
+import type { VectorTarget } from '@xpen/vector/types'
 import type { Tool } from '../define'
 import { isDraft } from '../draft'
 import { defaultParams } from '../params'
@@ -123,7 +124,79 @@ export const out = defineNode({
     lineArt: (p, _c, i) => (p.penMode === 'single' ? i.art.map((l) => ({ ...l, pen: p.pen })) : i.art),
 })
 
-export const testTypes: NodeLookup = (t) => [src, lazy, inset, join, boom, out].find((n) => n.type === t)
+const shapes = [{ key: 'shapes', label: 'Shapes', type: 'shapes' }] as const
+
+/** The number of `dots.lineArt` calls. */
+export const dotsCalls = { n: 0 }
+
+/** `n` shapes, a dot each; colour: a square for each shape, in `tone`. */
+export const dots = defineNode({
+    type: 'dots',
+    name: 'Dots',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: {
+        n: num('N', 3),
+        tone: { kind: 'color', label: 'Tone', only: 'color', default: '#000000', hint: 'Tone' },
+    },
+    lineArt: (p) => {
+        dotsCalls.n++
+        const lines = Array.from({ length: p.n }, (_, i) => ({ part: i, points: [i, 0] }))
+        return { count: p.n, lines, hides: true }
+    },
+    paints: (p) => ({
+        strokeUnit: 1,
+        shapes: Array.from({ length: p.n }, (_, i) => ({
+            t: i,
+            paint: (target: VectorTarget) => target.rect(i, 0, 1, 1, { fill: p.tone }),
+        })),
+    }),
+})
+
+/** Heavy: `prepare` counts the shapes of its input. With data, the line art is one more shape than it saw. */
+export const hide = defineNode({
+    type: 'hide',
+    name: 'Hide',
+    category: 'modify',
+    inputs: shapes,
+    output: 'shapes',
+    params: {},
+    worker: true,
+    prepareUsesFrame: true,
+    prepare: (_p, { frame }, inputs) => ({ seen: inputs.shapes.count, w: frame.w }),
+    lineArt: (_p, _c, inputs, data) =>
+        data
+            ? { count: data.seen + 1, lines: [{ part: 0, points: [data.w, data.seen] }], hides: false }
+            : inputs.shapes,
+})
+
+/** `hide` with an async `prepare`. */
+export const slow = defineNode({
+    ...hide,
+    type: 'slow',
+    name: 'Slow',
+    output: 'shapes',
+    prepare: async (_p, { frame }, inputs) => ({ seen: inputs.shapes.count, w: frame.w }),
+})
+
+/** Shapes as art: each line on pen 1; colour: each shape painted red with the opacity `t`. */
+export const ink = defineNode({
+    type: 'ink',
+    name: 'Ink',
+    category: 'modify',
+    inputs: shapes,
+    output: 'art',
+    params: {},
+    lineArt: (_p, _c, inputs) => inputs.shapes.lines.map((l) => ({ pen: 1, points: l.points })),
+    color: (target, _p, _c, inputs) => {
+        const stroke = { stroke: '#000000', strokeOpacity: 1, strokeWidth: inputs.shapes.strokeUnit }
+        for (const s of inputs.shapes.shapes) s.paint(target, { fill: '#ff0000', fillOpacity: s.t }, stroke)
+    },
+})
+
+export const testTypes: NodeLookup = (t) =>
+    [src, lazy, inset, join, boom, out, dots, hide, slow, ink].find((n) => n.type === t)
 
 /** A graph from `[id, type]` pairs and `[from, to, input]` wires, with default values. */
 export function graphOf(nodes: [string, string][], wires: [string, string, string][]): Graph {

@@ -11,24 +11,67 @@ import type {
     ToolMessage,
 } from '../define'
 
-export type SocketType = 'art'
-export interface NodeInput {
+export type SocketType = 'art' | 'shapes'
+export interface NodeInput<T extends SocketType = SocketType> {
     key: string
     label: string
-    type: SocketType
+    type: T
 }
 /** Draws the art of an input on a target. */
 export type Draw = (target: VectorTarget) => void
 export type NodeOptions = Record<string, { value: string; label: string; defaultPen?: number }[]>
 
-export interface NodeType<S extends ParamSchema = ParamSchema, D = unknown> {
+/** `shapes` in line art: numbered shapes (rings, copies), back to front; the lines of shape i have `part: i`. */
+export interface ShapeLines {
+    /** The number of shapes, also those that draw nothing or are fully hidden. */
+    count: number
+    /** What plots, in drawing order. */
+    lines: { part: number; points: number[] }[]
+    /** True while a shape still hides what is behind it (the source fills its shapes; Hidden Lines has not run). */
+    hides: boolean
+    /** The pen of each part (Spread Pens); absent: pen 1. */
+    pens?: number[]
+}
+export interface FillStyle {
+    fill: string
+    fillOpacity: number
+}
+export interface StrokeStyle {
+    stroke: string
+    strokeOpacity: number
+    strokeWidth: number
+}
+/** `shapes` in colour mode: what Ramp Colours paints, in paint order. */
+export interface ShapePaints {
+    /** The stroke width in mm that the stroke width value 1 stands for. */
+    strokeUnit: number
+    shapes: { t: number; paint(target: VectorTarget, fill: FillStyle, stroke: StrokeStyle): void }[]
+}
+/** What a wire of each socket type carries in line art and in colour mode. */
+export interface LineValues {
+    art: Geometry
+    shapes: ShapeLines
+}
+export interface ColorValues {
+    art: Draw
+    shapes: ShapePaints
+}
+
+/** `I`: the socket type of all inputs of the node; `O`: the socket type of its output. */
+export interface NodeType<
+    S extends ParamSchema = ParamSchema,
+    D = unknown,
+    I extends SocketType = 'art',
+    O extends SocketType = 'art',
+> {
     /** Permanent: saved graphs name it. */
     type: string
     name: string
     category: 'source' | 'modify' | 'output'
-    inputs: readonly NodeInput[]
+    /** All inputs of a node have one socket type. */
+    inputs: readonly NodeInput<I>[]
     /** null: the output node (Plot). A graph has exactly one. */
-    output: SocketType | null
+    output: O | null
     params: S
     worker?: boolean
     prepareDeps?: readonly (keyof S & string)[]
@@ -37,11 +80,24 @@ export interface NodeType<S extends ParamSchema = ParamSchema, D = unknown> {
     gpuPreview?: boolean
     /** Offset copies never change this node's params. */
     fixedInCopies?: boolean
-    /** The heavy step (see `Tool.prepare`). A node with `prepare` has no inputs. */
-    prepare?: (p: ParamValues<S>, ctx: ToolContext) => D | Promise<D>
-    lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, Geometry>, data: D) => Geometry
-    /** Absent: the inputs are drawn unchanged, in input order. */
-    color?: (target: VectorTarget, p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, Draw>, data: D) => void
+    /**
+     * The heavy step (see `Tool.prepare`). `inputs`: the line art of the inputs, for the frame of this node; the nodes
+     * upstream get the frame only (no placement) and the data prepared before. Every param of a node upstream that is
+     * not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream of a heavy node must
+     * not depend on `penMode`.
+     */
+    prepare?: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, LineValues[I]>) => D | Promise<D>
+    lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, LineValues[I]>, data: D) => LineValues[O]
+    /** Output `art` (and Plot). Absent: the `art` inputs are drawn unchanged, in input order. */
+    color?: (
+        target: VectorTarget,
+        p: ParamValues<S>,
+        ctx: ToolContext,
+        inputs: Record<string, ColorValues[I]>,
+        data: D
+    ) => void
+    /** Output `shapes`. Absent: the paints of the first input. */
+    paints?: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, ColorValues[I]>, data: D) => ShapePaints
     /** The frame the inputs are asked for; absent: this node's frame. */
     inputFrame?: (p: ParamValues<S>, frame: Size) => Size
     /** The params `inputFrame` reads. */
@@ -56,7 +112,19 @@ export interface NodeType<S extends ParamSchema = ParamSchema, D = unknown> {
     dynamicOptions?: (data: D) => NodeOptions
 }
 
-export function defineNode<const S extends ParamSchema, D = unknown>(node: NodeType<S, D>): NodeType<S, D> {
+/** The output type of a node from its `output` field: an output node (`null`) counts as `art`. */
+type OutputOf<O extends SocketType | null> = O extends SocketType ? O : 'art'
+
+/**
+ * A node type with `I` and `O` taken from `inputs` and `output`; no inputs: `art`. `O` is inferred from `output` with
+ * `null` allowed, as a `null` output against `O | null` would make `O` every socket type.
+ */
+export function defineNode<
+    const S extends ParamSchema,
+    D = unknown,
+    I extends SocketType = 'art',
+    O extends SocketType | null = 'art',
+>(node: NodeType<S, D, I, OutputOf<O>> & { output: O }): NodeType<S, D, I, OutputOf<O>> {
     return node
 }
 
@@ -91,7 +159,7 @@ export interface Template {
     name: string
     graph: Graph
 }
-export type NodeLookup = (type: string) => NodeType<any, any> | undefined
+export type NodeLookup = (type: string) => NodeType<any, any, any, any> | undefined
 export interface CompiledTool extends Tool<any, any> {
     structure: GraphStructure
     /** Flat param key -> the node and its param key. */

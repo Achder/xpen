@@ -11,10 +11,28 @@ import type {
 } from '../define'
 import { checkStructure, structureKey } from './graph'
 import { getNodeType } from './nodes'
-import type { CompiledTool, Draw, GraphStructure, NodeLookup, NodeOptions, NodeType } from './types'
+import type {
+    ColorValues,
+    CompiledTool,
+    Draw,
+    GraphStructure,
+    LineValues,
+    NodeLookup,
+    NodeOptions,
+    NodeType,
+    ShapePaints,
+    SocketType,
+} from './types'
 
 type Values = Record<string, ParamValue>
 type Data = Record<string, unknown> | undefined
+type Contexts = Map<string, ToolContext>
+
+/** The value of an input with no wire. */
+const emptyLine = (type: SocketType): LineValues[SocketType] =>
+    type === 'art' ? [] : { count: 0, lines: [], hides: false }
+const noPaints = (): ShapePaints => ({ strokeUnit: 0, shapes: [] })
+const emptyColor = (type: SocketType): ColorValues[SocketType] => (type === 'art' ? () => {} : noPaints())
 
 /**
  * The tool that a graph structure stands for: one flat param schema for all nodes, evaluated from the output node.
@@ -29,7 +47,7 @@ export function compileGraph(
     if (problem !== null) throw new Error(problem)
 
     const typeOf = new Map(structure.nodes.map((n) => [n.id, types(n.type)!] as const))
-    const node = (id: string): NodeType<any, any> => typeOf.get(id)!
+    const node = (id: string): NodeType<any, any, any, any> => typeOf.get(id)!
     const outId = structure.nodes.find((n) => node(n.id).output === null)!.id
     /** The node wired to each input of a node, in declared input order; undefined: no wire. */
     const inputsOf = new Map(
@@ -37,6 +55,7 @@ export function compileGraph(
             n.id,
             node(n.id).inputs.map((i) => ({
                 key: i.key,
+                type: i.type,
                 from: structure.wires.find((w) => w.to === n.id && w.input === i.key)?.from,
             })),
         ])
@@ -91,8 +110,9 @@ export function compileGraph(
     }
 
     // The walk: depth first from the output node, inputs in declared order. `parent` is the node that reached a node
-    // first: its frame decides the node's frame.
+    // first: its frame decides the node's frame. `after` lists each node after the nodes upstream of it.
     const order: string[] = []
+    const after: string[] = []
     const parent = new Map<string, string>()
     const children = new Map<string, string[]>()
     const visit = (id: string) => {
@@ -104,10 +124,11 @@ export function compileGraph(
             children.get(id)!.push(from)
             visit(from)
         }
+        after.push(id)
     }
     visit(outId)
     const reached = order.map(node)
-    const heavy = order.filter((id) => node(id).prepare)
+    const heavy = after.filter((id) => node(id).prepare)
     const sources = reached.filter((t) => t.inputs.length === 0)
 
     /** The context of each reached node, for the frame of the output node: a node sets the context of its inputs. */
@@ -130,6 +151,21 @@ export function compileGraph(
         return contexts
     }
 
+    /** Every node upstream of a node, through the wires: depth first, inputs in declared order. */
+    function upstreamOf(id: string): string[] {
+        const seen: string[] = []
+        const visit = (at: string) => {
+            for (const { from } of inputsOf.get(at)!) {
+                if (from === undefined || seen.includes(from)) continue
+                seen.push(from)
+                visit(from)
+            }
+        }
+        visit(id)
+        return seen
+    }
+    const upstream = new Map(heavy.map((id) => [id, upstreamOf(id)]))
+
     const prepareDeps: string[] = []
     for (const id of heavy) {
         const t = node(id)
@@ -140,48 +176,95 @@ export function compileGraph(
                 deps.push(...(node(at).inputFrameDeps ?? []).map((k: string) => depKey(at!, k)))
             }
         }
+        // `prepare` reads the line art of its inputs: every param upstream that line art may read.
+        for (const up of upstream.get(id)!) {
+            for (const [key, flat] of flatKeys.get(up)!) if (node(up).params[key].only !== 'color') deps.push(flat)
+        }
         for (const k of deps) if (k !== undefined && !prepareDeps.includes(k)) prepareDeps.push(k)
     }
 
     /** The prepared data of a node; an id like `constructor` must not reach an inherited member. */
     const dataOf = (data: Data, id: string) => (data && Object.hasOwn(data, id) ? data[id] : undefined)
 
-    function lineArt(P: Values, ctx: { frame: Size }, data: Data): Geometry {
-        const contexts = contextsOf(P, ctx.frame)
-        const memo = new Map<string, Geometry>()
-        const art = (id: string): Geometry => {
+    /** The inputs of a node as getters: an input is computed at its first read, one time. */
+    function lazyInputs<V>(id: string, valueOf: (from: string | undefined, type: SocketType) => V): Record<string, V> {
+        const inputs: Record<string, V> = {}
+        for (const { key, from, type } of inputsOf.get(id)!) {
+            let done: { value: V } | undefined
+            const get = () => (done ??= { value: valueOf(from, type) }).value
+            Object.defineProperty(inputs, key, { enumerable: true, get })
+        }
+        return inputs
+    }
+
+    /** The line art of nodes, each evaluated one time, and the inputs of a node with that line art. */
+    function lineArtOf(P: Values, contexts: Contexts, data: Data) {
+        const memo = new Map<string, LineValues[SocketType]>()
+        const inputs = (id: string) =>
+            lazyInputs(id, (from, type) => (from === undefined ? emptyLine(type) : art(from)))
+        const art = (id: string): LineValues[SocketType] => {
             const done = memo.get(id)
             if (done) return done
-            const inputs: Record<string, Geometry> = {}
-            for (const { key, from } of inputsOf.get(id)!) inputs[key] = from === undefined ? [] : art(from)
-            const out = node(id).lineArt(local(P, id), contexts.get(id)!, inputs, dataOf(data, id))
+            const out = node(id).lineArt(local(P, id), contexts.get(id)!, inputs(id), dataOf(data, id))
             memo.set(id, out)
             return out
         }
-        return art(outId)
+        return { art, inputs }
+    }
+
+    function lineArt(P: Values, ctx: { frame: Size }, data: Data): Geometry {
+        return lineArtOf(P, contextsOf(P, ctx.frame), data).art(outId) as Geometry
     }
 
     function color(target: VectorTarget, P: Values, ctx: { frame: Size }, data: Data): void {
         const contexts = contextsOf(P, ctx.frame)
+        const memo = new Map<string, ShapePaints>()
+        const inputs = (id: string) =>
+            lazyInputs(id, (from, type): ColorValues[SocketType] => {
+                if (from === undefined) return emptyColor(type)
+                return type === 'art' ? (target: VectorTarget) => draw(from, target) : paints(from)
+            })
         const draw = (id: string, target: VectorTarget) => {
             const t = node(id)
-            const inputs: Record<string, Draw> = {}
-            for (const { key, from } of inputsOf.get(id)!) {
-                inputs[key] = from === undefined ? () => {} : (target) => draw(from, target)
-            }
-            if (t.color) t.color(target, local(P, id), contexts.get(id)!, inputs, dataOf(data, id))
-            else for (const { key } of t.inputs) inputs[key](target)
+            const own = inputs(id)
+            if (t.color) t.color(target, local(P, id), contexts.get(id)!, own, dataOf(data, id))
+            else for (const { key, type } of t.inputs) if (type === 'art') (own[key] as Draw)(target)
+        }
+        // The paints of a node with a `shapes` output; with no `paints`: the paints of its first input.
+        const paints = (id: string): ShapePaints => {
+            const done = memo.get(id)
+            if (done) return done
+            const t = node(id)
+            const own = inputs(id)
+            const first = t.inputs[0]
+            let out = noPaints()
+            if (t.paints) out = t.paints(local(P, id), contexts.get(id)!, own, dataOf(data, id))
+            else if (first?.type === 'shapes') out = own[first.key] as ShapePaints
+            memo.set(id, out)
+            return out
         }
         draw(outId, target)
     }
 
     function prepare(P: Values, ctx: { frame: Size }): Data | Promise<Data> {
-        const contexts = contextsOf(P, ctx.frame)
-        // Every prepare starts here, so a draft covers the synchronous part of each. The heavy step gets the frame
-        // only: a placement is not in `prepareDeps`.
-        const results = heavy.map((id) => node(id).prepare!(local(P, id), { frame: contexts.get(id)!.frame }))
-        const byNode = (values: unknown[]) => Object.fromEntries(heavy.map((id, i) => [id, values[i]]))
-        return results.some((r) => r instanceof Promise) ? Promise.all(results).then(byNode) : byNode(results)
+        // The heavy step gets the frame only, also for the line art of its inputs: a placement is not in `prepareDeps`.
+        const contexts: Contexts = new Map()
+        for (const [id, c] of contextsOf(P, ctx.frame)) contexts.set(id, { frame: c.frame })
+        const done = new Map<string, unknown>()
+        const pending = new Map<string, Promise<void>>()
+        const byNode = () => Object.fromEntries(heavy.map((id) => [id, done.get(id)]))
+        const run = (id: string) =>
+            node(id).prepare!(local(P, id), contexts.get(id)!, lineArtOf(P, contexts, byNode()).inputs(id))
+        // A heavy node runs after the heavy nodes upstream of it. It waits only for a Promise upstream, so the other
+        // nodes start here and a draft covers the synchronous part of each.
+        for (const id of heavy) {
+            const waits = upstream.get(id)!.flatMap((up) => pending.get(up) ?? [])
+            const result = waits.length > 0 ? Promise.all(waits).then(() => run(id)) : run(id)
+            const settle = (value: unknown) => void done.set(id, value)
+            if (result instanceof Promise) pending.set(id, result.then(settle))
+            else settle(result)
+        }
+        return pending.size > 0 ? Promise.all(pending.values()).then(byNode) : byNode()
     }
 
     /** A node's gestures with flat keys. */
@@ -246,7 +329,8 @@ export function compileGraph(
     }
     if (reached.some((t) => t.clipToFrame === false)) tool.clipToFrame = false
     if (heavy.length > 0) tool.prepare = prepare
-    if (sources.length > 0 && sources.every((t) => t.color)) tool.color = color
+    // A source draws colour with `color` (output `art`) or `paints` (output `shapes`).
+    if (sources.length > 0 && sources.every((t) => (t.output === 'shapes' ? t.paints : t.color))) tool.color = color
     if (nodes.some((t) => t.canvas)) tool.canvas = canvas
     if (nodes.some((t) => t.messages)) tool.messages = messages
     if (nodes.some((t) => t.dynamicOptions)) tool.dynamicOptions = dynamicOptions
