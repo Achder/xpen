@@ -49,6 +49,17 @@ export const displaceChain: readonly SplitStep[] = [
     { suffix: 'bg', type: 'plain-background', input: 'art' },
 ]
 
+/**
+ * Twist: stack → `hidden` (hidden-lines) → `pens` (spread-pens) → `colours` (twist-colours) → `bg` (background).
+ */
+export const twistChain: readonly SplitStep[] = [
+    { suffix: '', type: 'twist-stack', input: '' },
+    { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+    { suffix: 'pens', type: 'spread-pens', input: 'shapes' },
+    { suffix: 'colours', type: 'twist-colours', input: 'shapes' },
+    { suffix: 'bg', type: 'background', input: 'art' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -56,6 +67,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['wordy', ringsChain('wordy-copies')],
     ['waves', wavesChain],
     ['displace', displaceChain],
+    ['twist', twistChain],
 ])
 
 /** The room between two nodes of a chain. */

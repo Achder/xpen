@@ -1,19 +1,11 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type ParamValue, type ParamValues } from '../define'
+import { colorParams, colorRamp } from '../color/mix'
+import { penListParam } from '../border'
+import type { ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
-import {
-    occludeGeometry,
-    packLines,
-    packParts,
-    unpackLines,
-    unpackParts,
-    type PackedLines,
-    type PackedParts,
-} from '../occlude'
-import { spreadPens } from '../pens'
+import { defineNode, type ShapeLines } from '../graph/types'
+import { shapeGeometry } from '../nodes/ramp-colours'
+import { packLines, unpackLines, type PackedLines } from '../occlude'
 
 const shaping = 'Shape'
 const stacking = 'Stack'
@@ -42,7 +34,8 @@ const bulges = (p: Record<string, ParamValue>) => (p.bulge as number) !== 0
 const bends = (p: Record<string, ParamValue>) => (p.bend as number) !== 0
 const lobed = (p: Record<string, ParamValue>) => (p.amplitude as number) > 0
 
-const params = {
+/** The params of the Twist tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const twistSheet = {
     shape: {
         kind: 'select',
         label: 'Shape',
@@ -443,18 +436,43 @@ const params = {
     pens: penListParam('The pens, spread evenly up the stack of layers.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the stack: the shape, stack and wave keys of the sheet, with the same specs. */
+const stackParams = {
+    shape: twistSheet.shape,
+    sides: twistSheet.sides,
+    innerRadius: twistSheet.innerRadius,
+    ellipseWidth: twistSheet.ellipseWidth,
+    ellipseHeight: twistSheet.ellipseHeight,
+    squareness: twistSheet.squareness,
+    size: twistSheet.size,
+    count: twistSheet.count,
+    height: twistSheet.height,
+    tilt: twistSheet.tilt,
+    twist: twistSheet.twist,
+    taper: twistSheet.taper,
+    rotation: twistSheet.rotation,
+    fill: twistSheet.fill,
+    bulge: twistSheet.bulge,
+    bulgeWaves: twistSheet.bulgeWaves,
+    bulgePhase: twistSheet.bulgePhase,
+    bend: twistSheet.bend,
+    bendWaves: twistSheet.bendWaves,
+    bendPhase: twistSheet.bendPhase,
+    amplitude: twistSheet.amplitude,
+    lobes: twistSheet.lobes,
+    waveform: twistSheet.waveform,
+    lobeShift: twistSheet.lobeShift,
+}
 
-/** The shape outlines in paint order (back to front) with their position 0..1 up the stack, and the line art. */
+type P = ParamValues<typeof stackParams>
+
+/** The shape outlines in paint order (back to front) with their position 0..1 up the stack. */
 interface Data {
     outlines: PackedLines
     t: Float64Array
-    /** The visible lines, each with the layer it belongs to (counted up the stack) as its part. */
-    lines: PackedParts
-    /** How many layers. */
-    count: number
 }
 
+/** Params that change the outlines. */
 const GEOMETRY = [
     'shape',
     'sides',
@@ -469,7 +487,6 @@ const GEOMETRY = [
     'twist',
     'taper',
     'rotation',
-    'fill',
     'bulge',
     'bulgeWaves',
     'bulgePhase',
@@ -603,59 +620,91 @@ export function twistShapes(p: P, frame: Size): { outlines: number[][]; t: numbe
     return { outlines, t: ts }
 }
 
-export function twistData(p: P, frame: Size): Data {
-    const { outlines, t } = twistShapes(p, frame)
-    // the layer index up the stack, which a negative tilt turned around; `lineArt` picks the pens by it
-    const n = outlines.length
-    const layer = (i: number) => (p.tilt < 0 ? n - 1 - i : i)
-    const lines = p.fill
-        ? occludeGeometry(
-              outlines.map((l, i) => ({ lines: [l], pen: layer(i) })),
-              frame
-          )
-        : outlines.map((points, i) => ({ pen: layer(i), points }))
-    return { outlines: packLines(outlines), t: Float64Array.from(t), lines: packParts(lines), count: n }
-}
-
-export const twistTool = defineTool<typeof params, Data>({
-    id: 'twist',
-    name: 'Twist',
-    params,
+/** The stacked shapes, back to front; with Fill on, each hides what is behind it. */
+export const twistStackNode = defineNode({
+    type: 'twist-stack',
+    name: 'Twist Stack',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: stackParams,
     canvas: (_p, frame) => [
         { kind: 'drag', label: 'Tilt the stack', y: { key: 'tilt', per: 2 / frame.h } },
         { kind: 'rotate', label: 'Stack rotation', key: 'rotation', sign: 1 },
     ],
-    // Fill removes hidden lines over hundreds of shapes, which takes a moment, so it runs off the main thread.
+    // Hidden Lines over hundreds of shapes takes a moment, and the tool runs off the main thread only when every heavy
+    // node does.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare: (p, { frame }) => twistData(p, frame),
-
-    color(target, p, { frame }, data) {
-        const { outlines, t } = data ?? twistData(p, frame)
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeEnd], p.colorSpace)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
-        unpackLines(outlines).forEach(({ points }, i) => {
-            target.path([points], true, {
-                fill: fillRamp(t[i]),
-                fillOpacity: p.fillAlpha,
-                stroke: strokeRamp(t[i]),
-                strokeOpacity: strokeWidth > 0 ? p.strokeAlpha : 0,
-                strokeWidth,
-            })
-        })
+    prepare(p, { frame }): Data {
+        const { outlines, t } = twistShapes(p, frame)
+        return { outlines: packLines(outlines), t: Float64Array.from(t) }
     },
 
-    lineArt(p, { frame }, data) {
-        const { lines, count } = data ?? twistData(p, frame)
-        return unpackParts(
-            lines,
-            isMulti(p) ? spreadPens(p.pens, count) : new Array<number>(count).fill(1)
-        ) satisfies Geometry
+    // The outlines hide in paint order, so each is its own shape; the pens and colours go by the layer up the stack,
+    // which a negative tilt turned around. Unpacked at the first read: with Fill off Hidden Lines' prepare reads none.
+    lineArt(p, _ctx, _inputs, data) {
+        const n = data.outlines.ends.length
+        const layer = (i: number) => (p.tilt < 0 ? n - 1 - i : i)
+        let lines: ShapeLines['lines'] | undefined
+        return {
+            count: n,
+            shapeCount: n,
+            get lines() {
+                return (lines ??= unpackLines(data.outlines).map(({ points }, i) => ({
+                    part: layer(i),
+                    shape: i,
+                    points,
+                })))
+            },
+            hides: p.fill,
+            prepared: true,
+        }
+    },
+
+    // one path for each outline: its fill and its stroke
+    paints: (_p, ctx, _inputs, data) => ({
+        strokeUnit: ctx.frame.w / 100,
+        shapes: unpackLines(data.outlines).map(({ points }, i) => ({
+            t: data.t[i],
+            paint: (target, fill, stroke) => target.path([points], true, { ...fill, ...stroke }),
+        })),
+    }),
+})
+
+/** Paints the shapes in a fill ramp of three colours and a stroke ramp of two, from the bottom of the stack to the top. */
+export const twistColoursNode = defineNode({
+    type: 'twist-colours',
+    name: 'Twist Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        fillStart: twistSheet.fillStart,
+        fillMid: twistSheet.fillMid,
+        fillEnd: twistSheet.fillEnd,
+        fillAlpha: twistSheet.fillAlpha,
+        strokeStart: twistSheet.strokeStart,
+        strokeEnd: twistSheet.strokeEnd,
+        strokeAlpha: twistSheet.strokeAlpha,
+        strokeWidth: twistSheet.strokeWidth,
+        colorSpace: twistSheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, _ctx, inputs) {
+        const v = inputs.shapes
+        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
+        const strokeRamp = colorRamp([p.strokeStart, p.strokeEnd], p.colorSpace)
+        const strokeWidth = p.strokeWidth * v.strokeUnit
+        for (const s of v.shapes) {
+            s.paint(
+                target,
+                { fill: fillRamp(s.t), fillOpacity: p.fillAlpha },
+                { stroke: strokeRamp(s.t), strokeOpacity: strokeWidth > 0 ? p.strokeAlpha : 0, strokeWidth },
+                fillRamp
+            )
+        }
     },
 })
