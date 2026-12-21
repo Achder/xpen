@@ -1,7 +1,10 @@
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
+import type { ParamSchema } from './define'
+import { compileGraph } from './graph/compile'
 import { sanitizeGraph, structureOf } from './graph/graph'
+import { getNodeType } from './graph/nodes'
 import { getTemplate, templates } from './templates'
-import type { CompiledTool } from './graph/types'
+import type { CompiledTool, GraphStructure, Wire } from './graph/types'
 import { getTool, gridTool, toolFor } from './registry'
 import { hiddenParams } from './test-variants'
 
@@ -48,4 +51,59 @@ test('toolFor compiles another structure one time', () => {
     const tool = toolFor(withMerge())
     expect(toolFor(withMerge())).toBe(tool)
     expect(tool.id.startsWith('graph:')).toBe(true)
+})
+
+/** Each param with its spec without functions (`visibleWhen` is a new closure per compile), in param order. */
+const specsOf = (tool: CompiledTool) =>
+    Object.entries(tool.params as ParamSchema).map(([key, spec]) => [
+        key,
+        Object.entries(spec).filter(([, v]) => typeof v !== 'function'),
+    ])
+/** The structure of a template with the node `id` and its wires removed and `wires` added. */
+function without(templateId: string, id: string, wires: Wire[] = []): GraphStructure {
+    const s = structureOf(getTemplate(templateId)!.graph)
+    return {
+        nodes: s.nodes.filter((n) => n.id !== id),
+        wires: [...s.wires.filter((w) => w.from !== id && w.to !== id), ...wires],
+    }
+}
+
+describe.each(['swirly', 'squaddle', 'wordy'])('%s edited: the sheet stays', (id) => {
+    const builtIn = getTool(id) as CompiledTool
+
+    test('with an added node: the same params, order and specs, and an id of its own', () => {
+        const s = structureOf(getTemplate(id)!.graph)
+        const tool = toolFor({ nodes: [...s.nodes, { id: 'm', type: 'merge' }], wires: s.wires })
+        expect(Object.keys(tool.params)).toEqual(Object.keys(builtIn.params))
+        expect(specsOf(tool)).toEqual(specsOf(builtIn))
+        expect(tool.id.startsWith('graph:')).toBe(true)
+    })
+
+    test('without the Background node: the other params keep the sheet', () => {
+        const tool = toolFor(without(id, 'core-bg', [{ from: 'core-colours', to: 'place', input: 'art' }]))
+        const bg = ['bgAngle', 'bgStart', 'bgEnd']
+        expect(Object.keys(tool.params)).toEqual(Object.keys(builtIn.params).filter((k) => !bg.includes(k)))
+        expect(specsOf(tool)).toEqual(specsOf(builtIn).filter(([k]) => !bg.includes(k as string)))
+    })
+
+    test('a node of another type with the id of a template node gets no sheet spec', () => {
+        const s = without(id, 'core-bg', [{ from: 'core-colours', to: 'place', input: 'art' }])
+        const tool = toolFor({ nodes: [...s.nodes, { id: 'core-bg', type: 'grid' }], wires: s.wires })
+        const grid = getNodeType('grid')!.params
+        expect(tool.owners.bgStart).toEqual({ node: 'core-bg', key: 'bgStart' })
+        expect(builtIn.params.bgStart.default).not.toEqual(grid.bgStart.default)
+        expect(tool.params.bgStart.default).toEqual(grid.bgStart.default)
+    })
+
+    test('without the core node: no sheet', () => {
+        const s = without(id, 'core')
+        const tool = toolFor(s)
+        expect(Object.keys(tool.params)).toEqual(Object.keys(compileGraph(s).params))
+        expect(specsOf(tool)).toEqual(specsOf(compileGraph(s)))
+    })
+})
+
+test('the core types of the built-in templates are all different', () => {
+    const cores = templates.map((t) => t.graph.nodes.find((n) => n.id === 'core')!.type)
+    expect(new Set(cores).size).toBe(templates.length)
 })

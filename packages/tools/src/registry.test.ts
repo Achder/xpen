@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { structureOf } from './graph/graph'
 import type { GraphStructure } from './graph/types'
 import { gridTool, toolFor } from './registry'
+import { getTemplate } from './templates'
 
 const chain = (k: number): GraphStructure => ({
     nodes: [
@@ -20,5 +22,13 @@ describe('toolFor', () => {
 
     it('gives the built-in tool for a built-in structure', () => {
         expect(toolFor(gridTool.structure)).toBe(gridTool)
+    })
+
+    it('compiles an edited template structure one time', () => {
+        const edited = () => {
+            const s = structureOf(getTemplate('squaddle')!.graph)
+            return { nodes: [...s.nodes, { id: 'm', type: 'merge' }], wires: s.wires }
+        }
+        expect(toolFor(edited())).toBe(toolFor(edited()))
     })
 })

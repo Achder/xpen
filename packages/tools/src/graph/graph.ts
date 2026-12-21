@@ -1,3 +1,4 @@
+import type { ParamSchema, ParamSpec, ParamValue } from '../define'
 import { sanitizeParams } from '../params'
 import { MAX_EXPOSED, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
@@ -66,10 +67,22 @@ export function checkStructure(s: GraphStructure, types: NodeLookup): string | n
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** `schema` with the defaults taken from `values` (a template node's values) where they have the key. */
+function withDefaults(schema: ParamSchema, values: Record<string, ParamValue>): ParamSchema {
+    const out: ParamSchema = {}
+    for (const [key, spec] of Object.entries(schema)) {
+        out[key] =
+            'default' in spec && Object.hasOwn(values, key) ? ({ ...spec, default: values[key] } as ParamSpec) : spec
+    }
+    return out
+}
+
 /**
  * Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved. A split core node
  * (an older build stored it) is replaced by its chain first.
- * With a `template`, a param that the stored node lacks (a later build added it) is pinned when the template pins it.
+ * With a `template`, a node whose id and type match a template node takes the template's value for a param that it
+ * lacks or whose value is invalid, and a param that it lacks (a later build added it) is pinned when the template pins
+ * it.
  */
 export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, template?: Graph): Graph | null {
     const raw = expandSplits(stored, coreSplits, types)
@@ -92,13 +105,16 @@ export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, 
         if (checkStructure({ nodes: named, wires: [...wires, wire] }, types) === null) wires.push(wire)
     }
 
+    /** The template node of each node: same id and type. */
+    const bases = named.map((n) => template?.nodes.find((t) => t.id === n.id && t.type === n.type))
     const out: GraphNode[] = nodes.map((n, i) => {
+        const schema = types(named[i].type)!.params
         const node: GraphNode = {
             id: named[i].id,
             type: named[i].type,
             x: typeof n.x === 'number' && Number.isFinite(n.x) ? n.x : 0,
             y: typeof n.y === 'number' && Number.isFinite(n.y) ? n.y : 0,
-            params: sanitizeParams(types(named[i].type)!.params, n.params),
+            params: sanitizeParams(bases[i] ? withDefaults(schema, bases[i].params) : schema, n.params),
         }
         if (typeof n.label === 'string') node.label = n.label.slice(0, MAX_LABEL)
         return node
@@ -114,7 +130,7 @@ export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, 
     if (template) {
         const pinned = new Set(template.exposed)
         out.forEach((node, i) => {
-            if (!template.nodes.some((t) => t.id === node.id && t.type === node.type)) return
+            if (!bases[i]) return
             const stored = isRecord(nodes[i].params) ? nodes[i].params : {}
             for (const key of Object.keys(types(node.type)!.params)) {
                 const pin = `${node.id}.${key}`

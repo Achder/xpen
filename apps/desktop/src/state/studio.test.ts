@@ -8,6 +8,7 @@ import {
     importTool,
     modesOf,
     nodeTypes,
+    squaddleTool,
     swirlyTool,
     templates,
     toolOf,
@@ -592,6 +593,14 @@ test('a second node of a type: its key has the node id, the bare key stays with 
     s().setParam('grid', 'xShapes', 10)
     expect(node('grid', 'core')!.params.xShapes).toBe(10)
     expect(node('grid', 'n1')!.params.xShapes).toBe(90)
+})
+
+test('an added node keeps the sheet of the template: the defaults stay those of Squaddle', () => {
+    const s = () => useStudio.getState()
+    s().setTemplate('squaddle')
+    s().addNode('squaddle', 'merge', { x: 0, y: 200 })
+    expect(node('squaddle', 'n1')).toBeDefined()
+    expect(currentTool(s()).params.fillStart.default).toBe(squaddleTool.params.fillStart.default)
 })
 
 test('an edit that removes the color mode: the current mode stays one of the tool, after undo and redo too', () => {

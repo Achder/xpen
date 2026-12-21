@@ -276,4 +276,47 @@ describe('sanitizeGraph new params', () => {
         raw.nodes[0].params = 'x'
         expect(sanitizeGraph(raw, getNodeType, template())!.exposed).toContain('core.stride')
     })
+
+    /** The Squaddle template graph with `edit` done to the params of its node `id`. */
+    function squaddle(id: string, edit: (params: Record<string, unknown>) => void): Graph {
+        const g = structuredClone(getTemplate('squaddle')!.graph)
+        edit(g.nodes.find((n) => n.id === id)!.params)
+        return g
+    }
+    const paramsOf = (g: Graph | null, id: string) => g!.nodes.find((n) => n.id === id)!.params
+    const squaddleColours = () => paramsOf(getTemplate('squaddle')!.graph, 'core-colours')
+    const rampColours = getNodeType('ramp-colours')!.params
+
+    it('gives a missing value of a template node the template value', () => {
+        const raw = squaddle('core-colours', (p) => delete p.fillStart)
+        expect(squaddleColours().fillStart).not.toBe(rampColours.fillStart.default)
+        const template = getTemplate('squaddle')!.graph
+        expect(paramsOf(sanitizeGraph(raw, getNodeType, template), 'core-colours').fillStart).toBe(
+            squaddleColours().fillStart
+        )
+        expect(paramsOf(sanitizeGraph(raw, getNodeType), 'core-colours').fillStart).toBe(rampColours.fillStart.default)
+    })
+    it('gives an invalid value of a template node the template value', () => {
+        const raw = squaddle('core-colours', (p) => (p.fillAlpha = 'x'))
+        expect(squaddleColours().fillAlpha).not.toBe(rampColours.fillAlpha.default)
+        const template = getTemplate('squaddle')!.graph
+        expect(paramsOf(sanitizeGraph(raw, getNodeType, template), 'core-colours').fillAlpha).toBe(
+            squaddleColours().fillAlpha
+        )
+    })
+    it('gives a node whose type differs from the template node the type values', () => {
+        const raw = squaddle('core-colours', (p) => delete p.fillStart)
+        const other = structuredClone(getTemplate('squaddle')!.graph)
+        other.nodes = other.nodes.map((n) => (n.id === 'core-colours' ? { ...n, type: 'background' } : n))
+        expect(paramsOf(sanitizeGraph(raw, getNodeType, other), 'core-colours').fillStart).toBe(
+            rampColours.fillStart.default
+        )
+    })
+    it('copies a list value of the template', () => {
+        const template = squaddle('core-pens', (p) => (p.pens = [3, 1]))
+        const raw = squaddle('core-pens', (p) => delete p.pens)
+        const pens = paramsOf(sanitizeGraph(raw, getNodeType, template), 'core-pens').pens
+        expect(pens).toEqual([3, 1])
+        expect(pens).not.toBe(paramsOf(template, 'core-pens').pens)
+    })
 })

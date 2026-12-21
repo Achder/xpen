@@ -2,12 +2,11 @@ import type { Tool } from './define'
 import { compileGraph } from './graph/compile'
 import { structureKey, structureOf } from './graph/graph'
 import { getNodeType } from './graph/nodes'
-import type { CompiledTool, GraphStructure, SpecOverride } from './graph/types'
+import type { CompiledTool, GraphStructure, SpecOverride, Template } from './graph/types'
 import { templates } from './templates'
 
-// The studio tools: each built-in template compiled, with the template's id and name.
-const builtIns = templates.map((t) => {
-    // The default of a param is the template's value, then the template's own sheet on top.
+/** The sheet of a built-in template: each param's default is the template's value, the template's own specs on top. */
+function sheetOf(t: Template): { specs: Record<string, SpecOverride>; order?: readonly string[] } {
     const specs: Record<string, SpecOverride> = {}
     for (const n of t.graph.nodes) {
         for (const [key, value] of Object.entries(n.params)) {
@@ -15,8 +14,13 @@ const builtIns = templates.map((t) => {
             specs[ref] = { default: value, ...(t.specs && Object.hasOwn(t.specs, ref) ? t.specs[ref] : {}) }
         }
     }
-    return compileGraph(structureOf(t.graph), getNodeType, { id: t.id, name: t.name, specs, order: t.order })
-})
+    return { specs, order: t.order }
+}
+
+// The studio tools: each built-in template compiled, with the template's id, name and sheet.
+const builtIns = templates.map((t) =>
+    compileGraph(structureOf(t.graph), getNodeType, { id: t.id, name: t.name, ...sheetOf(t) })
+)
 const builtIn = (id: string) => builtIns.find((t) => t.id === id)!
 
 export const gridTool = builtIn('grid')
@@ -45,12 +49,32 @@ const builtInByKey = new Map(builtIns.map((t) => [structureKey(t.structure), t])
 const compiled = new Map<string, CompiledTool>()
 const MAX_COMPILED = 16
 
-/** The tool of a graph structure: the built-in tool of that structure, else the graph compiled (one time). */
+/**
+ * The sheet of the built-in template whose `core` node (id and type) the structure has, cut to the template nodes (id
+ * and type) that the structure still has; none when no template has it. The core types of the templates differ.
+ */
+function sheetFor(s: GraphStructure): { specs?: Record<string, SpecOverride>; order?: readonly string[] } {
+    const typeOf = new Map(s.nodes.map((n) => [n.id, n.type]))
+    const t = templates.find((t) => t.graph.nodes.some((n) => n.id === 'core' && typeOf.get(n.id) === n.type))
+    if (!t) return {}
+    const kept = new Set(t.graph.nodes.filter((n) => typeOf.get(n.id) === n.type).map((n) => n.id))
+    const ofKept = (ref: string) => kept.has(ref.slice(0, ref.indexOf('.')))
+    const { specs, order } = sheetOf(t)
+    return {
+        specs: Object.fromEntries(Object.entries(specs).filter(([ref]) => ofKept(ref))),
+        order: order?.filter(ofKept),
+    }
+}
+
+/**
+ * The tool of a graph structure: the built-in tool of that structure, else the graph compiled (one time). An edited
+ * built-in graph keeps the sheet of its template (`sheetFor`) and its own id: the id keys the prepared data.
+ */
 export function toolFor(structure: GraphStructure): CompiledTool {
     const key = structureKey(structure)
     const known = builtInByKey.get(key) ?? compiled.get(key)
     if (known) return known
-    const tool = compileGraph(structure)
+    const tool = compileGraph(structure, getNodeType, sheetFor(structure))
     compiled.set(key, tool)
     if (compiled.size > MAX_COMPILED) compiled.delete(compiled.keys().next().value!)
     return tool
