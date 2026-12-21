@@ -2,10 +2,10 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { defaultParams, sanitizeParams } from '../params'
-import { getNodeType } from '../graph/nodes'
 import { ringsChain } from '../graph/splits'
 import { unpackPieces, type PackedParts } from '../occlude'
 import { tools, wordyTool } from '../registry'
+import { sharedSpecMismatches } from '../test-variants'
 import { colorRamp } from '../color/mix'
 import { seesaw } from '../form'
 import { OUTLINE_FONTS, getFont } from './fonts'
@@ -231,32 +231,6 @@ describe('wordyCopiesNode and wordySheet', () => {
     })
 
     it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
-        const fields = [
-            'kind',
-            'label',
-            'section',
-            'min',
-            'max',
-            'step',
-            'only',
-            'unit',
-            'control',
-            'visual',
-            'tint',
-            'options',
-        ] as const
-        type Specs = Record<string, Record<string, unknown>>
-        const shared = ringsChain('wordy-copies')
-            .slice(1)
-            .map((step) => getNodeType(step.type)!.params as unknown as Specs)
-        let checked = 0
-        for (const [key, spec] of Object.entries(wordySheet as unknown as Specs)) {
-            if (copyKeys.includes(key)) continue
-            const own = shared.find((params) => Object.hasOwn(params, key))
-            expect(own, key).toBeDefined()
-            for (const field of fields) expect(own![key][field], `${key}.${field}`).toEqual(spec[field])
-            checked++
-        }
-        expect(checked).toBe(16)
+        expect(sharedSpecMismatches(wordySheet, ringsChain('wordy-copies'))).toEqual({ checked: 16, mismatches: [] })
     })
 })

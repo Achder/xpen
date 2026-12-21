@@ -112,6 +112,9 @@ export interface NodeType<
     dynamicOptions?: (data: D) => NodeOptions
 }
 
+/** A node type of any params, data and sockets: what a registry or lookup holds. `defineNode` keeps the exact types. */
+export type AnyNodeType = NodeType<any, any, any, any>
+
 /** The output type of a node from its `output` field: an output node (`null`) counts as `art`. */
 type OutputOf<O extends SocketType | null> = O extends SocketType ? O : 'art'
 
@@ -169,7 +172,7 @@ export interface Template {
     /** Built-in only: `<nodeId>.<paramKey>` in the order of the tool's params; other params follow in node order. */
     order?: readonly string[]
 }
-export type NodeLookup = (type: string) => NodeType<any, any, any, any> | undefined
+export type NodeLookup = (type: string) => AnyNodeType | undefined
 export interface CompiledTool extends Tool<any, any> {
     structure: GraphStructure
     /** Flat param key -> the node and its param key. */

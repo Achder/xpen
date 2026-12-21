@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Geometry } from '@xpen/vector/geometry'
 import type { VectorTarget } from '@xpen/vector/types'
-import type { ParamSpec, ParamValue, Tool } from './define'
+import type { ParamSchema, ParamSpec, ParamValue, Tool } from './define'
+import { getNodeType } from './graph/nodes'
+import type { SplitStep } from './graph/splits'
+import type { NodeLookup } from './graph/types'
 import { defaultParams } from './params'
 
 /**
@@ -111,4 +115,40 @@ export function specRow(key: string, spec: ParamSpec): unknown[] {
         s.options,
         s.maxLength,
     ]
+}
+
+/** The spec fields that a sheet may set apart from the node it takes a param from. */
+const SHEET_ONLY = new Set(['default', 'reset', 'hint'])
+
+/**
+ * For tests: does each param of a split sheet that the source node (the first step) lacks have the spec of the first
+ * later chain node that has the key? Every field but `default`, `reset` and `hint` must be equal (`visibleWhen` by
+ * identity). A `visibleWhen` on the sheet that the node lacks is allowed: the sheet can show a key by the flat values
+ * of the tool, which the node cannot read. A mismatch is `<key>.<field>`, a key that no chain node has is `<key>`.
+ * `checked`: the keys compared with a node.
+ */
+export function sharedSpecMismatches(
+    sheet: ParamSchema,
+    chain: readonly SplitStep[],
+    types: NodeLookup = getNodeType
+): { checked: number; mismatches: string[] } {
+    const [source, ...shared] = chain.map((step) => types(step.type)!.params as ParamSchema)
+    const mismatches: string[] = []
+    let checked = 0
+    for (const [key, spec] of Object.entries<ParamSpec>(sheet)) {
+        if (Object.hasOwn(source, key)) continue
+        const params = shared.find((p) => Object.hasOwn(p, key))
+        if (!params) {
+            mismatches.push(key)
+            continue
+        }
+        const own = params[key] as ParamSpec & Record<string, unknown>
+        const want = spec as ParamSpec & Record<string, unknown>
+        for (const field of new Set([...Object.keys(own), ...Object.keys(want)])) {
+            if (SHEET_ONLY.has(field) || (field === 'visibleWhen' && own.visibleWhen === undefined)) continue
+            if (!isDeepStrictEqual(own[field], want[field])) mismatches.push(`${key}.${field}`)
+        }
+        checked++
+    }
+    return { checked, mismatches }
 }

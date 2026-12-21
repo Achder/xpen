@@ -2,10 +2,10 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
-import { getNodeType } from '../graph/nodes'
 import { ringsChain } from '../graph/splits'
 import { unpackPieces, type PackedParts } from '../occlude'
 import { squaddleTool, tools } from '../registry'
+import { sharedSpecMismatches } from '../test-variants'
 import { squaddleShapesNode, squaddleSheet } from './squaddle'
 
 type Params = Parameters<typeof squaddleTool.lineArt>[0]
@@ -158,32 +158,9 @@ describe('squaddleShapesNode and squaddleSheet', () => {
     })
 
     it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
-        const fields = [
-            'kind',
-            'label',
-            'section',
-            'min',
-            'max',
-            'step',
-            'only',
-            'unit',
-            'control',
-            'visual',
-            'tint',
-            'options',
-        ] as const
-        type Specs = Record<string, Record<string, unknown>>
-        const shared = ringsChain('squaddle-shapes')
-            .slice(1)
-            .map((step) => getNodeType(step.type)!.params as unknown as Specs)
-        let checked = 0
-        for (const [key, spec] of Object.entries(squaddleSheet as unknown as Specs)) {
-            if (shapeKeys.includes(key)) continue
-            const own = shared.find((params) => Object.hasOwn(params, key))
-            expect(own, key).toBeDefined()
-            for (const field of fields) expect(own![key][field], `${key}.${field}`).toEqual(spec[field])
-            checked++
-        }
-        expect(checked).toBe(14)
+        expect(sharedSpecMismatches(squaddleSheet, ringsChain('squaddle-shapes'))).toEqual({
+            checked: 14,
+            mismatches: [],
+        })
     })
 })

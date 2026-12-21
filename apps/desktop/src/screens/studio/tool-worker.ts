@@ -13,19 +13,17 @@ const isPlainObject = (v: unknown): v is object =>
     typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
 
 /**
- * The buffers of the typed arrays at the top level of `data` and of each plain object in it (the data of each graph
- * node), each once (they are moved, not copied).
+ * The buffers of the typed arrays in `data` and in its plain objects down to three deep (data → graph node → field →
+ * packed arrays), each once. Only for the reply of a prepare: they are moved, not copied, so the worker must not use
+ * the data after it. The main thread keeps its data, so what it sends to the render worker is copied.
  */
 export function transferList(data: unknown): ArrayBuffer[] {
-    if (typeof data !== 'object' || data === null) return []
     const buffers = new Set<ArrayBuffer>()
-    const add = (values: unknown[]) => {
-        for (const value of values) {
-            if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer) buffers.add(value.buffer)
-        }
+    const walk = (value: unknown, depth: number) => {
+        if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer) buffers.add(value.buffer)
+        else if (depth > 0 && isPlainObject(value)) for (const v of Object.values(value)) walk(v, depth - 1)
     }
-    add(Object.values(data))
-    for (const value of Object.values(data)) if (isPlainObject(value)) add(Object.values(value))
+    if (isPlainObject(data)) walk(data, 3)
     return [...buffers]
 }
 

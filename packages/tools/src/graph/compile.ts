@@ -12,6 +12,7 @@ import type {
 import { checkStructure, structureKey } from './graph'
 import { getNodeType } from './nodes'
 import type {
+    AnyNodeType,
     ColorValues,
     CompiledTool,
     Draw,
@@ -19,7 +20,6 @@ import type {
     LineValues,
     NodeLookup,
     NodeOptions,
-    NodeType,
     ShapePaints,
     SocketType,
     SpecOverride,
@@ -53,7 +53,7 @@ export function compileGraph(
     if (problem !== null) throw new Error(problem)
 
     const typeOf = new Map(structure.nodes.map((n) => [n.id, types(n.type)!] as const))
-    const node = (id: string): NodeType<any, any, any, any> => typeOf.get(id)!
+    const node = (id: string): AnyNodeType => typeOf.get(id)!
     const outId = structure.nodes.find((n) => node(n.id).output === null)!.id
     /** The node wired to each input of a node, in declared input order; undefined: no wire. */
     const inputsOf = new Map(
@@ -174,16 +174,16 @@ export function compileGraph(
 
     /** Every node upstream of a node, through the wires: depth first, inputs in declared order. */
     function upstreamOf(id: string): string[] {
-        const seen: string[] = []
+        const seen = new Set<string>()
         const visit = (at: string) => {
             for (const { from } of inputsOf.get(at)!) {
-                if (from === undefined || seen.includes(from)) continue
-                seen.push(from)
+                if (from === undefined || seen.has(from)) continue
+                seen.add(from)
                 visit(from)
             }
         }
         visit(id)
-        return seen
+        return [...seen]
     }
     const upstream = new Map(heavy.map((id) => [id, upstreamOf(id)]))
 
@@ -195,7 +195,8 @@ export function compileGraph(
         }
         return deps
     }
-    const prepareDeps: string[] = []
+    // A Set keeps the order of first insertion: `prepareKey` reads the deps in this order.
+    const prepareDeps = new Set<string>()
     for (const id of heavy) {
         const t = node(id)
         const deps = (t.prepareDeps ?? []).map((k: string) => depKey(id, k))
@@ -206,7 +207,7 @@ export function compileGraph(
             deps.push(...frameDeps(up))
             for (const [key, flat] of flatKeys.get(up)!) if (node(up).params[key].only !== 'color') deps.push(flat)
         }
-        for (const k of deps) if (k !== undefined && !prepareDeps.includes(k)) prepareDeps.push(k)
+        for (const k of deps) if (k !== undefined) prepareDeps.add(k)
     }
 
     /** The prepared data of a node; an id like `constructor` must not reach an inherited member. */
@@ -224,14 +225,14 @@ export function compileGraph(
     }
 
     /** The line art of nodes, each evaluated one time, and the inputs of a node with that line art. */
-    function lineArtOf(P: Values, contexts: Contexts, data: Data) {
+    function lineArtOf(P: Values, contexts: Contexts, dataFor: (id: string) => unknown) {
         const memo = new Map<string, LineValues[SocketType]>()
         const inputs = (id: string) =>
             lazyInputs(id, (from, type) => (from === undefined ? emptyLine(type) : art(from)))
         const art = (id: string): LineValues[SocketType] => {
             const done = memo.get(id)
             if (done) return done
-            const out = node(id).lineArt(local(P, id), contexts.get(id)!, inputs(id), dataOf(data, id))
+            const out = node(id).lineArt(local(P, id), contexts.get(id)!, inputs(id), dataFor(id))
             memo.set(id, out)
             return out
         }
@@ -239,7 +240,7 @@ export function compileGraph(
     }
 
     function lineArt(P: Values, ctx: { frame: Size }, data: Data): Geometry {
-        return lineArtOf(P, contextsOf(P, ctx.frame), data).art(outId) as Geometry
+        return lineArtOf(P, contextsOf(P, ctx.frame), (id) => dataOf(data, id)).art(outId) as Geometry
     }
 
     function color(target: VectorTarget, P: Values, ctx: { frame: Size }, data: Data): void {
@@ -279,8 +280,11 @@ export function compileGraph(
         const done = new Map<string, unknown>()
         const pending = new Map<string, Promise<void>>()
         const byNode = () => Object.fromEntries(heavy.map((id) => [id, done.get(id)]))
-        const run = (id: string) =>
-            node(id).prepare!(local(P, id), contexts.get(id)!, lineArtOf(P, contexts, byNode()).inputs(id))
+        // One line art for the whole call, so a node upstream of two heavy nodes runs once. It reads the live `done`.
+        // Safe only because heavy nodes run in dependency order (below): when a node runs, the data that any line
+        // art upstream of it reads is final, so a remembered line art is never stale.
+        const { inputs } = lineArtOf(P, contexts, (id) => done.get(id))
+        const run = (id: string) => node(id).prepare!(local(P, id), contexts.get(id)!, inputs(id))
         // A heavy node runs after the heavy nodes upstream of it. It waits only for a Promise upstream, so the other
         // nodes start here and a draft covers the synchronous part of each.
         for (const id of heavy) {
@@ -343,7 +347,7 @@ export function compileGraph(
             structure.nodes.flatMap((n) => (node(n.id).fixedInCopies ? [...flatKeys.get(n.id)!.values()] : []))
         ),
         worker: heavy.length > 0 && heavy.every((id) => node(id).worker === true),
-        prepareDeps,
+        prepareDeps: [...prepareDeps],
         // the line art of the inputs of a heavy node depends on the frame
         prepareUsesFrame: heavy.some((id) => node(id).prepareUsesFrame || upstream.get(id)!.length > 0),
         gpuPreview: sources.every((t) => t.gpuPreview === true) && !reached.some((t) => t.gpuPreview === false),

@@ -4,6 +4,7 @@ import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
 import { coreTemplate, getTemplate, splitTemplate } from '../templates'
+import { sharedSpecMismatches } from '../test-variants'
 import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
@@ -217,6 +218,23 @@ describe('ringsChain', () => {
         for (const step of steps.slice(1)) {
             expect(getNodeType(step.type)!.inputs.map((i) => i.key)).toContain(step.input)
         }
+    })
+})
+
+describe('sharedSpecMismatches', () => {
+    const own = shade.params.shade
+    const visible = { visibleWhen: () => true }
+    it('checks the keys the source lacks; a default, reset, hint or a visibleWhen of the sheet only may differ', () => {
+        const sheet = { n: { ...own, label: 'Source' }, shade: { ...own, default: 3, hint: 'Other', ...visible } }
+        expect(sharedSpecMismatches(sheet as ParamSchema, chain, types)).toEqual({ checked: 1, mismatches: [] })
+    })
+
+    it('names a field that differs and a key that no chain node has', () => {
+        const sheet = { shade: { ...own, label: 'Other' }, gone: own }
+        expect(sharedSpecMismatches(sheet as ParamSchema, chain, types)).toEqual({
+            checked: 1,
+            mismatches: ['shade.label', 'gone'],
+        })
     })
 })
 

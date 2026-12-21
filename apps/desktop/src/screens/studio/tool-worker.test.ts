@@ -19,14 +19,13 @@ async function send(data: unknown) {
     return post.mock.calls
 }
 
-test('transferList collects the buffers of top-level typed arrays once each', () => {
+test('transferList collects the buffers of typed arrays down to three plain objects deep, once each', () => {
     const a = new Float32Array(4)
     const b = new Uint8Array(a.buffer)
     const c = new Float64Array(2)
-    expect(transferList({ a, b, c, n: 1, nested: { deeper: { d: new Float32Array(1) } } })).toEqual([
-        a.buffer,
-        c.buffer,
-    ])
+    const d = new Float32Array(1)
+    const nested = { deeper: { d, deepest: { e: new Float32Array(1) } } }
+    expect(transferList({ a, b, c, n: 1, nested })).toEqual([a.buffer, c.buffer, d.buffer])
     expect(transferList(null)).toEqual([])
     expect(transferList('x')).toEqual([])
 })
@@ -35,13 +34,35 @@ test('transferList also collects the typed arrays of each node in prepared graph
     expect(transferList({ core: { a: new Float64Array(2), n: 1 }, x: null })).toHaveLength(1)
 })
 
+test('transferList collects the packed lines of a node', () => {
+    // the shape of `packParts`
+    const lines = { points: new Float64Array(4), ends: new Uint32Array(1), parts: new Uint16Array(1) }
+    expect(transferList({ h: { lines, count: 1 } })).toEqual([
+        lines.points.buffer,
+        lines.ends.buffer,
+        lines.parts.buffer,
+    ])
+})
+
+/** The grid's prepared data, as a worker reply carries it. */
+interface GridData {
+    core: { displacement: Float32Array; lines: { points: Float64Array; ends: Uint32Array; parts: Uint16Array } }
+}
+/** The buffers of the grid's data, in the order `transferList` finds them. */
+const gridBuffers = ({ core: { displacement, lines } }: GridData) => [
+    displacement.buffer,
+    lines.points.buffer,
+    lines.ends.buffer,
+    lines.parts.buffer,
+]
+
 test('the worker answers with the prepared data and its line art, and transfers their buffers', async () => {
     const params = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
     const frame = { w: 10, h: 10 }
     const calls = await send({ id: 7, structure: gridTool.structure!, params, frame })
     expect(calls).toHaveLength(1)
     const [msg, options] = calls[0] as unknown as [
-        { id: number; ok: boolean; data: { core: { displacement: Float32Array } }; geometry: PackedGeometry },
+        { id: number; ok: boolean; data: GridData; geometry: PackedGeometry },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.id).toBe(7)
@@ -49,7 +70,7 @@ test('the worker answers with the prepared data and its line art, and transfers 
     expect(msg.data.core.displacement).toHaveLength(8)
     expect(msg.geometry).toEqual(lineArtGeometry(gridTool as AnyTool, params, frame, msg.data))
     expect(msg.geometry.ends.length).toBeGreaterThan(0)
-    expect(options.transfer).toEqual([msg.data.core.displacement.buffer, ...packedBuffers(msg.geometry)])
+    expect(options.transfer).toEqual([...gridBuffers(msg.data), ...packedBuffers(msg.geometry)])
 })
 
 test('a line-art error keeps the prepared data and says what went wrong', async () => {
@@ -59,14 +80,14 @@ test('a line-art error keeps the prepared data and says what went wrong', async 
     })
     const calls = await send({ id: 9, structure: gridTool.structure!, params, frame: { w: 10, h: 10 } })
     const [msg, options] = calls[0] as unknown as [
-        { ok: boolean; data: { core: { displacement: Float32Array } }; geometry?: unknown; lineArtError: string },
+        { ok: boolean; data: GridData; geometry?: unknown; lineArtError: string },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
     expect(msg.data.core.displacement).toHaveLength(8)
     expect(msg.geometry).toBeUndefined()
     expect(msg.lineArtError).toBe('No lines.')
-    expect(options.transfer).toEqual([msg.data.core.displacement.buffer])
+    expect(options.transfer).toEqual(gridBuffers(msg.data))
 })
 
 test('the worker answers a structure that does not compile with the error', async () => {
@@ -106,13 +127,13 @@ test('a coarse draft is answered with its data only: the render worker makes its
     const params = defaultParams(gridTool.params)
     const calls = await send({ id: 10, structure: gridTool.structure!, params, frame: { w: 180, h: 267 }, draft: true })
     const [msg, options] = calls[0] as unknown as [
-        { ok: boolean; coarse: boolean; data: { core: { displacement: Float32Array } }; geometry?: unknown },
+        { ok: boolean; coarse: boolean; data: GridData; geometry?: unknown },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
     expect(msg.coarse).toBe(true)
     expect(msg.geometry).toBeUndefined()
-    expect(options.transfer).toEqual([msg.data.core.displacement.buffer])
+    expect(options.transfer).toEqual(gridBuffers(msg.data))
 })
 
 /** An OffscreenCanvas whose 2D context ignores every call and whose bitmaps are plain markers. */

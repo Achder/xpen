@@ -11,10 +11,13 @@ const GROUPS = [
     { category: 'modify', title: 'Modifiers' },
 ] as const
 
-/** The node types that can be added (all but the output node), by name. */
+const rank = (category: string) => GROUPS.findIndex((g) => g.category === category)
+
+/** The node types that can be added (all but the output node), in the order shown: by group, then by name. */
 const addable = [...nodeTypes.values()]
     .filter((t) => t.output !== null)
     .map((t) => ({ type: t.type, name: t.name, category: t.category }))
+    .sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name))
 
 /** A button that opens a searchable list of node types; picking one (or Enter on the first match) adds it. */
 export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {

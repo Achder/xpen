@@ -19,7 +19,7 @@ import { twistTool } from '../twist/twist'
 import { wavesTool } from '../waves/waves'
 import { wordyCopiesNode } from '../wordy/wordy'
 import { coreNode } from './core'
-import { defineNode, type NodeLookup, type NodeType } from './types'
+import { defineNode, type AnyNodeType, type NodeLookup } from './types'
 
 /** Draws the back art, then the front art over it. */
 export const mergeNode = defineNode({
@@ -51,7 +51,7 @@ const coreNodes = [
 ].map(coreNode)
 
 /** Every node type, by its permanent `type` name. */
-export const nodeTypes = new Map<string, NodeType<any, any, any, any>>(
+export const nodeTypes = new Map<string, AnyNodeType>(
     [
         plotNode,
         borderNode,
@@ -65,7 +65,7 @@ export const nodeTypes = new Map<string, NodeType<any, any, any, any>>(
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,
-    ].map((t): [string, NodeType<any, any, any, any>] => [t.type, t])
+    ].map((t): [string, AnyNodeType] => [t.type, t])
 )
 
 export const getNodeType: NodeLookup = (type) => nodeTypes.get(type)

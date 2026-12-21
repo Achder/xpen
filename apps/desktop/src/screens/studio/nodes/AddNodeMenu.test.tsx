@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { nodeTypes } from '@xpen/tools'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { AddNodeMenu } from './AddNodeMenu'
@@ -29,6 +30,26 @@ test('typing narrows the list, Enter adds the first match and closes', async () 
     await userEvent.keyboard('{Enter}')
     expect(onAdd).toHaveBeenCalledExactlyOnceWith('merge')
     expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('the sources come first, then the modifiers, each group by name', async () => {
+    await open()
+    const groups = screen.getAllByRole('heading').map((h) => ({
+        title: h.textContent,
+        names: within(h.parentElement!)
+            .getAllByRole('button')
+            .map((b) => b.textContent!),
+    }))
+    expect(groups.map((g) => g.title)).toEqual(['Sources', 'Modifiers'])
+    for (const { names } of groups) expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+})
+
+test('Enter adds the first node type shown', async () => {
+    const onAdd = await open()
+    await userEvent.keyboard('e')
+    const first = within(screen.getByRole('dialog')).getAllByRole('button')[0].textContent
+    await userEvent.keyboard('{Enter}')
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith([...nodeTypes.values()].find((t) => t.name === first)!.type)
 })
 
 test('a click on a node type adds it and closes', async () => {

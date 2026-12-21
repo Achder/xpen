@@ -1,10 +1,10 @@
 import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
-import { getNodeType } from '../graph/nodes'
 import { ringsChain } from '../graph/splits'
 import { unpackPieces, type PackedParts } from '../occlude'
 import { swirlyTool, tools } from '../registry'
+import { sharedSpecMismatches } from '../test-variants'
 import { swirlyRingsNode, swirlySheet } from './swirly'
 
 type Params = Parameters<typeof swirlyTool.lineArt>[0]
@@ -144,32 +144,6 @@ describe('swirlyRingsNode and swirlySheet', () => {
     })
 
     it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
-        const fields = [
-            'kind',
-            'label',
-            'section',
-            'min',
-            'max',
-            'step',
-            'only',
-            'unit',
-            'control',
-            'visual',
-            'tint',
-            'options',
-        ] as const
-        type Specs = Record<string, Record<string, unknown>>
-        const shared = ringsChain('swirly-rings')
-            .slice(1)
-            .map((step) => getNodeType(step.type)!.params as unknown as Specs)
-        let checked = 0
-        for (const [key, spec] of Object.entries(swirlySheet as unknown as Specs)) {
-            if (ringKeys.includes(key)) continue
-            const own = shared.find((params) => Object.hasOwn(params, key))
-            expect(own, key).toBeDefined()
-            for (const field of fields) expect(own![key][field], `${key}.${field}`).toEqual(spec[field])
-            checked++
-        }
-        expect(checked).toBe(14)
+        expect(sharedSpecMismatches(swirlySheet, ringsChain('swirly-rings'))).toEqual({ checked: 14, mismatches: [] })
     })
 })

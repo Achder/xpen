@@ -554,6 +554,47 @@ describe('compileGraph shapes', () => {
         expect(await data).toEqual({ s: { seen: 3, w: 100 }, h: { seen: 4, w: 100 } })
     })
 
+    /** `d:dots` into two heavy nodes `h1:a` and `h2:b`, each through an `ink` into `j:join` → `o:out`. */
+    const twoOnOne = (a: string, b: string) =>
+        compile(
+            graphOf(
+                [
+                    ['d', 'dots'],
+                    ['h1', a],
+                    ['h2', b],
+                    ['k1', 'ink'],
+                    ['k2', 'ink'],
+                    ['j', 'join'],
+                    ['o', 'out'],
+                ],
+                [
+                    ['d', 'h1', 'shapes'],
+                    ['d', 'h2', 'shapes'],
+                    ['h1', 'k1', 'shapes'],
+                    ['h2', 'k2', 'shapes'],
+                    ['k1', 'j', 'back'],
+                    ['k2', 'j', 'front'],
+                    ['j', 'o', 'art'],
+                ]
+            )
+        )
+
+    it('runs a source once for two heavy nodes on it', () => {
+        const tool = twoOnOne('hide', 'hide')
+        const before = dotsCalls.n
+        expect(tool.prepare!(d(tool), { frame })).toEqual({ h1: { seen: 3, w: 100 }, h2: { seen: 3, w: 100 } })
+        expect(dotsCalls.n).toBe(before + 1)
+    })
+
+    it('runs a source once for two heavy nodes on it, one of them async', async () => {
+        const tool = twoOnOne('slow', 'hide')
+        const before = dotsCalls.n
+        const data = tool.prepare!(d(tool), { frame })
+        expect(data).toBeInstanceOf(Promise)
+        expect(await data).toEqual({ h1: { seen: 3, w: 100 }, h2: { seen: 3, w: 100 } })
+        expect(dotsCalls.n).toBe(before + 1)
+    })
+
     it('stays synchronous while no prepare returns a Promise', () => {
         const tool = compile(DOTS)
         const { value } = draftPrepare(() => tool.prepare!(d(tool), { frame }))
