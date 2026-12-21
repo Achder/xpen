@@ -160,6 +160,27 @@ describe('the Displace chain', () => {
         expect(dataOf(displaceTool.prepare!(defaults(), { frame }), 'core-hidden')).toMatchObject({ cut: true })
     })
 
+    it('Displaced Rows gives the full rows to hide with only with Fill on, also for a row with no pieces', () => {
+        const p = defaults({ rows: 5, flat: false, coverage: 0 })
+        const shapes = (fill: boolean) => {
+            const data = dataOf(displaceTool.prepare!({ ...p, fill }, { frame }), 'core')
+            return displacedRowsNode.lineArt({ ...p, fill } as any, { frame }, {} as any, data as any)
+        }
+        expect(shapes(false).fills).toBeUndefined()
+        const on = shapes(true)
+        expect(on.lines).toHaveLength(0)
+        expect(on.fills).toEqual(rowsOf(p).map((r) => [r.points]))
+    })
+
+    it('without prepared data the line art and the colour throw, as before', () => {
+        const target = new Proxy({} as VectorTarget, { get: () => () => {} })
+        for (const fill of [true, false]) {
+            const p = defaults({ fill })
+            expect(() => displaceTool.lineArt(p, { frame }, undefined)).toThrow()
+            expect(() => displaceTool.color!(target, p, { frame }, undefined)).toThrow()
+        }
+    })
+
     it('with Fill off and Flat Lines off joins nothing: the pieces of the old tool at 180 × 267', () => {
         const ctx = { frame: { w: 180, h: 267 } }
         const p = { ...defaultParams(displaceTool.params), fill: false, flat: false }

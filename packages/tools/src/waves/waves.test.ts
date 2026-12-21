@@ -263,6 +263,15 @@ describe('the Waves chain', () => {
         expect(dataOf(await wavesTool.prepare!(defaults(), { frame }), 'core-hidden')).toMatchObject({ cut: true })
     })
 
+    it('without prepared data the line art and the colour throw, as before', () => {
+        const target = new Proxy({} as VectorTarget, { get: () => () => {} })
+        for (const fill of [true, false]) {
+            const p = defaults({ fill })
+            expect(() => wavesTool.lineArt(p, { frame }, undefined)).toThrow()
+            expect(() => wavesTool.color!(target, p, { frame }, undefined)).toThrow()
+        }
+    })
+
     it('shows Connect Rows only with Fill off, in the built-in tool and in the tool with one added node', () => {
         const s = structureOf(getTemplate('waves')!.graph)
         const added = toolFor({ nodes: [...s.nodes, { id: 'm', type: 'merge' }], wires: s.wires })
