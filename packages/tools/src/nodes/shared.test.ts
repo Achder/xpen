@@ -280,6 +280,127 @@ describe('hidden lines', () => {
         expect(out).toEqual({ count: 2, lines: v.lines, hides: false, cut: false })
     })
 
+    /** The outline of the square of shape `i` of the squares source. */
+    const square = (i: number) => {
+        const x = 10 + i * 10
+        return [x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10]
+    }
+    const dataLines = (d: unknown) => unpackPieces((d as { lines: PackedParts }).lines)
+
+    it('hides by the shape of each line and gives each piece the part of its line', () => {
+        const byPart = run({ count: 3, hides: true, lines: [0, 1, 2].map((i) => ({ part: i, points: square(i) })) })
+        const v: ShapeLines = {
+            count: 3,
+            shapeCount: 3,
+            hides: true,
+            lines: [0, 1, 2].map((i) => ({ part: 2 - i, shape: i, points: square(i) })),
+        }
+        const { data, out } = run(v)
+        const pieces = dataLines(byPart.data)
+        expect(pieces.length).toBeGreaterThan(3)
+        expect(data).toMatchObject({ count: 3, cut: true })
+        expect(dataLines(data)).toEqual(pieces.map((l) => ({ part: 2 - l.part, points: l.points })))
+        expect(out).toEqual({ count: 3, lines: dataLines(data), hides: false, cut: true })
+    })
+
+    /**
+     * Two faces, each with a line of part 0 and one of part 1, in mixed list order: face 0 (back) is a box at x 10–50,
+     * face 1 (front) a box at x 30–70; `empty`: a third face with no lines, a box at x 0–20 in front of both.
+     */
+    const faces = (empty = false): ShapeLines => {
+        const box = (x0: number, x1: number, y0: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1, x0, y0]
+        return {
+            count: 2,
+            shapeCount: empty ? 3 : 2,
+            hides: true,
+            lines: [
+                { part: 1, shape: 0, points: [10, 40, 50, 40] },
+                { part: 0, shape: 1, points: [30, 0, 30, 50] },
+                { part: 0, shape: 0, points: [10, 10, 50, 10] },
+                { part: 1, shape: 1, points: [70, 0, 70, 50] },
+            ],
+            fills: [[box(10, 50, 10, 40)], [box(30, 70, 0, 50)], ...(empty ? [[box(0, 20, 0, 50)]] : [])],
+        }
+    }
+
+    it('hides the lines of a face behind a nearer face; the parts are the line kinds', () => {
+        const v = faces()
+        const { data, out } = run(v)
+        const shapes = [0, 1].map((s) => {
+            const ls = v.lines.filter((l) => l.shape === s)
+            return { lines: ls.map((l) => l.points), pens: ls.map((l) => l.part), fill: v.fills![s] }
+        })
+        expect(data).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 2, cut: true })
+        expect(out).toMatchObject({ count: 2, hides: false, cut: true })
+        expect(new Set(out.lines.map((l) => l.part))).toEqual(new Set([0, 1]))
+        // the two edges of the near face, then the far face's edges up to x 30: in the order of the list
+        expect(out.lines.map((l) => [l.part, l.points[0], l.points[1]])).toEqual([
+            [0, 30, 0],
+            [1, 70, 0],
+            [1, 10, 40],
+            [0, 10, 10],
+        ])
+        for (const l of out.lines.slice(2))
+            for (let k = 0; k < l.points.length; k += 2) expect(l.points[k]).toBeLessThan(30.5)
+    })
+
+    it('lets a face with no lines hide with its outline', () => {
+        const { out } = run(faces(true))
+        expect(out.lines).toHaveLength(4)
+        for (const l of out.lines.slice(2)) {
+            for (let k = 0; k < l.points.length; k += 2) expect(l.points[k]).toBeGreaterThan(19.5)
+            expect(l.points[0]).toBeLessThan(20.5)
+        }
+    })
+
+    it('takes the part as the shape of a line with no shape, and leaves out a line of no shape in range', () => {
+        const v = faces()
+        const odd: ShapeLines = {
+            ...v,
+            lines: [
+                { part: 1, points: v.lines[0].points },
+                ...v.lines.slice(1),
+                { part: 0, shape: 2, points: [0, 0, 100, 50] },
+                { part: 1, shape: -1, points: [0, 50, 100, 0] },
+            ],
+        }
+        // the first line has no shape: its part 1 puts it on the near face, where nothing hides it
+        expect(run(odd).out.lines.map((l) => [l.part, l.points[0], l.points[1]])).toEqual([
+            [1, 10, 40],
+            [0, 30, 0],
+            [1, 70, 0],
+            [0, 10, 10],
+        ])
+    })
+
+    it('with shapes that hide nothing keeps the paths of today: the input, or the packed lines with no shape', () => {
+        const v = { ...faces(), hides: false, fills: undefined }
+        const prepared = { ...v, prepared: true }
+        expect(run(prepared)).toEqual({ data: null, out: prepared })
+        expect(run(prepared).out).toBe(prepared)
+        const { data, out } = run(v)
+        expect(data).toEqual({
+            lines: packParts(v.lines.map((l) => ({ pen: l.part, points: l.points }))),
+            count: 2,
+            cut: false,
+        })
+        expect(out).toEqual({
+            count: 2,
+            lines: v.lines.map((l) => ({ part: l.part, points: l.points })),
+            hides: false,
+            cut: false,
+        })
+        for (const l of out.lines) expect(l).not.toHaveProperty('shape')
+        expect(out).not.toHaveProperty('shapeCount')
+    })
+
+    it('gives a second Hidden Lines after the first the same lines, still cut', () => {
+        const first = run(faces()).out
+        const second = run(first).out
+        expect(second).toEqual(first)
+        expect(second.cut).toBe(true)
+    })
+
     it('is a heavy node that uses the frame', () => {
         expect(hiddenLinesNode).toMatchObject({ worker: true, prepareUsesFrame: true, prepareDeps: [] })
     })

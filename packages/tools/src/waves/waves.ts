@@ -670,7 +670,8 @@ export const waveColoursNode = defineNode({
             s.paint(
                 target,
                 { fill: fillRamp(s.t), fillOpacity: p.fillAlpha },
-                { stroke: strokeRamp(s.t), strokeOpacity: p.strokeAlpha, strokeWidth }
+                { stroke: strokeRamp(s.t), strokeOpacity: p.strokeAlpha, strokeWidth },
+                fillRamp
             )
         }
     },

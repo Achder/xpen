@@ -139,7 +139,12 @@ export const rampColoursNode = defineNode({
             s.paint(
                 target,
                 { fill: fillRamp(s.t), fillOpacity: p.fillAlpha * seesaw(p.fillAlphaScale, s.t) },
-                { stroke: strokeRamp(s.t), strokeOpacity: p.strokeAlpha * seesaw(p.strokeAlphaScale, s.t), strokeWidth }
+                {
+                    stroke: strokeRamp(s.t),
+                    strokeOpacity: p.strokeAlpha * seesaw(p.strokeAlphaScale, s.t),
+                    strokeWidth,
+                },
+                fillRamp
             )
         }
     },

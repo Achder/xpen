@@ -1,9 +1,10 @@
 import { occludeGeometry, packParts, unpackPieces, type PackedParts } from '../occlude'
 import { defineNode } from '../graph/types'
+import { linesByShape } from './shape-lines'
 
 /**
  * The visible lines of the shapes (all of them while the shapes do not hide each other), the pen of each holding its
- * shape index; `cut`: hidden lines were removed. null or absent: not prepared (or the source prepared its lines and
+ * part; `cut`: hidden lines were removed. null or absent: not prepared (or the source prepared its lines and
  * they hide nothing), the line art reads its input.
  */
 type Data = { lines: PackedParts; count: number; cut: boolean } | null
@@ -32,10 +33,14 @@ export const hiddenLinesNode = defineNode({
             const lines = packParts(v.lines.map((l) => ({ pen: l.part, points: l.points })))
             return { lines, count: v.count, cut: v.cut === true }
         }
-        const lines: number[][][] = Array.from({ length: v.count }, () => [])
-        for (const l of v.lines) if (l.part >= 0 && l.part < v.count) lines[l.part].push(l.points)
-        // the pen holds the shape index until Spread Pens picks the pens; no outline: the shape hides with its lines
-        const shapes = lines.map((ls, i) => ({ lines: ls, fill: v.fills?.[i], pen: i }))
+        // the pen holds the part until Spread Pens picks the pens; no outline: the shape hides with its lines
+        if (v.shapeCount === undefined) {
+            const shapes = linesByShape(v).map((ls, i) => ({ lines: ls, fill: v.fills?.[i], pen: i }))
+            return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count: v.count, cut: true }
+        }
+        // lines that carry their shape: each line keeps its own part
+        const parts: number[][] = []
+        const shapes = linesByShape(v, parts).map((ls, s) => ({ lines: ls, pens: parts[s], fill: v.fills?.[s] }))
         return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count: v.count, cut: true }
     },
 

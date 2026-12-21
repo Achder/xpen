@@ -148,6 +148,29 @@ describe('fill below', () => {
         expect(fillBelowNode.lineArt({} as never, ctx, { shapes: v }, undefined as never)).toBe(v)
     })
 
+    it('gives the outlines by shape, keeps the shape count, and Hidden Lines then hides by shape', () => {
+        // the rows above with their parts swapped: row 0 (back) is shape 0 on part 1; shape 2 has no lines
+        const v = shapes({
+            count: 2,
+            shapeCount: 3,
+            hides: true,
+            lines: [
+                { part: 1, shape: 0, points: ROWS[0] },
+                { part: 0, shape: 1, points: ROWS[1] },
+            ],
+        })
+        const below = fillBelowNode.lineArt({} as never, ctx, { shapes: v }, undefined as never)
+        expect(below).toEqual({ ...v, fills: [...ROWS.map((row) => [row, edgesBelow(row, frame)]), []] })
+        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: below })
+        const occluded = ROWS.map((row, i) => ({ lines: [row], pens: [1 - i], fill: [row, edgesBelow(row, frame)] }))
+        expect(data).toEqual({ lines: packParts(occludeGeometry(occluded, frame)), count: 2, cut: true })
+        const out = hiddenLinesNode.lineArt({}, ctx, { shapes: below }, data as never) as ShapeLines
+        // row 0 (part 1) in two pieces: its dip below y 20 is gone; row 1 (part 0) whole
+        expect(out.lines.map((l) => l.part)).toEqual([0, 1, 1])
+        for (const l of out.lines.slice(1))
+            for (let k = 1; k < l.points.length; k += 2) expect(l.points[k]).toBeLessThan(20.1)
+    })
+
     it('has no params and no paints', () => {
         expect(fillBelowNode.params).toEqual({})
         expect(fillBelowNode).not.toHaveProperty('paints')
@@ -304,6 +327,53 @@ describe('shape geometry', () => {
             { pen: 4, points: [2, 2, 3, 3] },
         ])
         expect(shapeGeometry(shapes({ count: 2, lines })).map((l) => l.pen)).toEqual([1, 1])
+    })
+})
+
+describe('the fill ramp of the colour nodes', () => {
+    /** One shape that keeps the fourth argument of each paint call. */
+    const ramps: unknown[] = []
+    const rampSpy = defineNode({
+        type: 'ramp-spy',
+        name: 'Ramp Spy',
+        category: 'source',
+        inputs: [],
+        output: 'shapes',
+        params: {},
+        lineArt: () => shapes({ count: 1, lines: [{ part: 0, points: [0, 0, 1, 1] }] }),
+        paints: () => ({ strokeUnit: 1, shapes: [{ t: 0, paint: (...args: unknown[]) => void ramps.push(args[3]) }] }),
+    })
+    const types: NodeLookup = (t) => (t === 'ramp-spy' ? rampSpy : lookup(t))
+
+    it.each([
+        ['ramp-colours', ['fillStart', 'fillMid', 'fillEnd']],
+        ['wave-colours', ['fillStart', 'fillEnd']],
+    ])('%s gives paint its fill ramp', (type, keys) => {
+        const tool = compileGraph(
+            {
+                nodes: [
+                    { id: 's', type: 'ramp-spy' },
+                    { id: 'c', type },
+                    { id: 'plot', type: 'plot' },
+                ],
+                wires: [
+                    { from: 's', to: 'c', input: 'shapes' },
+                    { from: 'c', to: 'plot', input: 'art' },
+                ],
+            },
+            types
+        )
+        const p = params(tool, { fillStart: '#102030', fillEnd: '#c0a080' })
+        ramps.length = 0
+        tool.color!(recorder().target, p, ctx, undefined)
+        expect(ramps).toHaveLength(1)
+        const ramp = ramps[0] as (t: number) => string
+        expect(typeof ramp).toBe('function')
+        const expected = colorRamp(
+            keys.map((k) => p[k]),
+            p.colorSpace
+        )
+        for (const t of [0, 0.5, 1]) expect(ramp(t)).toBe(expected(t))
     })
 })
 

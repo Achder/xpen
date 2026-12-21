@@ -21,17 +21,25 @@ export interface NodeInput<T extends SocketType = SocketType> {
 export type Draw = (target: VectorTarget) => void
 export type NodeOptions = Record<string, { value: string; label: string; defaultPen?: number }[]>
 
-/** `shapes` in line art: numbered shapes (rings, copies), back to front; the lines of shape i have `part: i`. */
+/**
+ * `shapes` in line art: numbered shapes (rings, copies), back to front. The lines carry their part: the number that
+ * pens and colours go by. With no `shape` on the lines, the part is also the shape: the lines of shape i have `part: i`.
+ */
 export interface ShapeLines {
-    /** The number of shapes, also those that draw nothing or are fully hidden. */
+    /** The number of parts (the numbers that pens and colours go by), also those that draw nothing. */
     count: number
-    /** What plots, in drawing order. Read only: it can be a getter. */
-    readonly lines: { part: number; points: number[] }[]
+    /**
+     * What plots, in drawing order. Read only: it can be a getter. `shape`: the shape that the line belongs to for
+     * hiding, back to front, and the index of `fills`; absent: its part.
+     */
+    readonly lines: { part: number; points: number[]; shape?: number }[]
+    /** Present when lines carry `shape`: the number of shapes that hide, also those with no lines. */
+    shapeCount?: number
     /** True while a shape still hides what is behind it (the source fills its shapes; Hidden Lines has not run). */
     hides: boolean
     /** The pen of each part (Spread Pens); absent: pen 1. */
     pens?: number[]
-    /** The outlines that shape i hides with (nonzero rule), index = part. Absent: the lines of the shape. */
+    /** The outlines that shape i hides with (nonzero rule), index = shape. Absent: the lines of the shape. */
     fills?: number[][][]
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean
@@ -54,7 +62,13 @@ export interface StrokeStyle {
 export interface ShapePaints {
     /** The stroke width in mm that the stroke width value 1 stands for. */
     strokeUnit: number
-    shapes: { t: number; paint(target: VectorTarget, fill: FillStyle, stroke: StrokeStyle): void }[]
+    shapes: {
+        t: number
+        /** How far the shape is from the viewer (larger = nearer), for a colour node that fades far shapes. */
+        depth?: number
+        /** `ramp`: the fill ramp of the colour node, for a shape that paints more than one fill colour. */
+        paint(target: VectorTarget, fill: FillStyle, stroke: StrokeStyle, ramp?: (t: number) => string): void
+    }[]
 }
 /** What a wire of each socket type carries in line art and in colour mode. */
 export interface LineValues {
