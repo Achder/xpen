@@ -3,6 +3,7 @@ import { getNodeType } from './graph/nodes'
 import { ringsChain, type SplitStep } from './graph/splits'
 import type { SpecOverride, Template } from './graph/types'
 import { defaultParams } from './params'
+import { squaddleSheet } from './squaddle/squaddle'
 import { swirlySheet } from './swirly/swirly'
 
 /**
@@ -87,7 +88,7 @@ export function splitTemplate(id: string, name: string, chain: readonly SplitSte
 export const templates: Template[] = [
     coreTemplate('grid', 'Grid', 'grid', true),
     splitTemplate('swirly', 'Swirly', ringsChain('swirly-rings'), swirlySheet),
-    coreTemplate('squaddle', 'Squaddle', 'squaddle', true),
+    splitTemplate('squaddle', 'Squaddle', ringsChain('squaddle-shapes'), squaddleSheet),
     coreTemplate('wordy', 'Wordy', 'wordy', true),
     coreTemplate('text', 'Text', 'text', false),
     coreTemplate('waves', 'Waves', 'waves', true),

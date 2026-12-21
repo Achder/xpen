@@ -22,7 +22,10 @@ export function ringsChain(sourceType: string): readonly SplitStep[] {
 }
 
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
-export const coreSplits = new Map<string, readonly SplitStep[]>([['swirly', ringsChain('swirly-rings')]])
+export const coreSplits = new Map<string, readonly SplitStep[]>([
+    ['swirly', ringsChain('swirly-rings')],
+    ['squaddle', ringsChain('squaddle-shapes')],
+])
 
 /** The room between two nodes of a chain. */
 const STEP_X = 220

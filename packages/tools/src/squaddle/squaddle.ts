@@ -1,12 +1,10 @@
-import type { Geometry } from '@xpen/vector/geometry'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type ParamValues } from '../define'
-import { occludeGeometry, packParts, unpackParts, type PackedParts } from '../occlude'
-import { spreadPens } from '../pens'
+import { colorParams } from '../color/mix'
+import { penListParam } from '../border'
+import type { ParamValues } from '../define'
 import { isDraft } from '../draft'
 import { ellipseOutline } from '../ellipse'
 import { stump } from '../form'
+import { defineNode } from '../graph/types'
 
 const shape = 'Shape'
 const motion = 'Motion'
@@ -15,7 +13,8 @@ const fill = 'Fill'
 const stroke = 'Stroke'
 const background = 'Background'
 
-const params = {
+/** The params of the Squaddle tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const squaddleSheet = {
     shapes: {
         kind: 'number',
         label: 'Shapes',
@@ -303,10 +302,26 @@ const params = {
     pens: penListParam('The pens, spread evenly along the path of rings.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the shapes: the shape keys of the sheet, with the same specs. */
+const shapeParams = {
+    shapes: squaddleSheet.shapes,
+    rotation: squaddleSheet.rotation,
+    fill: squaddleSheet.fill,
+    xStride: squaddleSheet.xStride,
+    yStride: squaddleSheet.yStride,
+    xAmplitude: squaddleSheet.xAmplitude,
+    yAmplitude: squaddleSheet.yAmplitude,
+    xWobbleFreq: squaddleSheet.xWobbleFreq,
+    yWobbleFreq: squaddleSheet.yWobbleFreq,
+    xWobblePhase: squaddleSheet.xWobblePhase,
+    yWobblePhase: squaddleSheet.yWobblePhase,
+    radiusX: squaddleSheet.radiusX,
+    radiusY: squaddleSheet.radiusY,
+    radiusWobble: squaddleSheet.radiusWobble,
+    radiusFreq: squaddleSheet.radiusFreq,
+}
 
-/** The visible lines with Fill on. */
-type Data = { lines: PackedParts; count: number } | null
+type P = ParamValues<typeof shapeParams>
 
 interface Ellipse {
     t: number
@@ -363,64 +378,25 @@ function outlines(p: P, size: { w: number; h: number }, draft = false): number[]
     return out
 }
 
-export const squaddleTool = defineTool<typeof params, Data>({
-    id: 'squaddle',
-    name: 'Squaddle',
-    params,
-    // Fill removes hidden lines, which takes up to about a second, so it runs off the main thread.
-    worker: true,
-    prepareDeps: [
-        'shapes',
-        'rotation',
-        'xStride',
-        'yStride',
-        'xAmplitude',
-        'yAmplitude',
-        'xWobbleFreq',
-        'yWobbleFreq',
-        'xWobblePhase',
-        'yWobblePhase',
-        'radiusX',
-        'radiusY',
-        'radiusWobble',
-        'radiusFreq',
-        'fill',
-    ],
-    prepareUsesFrame: true,
-
-    prepare(p, { frame }) {
-        if (!p.fill) return null
-        const rings = outlines(p, frame, isDraft())
-        // the pen holds the ring index until `lineArt` picks the pens
-        const shapes = rings.map((ring, i) => ({ lines: [ring], pen: i }))
-        return { lines: packParts(occludeGeometry(shapes, frame)), count: rings.length }
+/** The rings of the Squaddle tool as shapes, back to front; with Fill on, each ring hides what is behind it. */
+export const squaddleShapesNode = defineNode({
+    type: 'squaddle-shapes',
+    name: 'Squaddle Shapes',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: shapeParams,
+    lineArt(p, ctx) {
+        // only Fill removes hidden lines, the step that a draft makes faster
+        const rings = outlines(p, ctx.frame, p.fill && isDraft())
+        return { count: rings.length, lines: rings.map((points, part) => ({ part, points })), hides: p.fill }
     },
-
-    color(target, p, { frame }) {
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], p.colorSpace)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
-
-        for (const e of ellipses(p, frame)) {
-            target.ellipse(e.cx, e.cy, e.rx, e.ry, e.rotation, {
-                fill: fillRamp(e.t),
-                fillOpacity: p.fillAlpha,
-                stroke: strokeRamp(e.t),
-                strokeOpacity: p.strokeAlpha,
-                strokeWidth,
-            })
-        }
-    },
-
-    lineArt(p, { frame }, data) {
-        const rings = data ? null : outlines(p, frame)
-        const n = data ? data.count : rings!.length
-        const pens = isMulti(p) ? spreadPens(p.pens, n) : new Array<number>(n).fill(1)
-        if (data) return unpackParts(data.lines, pens)
-        return rings!.map((points, i): Geometry[number] => ({ pen: pens[i], points }))
-    },
+    // every ellipse, also the two ends with radius 0 that `outlines` drops
+    paints: (p, ctx) => ({
+        strokeUnit: ctx.frame.w / 100,
+        shapes: Array.from(ellipses(p, ctx.frame), ({ t, cx, cy, rx, ry, rotation }) => ({
+            t,
+            paint: (target, fill, stroke) => target.ellipse(cx, cy, rx, ry, rotation, { ...fill, ...stroke }),
+        })),
+    }),
 })

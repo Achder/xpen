@@ -2,8 +2,10 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
-import { tools } from '../registry'
-import { squaddleTool } from './squaddle'
+import { getNodeType } from '../graph/nodes'
+import { ringsChain } from '../graph/splits'
+import { squaddleTool, tools } from '../registry'
+import { squaddleShapesNode, squaddleSheet } from './squaddle'
 
 type Params = Parameters<typeof squaddleTool.lineArt>[0]
 
@@ -13,6 +15,9 @@ function defaults(over: Partial<Params> = {}): Params {
 }
 
 const frame = { w: 100, h: 150 }
+
+/** The prepared data of the Hidden Lines node of the Squaddle template. */
+const hidden = (data: unknown) => (data as Record<string, unknown>)['core-hidden']
 
 describe('squaddleTool', () => {
     it('is registered right after swirly', () => {
@@ -64,8 +69,8 @@ describe('squaddleTool', () => {
         expect(ellipses[0].args.slice(2, 4)).toEqual([0, 0])
         ;[50, 75, 20, 30, 0].forEach((v, i) => expect(ellipses[2].args[i] as number).toBeCloseTo(v, 9))
 
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], 'hwb')
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], 'hwb')
+        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd] as string[], 'hwb')
+        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd] as string[], 'hwb')
         expect(ellipses[0].style).toEqual({
             fill: fillRamp(0),
             fillOpacity: 1,
@@ -99,7 +104,7 @@ describe('squaddleTool', () => {
         const plain = squaddleTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) * 0.8)
-        expect(await squaddleTool.prepare!(defaults({ fill: false }), { frame })).toBeNull()
+        expect(hidden(await squaddleTool.prepare!(defaults({ fill: false }), { frame }))).toBeNull()
     })
 
     it('multi pens: the first half of the rings is pen 2, the second half pen 5', async () => {
@@ -111,5 +116,64 @@ describe('squaddleTool', () => {
             expect(pens).toEqual(fill ? [...pens].sort().reverse() : [...pens].sort())
             expect(new Set(pens)).toEqual(new Set([2, 5]))
         }
+    })
+})
+
+describe('squaddleShapesNode and squaddleSheet', () => {
+    const shapeKeys = [
+        'shapes',
+        'rotation',
+        'fill',
+        'xStride',
+        'yStride',
+        'xAmplitude',
+        'yAmplitude',
+        'xWobbleFreq',
+        'yWobbleFreq',
+        'xWobblePhase',
+        'yWobblePhase',
+        'radiusX',
+        'radiusY',
+        'radiusWobble',
+        'radiusFreq',
+    ]
+
+    it('the shapes node has the 15 shape keys of the sheet, with the same spec objects', () => {
+        expect(Object.keys(squaddleShapesNode.params)).toEqual(shapeKeys)
+        for (const key of shapeKeys) {
+            expect(squaddleShapesNode.params[key as keyof typeof squaddleShapesNode.params]).toBe(
+                squaddleSheet[key as keyof typeof squaddleSheet]
+            )
+        }
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
+        const fields = [
+            'kind',
+            'label',
+            'section',
+            'min',
+            'max',
+            'step',
+            'only',
+            'unit',
+            'control',
+            'visual',
+            'tint',
+            'options',
+        ] as const
+        type Specs = Record<string, Record<string, unknown>>
+        const shared = ringsChain('squaddle-shapes')
+            .slice(1)
+            .map((step) => getNodeType(step.type)!.params as unknown as Specs)
+        let checked = 0
+        for (const [key, spec] of Object.entries(squaddleSheet as unknown as Specs)) {
+            if (shapeKeys.includes(key)) continue
+            const own = shared.find((params) => Object.hasOwn(params, key))
+            expect(own, key).toBeDefined()
+            for (const field of fields) expect(own![key][field], `${key}.${field}`).toEqual(spec[field])
+            checked++
+        }
+        expect(checked).toBe(14)
     })
 })

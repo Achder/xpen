@@ -12,7 +12,7 @@ import { rampColoursNode } from '../nodes/ramp-colours'
 import { spreadPensNode } from '../nodes/spread-pens'
 import { positionNode } from '../placement'
 import { ribbonTool } from '../ribbon/ribbon'
-import { squaddleTool } from '../squaddle/squaddle'
+import { squaddleShapesNode } from '../squaddle/squaddle'
 import { swirlyRingsNode } from '../swirly/swirly'
 import { textTool } from '../text/text'
 import { twistTool } from '../twist/twist'
@@ -38,7 +38,6 @@ export const mergeNode = defineNode({
 /** The studio tools as source nodes: the node type is the tool id. */
 const coreNodes = [
     gridTool,
-    squaddleTool,
     wordyTool,
     textTool,
     wavesTool,
@@ -65,6 +64,7 @@ export const nodeTypes = new Map<string, NodeType<any, any, any, any>>(
         backgroundNode,
         ...coreNodes,
         swirlyRingsNode,
+        squaddleShapesNode,
     ].map((t): [string, NodeType<any, any, any, any>] => [t.type, t])
 )
 
