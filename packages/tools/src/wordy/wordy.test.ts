@@ -135,7 +135,7 @@ describe('wordyTool', () => {
             const plain = wordyTool.lineArt(p, { frame }, null)
             const lines = hidden(data) as { lines: PackedParts; count: number }
             // shapes + 1 copies
-            expect(lines.count).toBe(p.shapes + 1)
+            expect(lines.count).toBe((p.shapes as number) + 1)
             expect(unpackPieces(lines.lines).map((l) => l.points)).toEqual(plain.map((l) => l.points))
             expect(wordyTool.lineArt(p, { frame }, data)).toEqual(plain)
         }

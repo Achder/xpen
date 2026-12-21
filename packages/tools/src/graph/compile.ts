@@ -188,8 +188,8 @@ export function compileGraph(
     const upstream = new Map(heavy.map((id) => [id, upstreamOf(id)]))
 
     /** The params of the nodes that change the frame on the way of a node to the output (through `parent`). */
-    const frameDeps = (id: string): string[] => {
-        const deps: string[] = []
+    const frameDeps = (id: string) => {
+        const deps: (string | undefined)[] = []
         for (let at = parent.get(id); at !== undefined; at = parent.get(at)) {
             deps.push(...(node(at).inputFrameDeps ?? []).map((k: string) => depKey(at!, k)))
         }
