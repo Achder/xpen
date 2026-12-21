@@ -1,7 +1,7 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
 import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { defineTool, type ParamValue, type ParamValues } from '../define'
+import type { ParamValue, ParamValues } from '../define'
+import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
 import {
     add,
     cross,
@@ -16,7 +16,8 @@ import {
     type Vec3,
 } from '../mesh3d'
 import { isMulti } from '../border'
-import { joinByPen, occludeGeometry, packParts, unpackParts, type PackedParts } from '../occlude'
+import { kindPensNode } from '../nodes/kind-pens'
+import { shapeGeometry } from '../nodes/ramp-colours'
 
 const shape = 'Shape'
 const tube = 'Tube'
@@ -41,7 +42,8 @@ const LINES = [
 const isTorus = (p: Record<string, ParamValue>) => p.curve === 'torus'
 const isLissajous = (p: Record<string, ParamValue>) => p.curve === 'lissajous'
 
-const params = {
+/** The params of the Knot tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const knotSheet = {
     curve: {
         kind: 'select',
         label: 'Curve',
@@ -446,9 +448,37 @@ const params = {
     ...colorParams('oklch'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the tube: the shape, tube and view keys of the sheet and the light, with the same specs. */
+const tubeParams = {
+    curve: knotSheet.curve,
+    p: knotSheet.p,
+    q: knotSheet.q,
+    minor: knotSheet.minor,
+    freqA: knotSheet.freqA,
+    freqB: knotSheet.freqB,
+    freqC: knotSheet.freqC,
+    phase: knotSheet.phase,
+    fill: knotSheet.fill,
+    tubeRadius: knotSheet.tubeRadius,
+    rings: knotSheet.rings,
+    sides: knotSheet.sides,
+    lines: knotSheet.lines,
+    gridStep: knotSheet.gridStep,
+    twist: knotSheet.twist,
+    bulge: knotSheet.bulge,
+    bulgeWaves: knotSheet.bulgeWaves,
+    yaw: knotSheet.yaw,
+    pitch: knotSheet.pitch,
+    roll: knotSheet.roll,
+    perspective: knotSheet.perspective,
+    scale: knotSheet.scale,
+    lightYaw: knotSheet.lightYaw,
+    lightPitch: knotSheet.lightPitch,
+}
 
-/** The visible faces, far → near, and the line art. */
+type P = ParamValues<typeof tubeParams>
+
+/** The faces that face the viewer, far → near, with the edges each one draws and the face that owns each edge. */
 interface Data {
     /** Per face 10 numbers: the closed outline in frame mm. */
     pts: Float64Array
@@ -457,10 +487,13 @@ interface Data {
     depth: Float64Array
     /** Per face: bit 1 draws the ring edge p0 → p1, bit 2 the lengthwise edge p1 → p2. */
     edges: Uint8Array
-    /** The visible pieces, unjoined; each is a ring edge (part 0) or a lengthwise edge (part 1). */
-    lines: PackedParts
+    /** Per face: the face that its ring edge belongs to for hiding, the nearer of the two faces that share it. */
+    ringOwner: Int32Array
+    /** Per face: the face that its lengthwise edge belongs to for hiding. */
+    lengthOwner: Int32Array
 }
 
+/** Params that change the faces. */
 const GEOMETRY = [
     'curve',
     'p',
@@ -470,7 +503,6 @@ const GEOMETRY = [
     'freqB',
     'freqC',
     'phase',
-    'fill',
     'tubeRadius',
     'rings',
     'sides',
@@ -559,8 +591,8 @@ function twistedTube(path: readonly Vec3[], radius: (i: number) => number, sides
     return out
 }
 
-/** The faces that face the viewer, far → near, with the edges each one draws, and the line art. */
-export function knotData(p: P, frame: Size): Data {
+/** The faces that face the viewer, far → near, with the edges each one draws and their owners. */
+function knotFaces(p: P, frame: Size): Data {
     const sides = Math.max(3, Math.round(p.sides))
     const twist = Math.round(p.twist)
     const waves = Math.max(1, Math.round(p.bulgeWaves))
@@ -595,10 +627,11 @@ export function knotData(p: P, frame: Size): Data {
     const normals = new Float64Array(n * 3)
     const depth = new Float64Array(n)
     const edges = new Uint8Array(n)
+    const ringOwner = new Int32Array(n)
+    const lengthOwner = new Int32Array(n)
     // where each quad is in `faces` (far → near); -1 for culled quads
     const faceOf = new Int32Array(quads.length).fill(-1)
     faces.forEach((f, i) => (faceOf[f.index] = i))
-    const shapes = faces.map((f) => ({ lines: [] as number[][], pens: [] as number[], fill: [f.pts] }))
     faces.forEach((f, i) => {
         pts.set(f.pts, i * 10)
         normals.set(f.normal, i * 3)
@@ -610,22 +643,50 @@ export function knotData(p: P, frame: Size): Data {
         edges[i] = e
         // A shared edge goes to the nearer of its two faces: occlude fills a face only after testing its own lines,
         // so the farther face can not hide the edge, and the fills tile without cracks for hidden lines to leak.
-        if (e & 1) {
-            const shape = shapes[Math.max(i, faceOf[ringNeighbour[f.index]])]
-            shape.lines.push(f.pts.slice(0, 4))
-            shape.pens.push(0)
-        }
-        if (e & 2) {
-            const shape = shapes[Math.max(i, faceOf[sideNeighbour[f.index]])]
-            shape.lines.push(f.pts.slice(2, 6))
-            shape.pens.push(1)
-        }
+        if (e & 1) ringOwner[i] = Math.max(i, faceOf[ringNeighbour[f.index]])
+        if (e & 2) lengthOwner[i] = Math.max(i, faceOf[sideNeighbour[f.index]])
     })
+    return { pts, normals, depth, edges, ringOwner, lengthOwner }
+}
 
-    const visible = p.fill
-        ? occludeGeometry(shapes, frame)
-        : shapes.flatMap((s) => s.lines.map((points, i) => ({ pen: s.pens[i], points })))
-    return { pts, normals, depth, edges, lines: packParts(visible) }
+/**
+ * The edges of the faces as lines, grouped by the face that owns them, far → near; inside a face by the face they come
+ * from, far → near, the ring edge (part 0) before the lengthwise edge (part 1).
+ */
+function edgeLines({ pts, edges, ringOwner, lengthOwner }: Data): ShapeLines['lines'] {
+    const n = edges.length
+    // where the lines of each owner start: a counting sort keeps the order of the faces inside an owner
+    const start = new Int32Array(n + 1)
+    for (let i = 0; i < n; i++) {
+        if (edges[i] & 1) start[ringOwner[i] + 1]++
+        if (edges[i] & 2) start[lengthOwner[i] + 1]++
+    }
+    for (let s = 0; s < n; s++) start[s + 1] += start[s]
+    const lines: ShapeLines['lines'][number][] = new Array(start[n])
+    for (let i = 0; i < n; i++) {
+        const o = i * 10
+        if (edges[i] & 1) {
+            const shape = ringOwner[i]
+            lines[start[shape]++] = { part: 0, shape, points: [pts[o], pts[o + 1], pts[o + 2], pts[o + 3]] }
+        }
+        if (edges[i] & 2) {
+            const shape = lengthOwner[i]
+            lines[start[shape]++] = { part: 1, shape, points: [pts[o + 2], pts[o + 3], pts[o + 4], pts[o + 5]] }
+        }
+    }
+    return lines
+}
+
+/** The outline of each face, the shape that hides with it. */
+function faceFills(pts: Float64Array): number[][][] {
+    const n = pts.length / 10
+    const fills: number[][][] = new Array(n)
+    for (let i = 0; i < n; i++) {
+        const outline: number[] = new Array(10)
+        for (let k = 0; k < 10; k++) outline[k] = pts[i * 10 + k]
+        fills[i] = [outline]
+    }
+    return fills
 }
 
 /** `a` mixed toward `b` by `t` in sRGB; both `#rrggbb`. */
@@ -644,10 +705,14 @@ function mixHex(a: string, b: string, t: number): string {
     return out
 }
 
-export const knotTool = defineTool<typeof params, Data>({
-    id: 'knot',
-    name: 'Knot',
-    params,
+/** The tube around the knot as faces that hide each other; its edges are ring (part 0) and lengthwise (part 1) lines. */
+export const knotTubeNode = defineNode({
+    type: 'knot-tube',
+    name: 'Knot Tube',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: tubeParams,
     // Drag turns the view: a full frame width is one turn.
     canvas: (_p, frame) => [
         {
@@ -659,56 +724,122 @@ export const knotTool = defineTool<typeof params, Data>({
         { kind: 'rotate', label: 'Roll', key: 'roll', sign: -1, wrap: true },
         { kind: 'scale', label: 'Knot scale', key: 'scale' },
     ],
-    // hidden-line removal over a few thousand faces takes a moment, so it runs off the main thread
+    // Hidden Lines over a few thousand faces takes a moment, and the tool runs off the main thread only when every
+    // heavy node does.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare: (p, { frame }) => knotData(p, frame),
+    prepare: (p, { frame }): Data => knotFaces(p, frame),
 
-    color(target, p, { frame }, data) {
-        const { pts, normals, depth, edges } = data ?? knotData(p, frame)
+    // Each face is a shape; an edge belongs to the nearer of its two faces, and its pen goes by its kind. Built at the
+    // first read: with Fill off Hidden Lines' prepare reads none.
+    lineArt(p, _ctx, _inputs, data) {
+        let lines: ShapeLines['lines'] | undefined
+        return {
+            count: 2,
+            shapeCount: data.depth.length,
+            get lines() {
+                return (lines ??= edgeLines(data))
+            },
+            hides: p.fill,
+            fills: p.fill ? faceFills(data.pts) : undefined,
+            prepared: true,
+        }
+    },
+
+    // each face, far → near, lit by the light: its fill with a hairline that hides the seams, then its own edges
+    paints(p, ctx, _inputs, data) {
+        const { pts, normals, depth, edges } = data
+        const shapes: ShapePaints['shapes'] = new Array(depth.length)
+        for (let i = 0; i < depth.length; i++) {
+            const normal: Vec3 = [normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]]
+            shapes[i] = {
+                t: lambert(normal, p.lightYaw, p.lightPitch),
+                depth: depth[i],
+                paint(target, fill, stroke) {
+                    const o = i * 10
+                    // a hairline in the fill color hides the seams between neighbouring faces
+                    target.path([pts.subarray(o, o + 10)], true, {
+                        fill: fill.fill,
+                        fillOpacity: fill.fillOpacity,
+                        stroke: fill.fill,
+                        strokeWidth: 0.12,
+                        strokeOpacity: 1,
+                    })
+                    if (!(stroke.strokeOpacity > 0 && stroke.strokeWidth > 0) || edges[i] === 0) return
+                    const lines: ArrayLike<number>[] = []
+                    if (edges[i] & 1) lines.push(pts.subarray(o, o + 4))
+                    if (edges[i] & 2) lines.push(pts.subarray(o + 2, o + 6))
+                    target.path(lines, false, stroke)
+                },
+            }
+        }
+        return { strokeUnit: ctx.frame.w / 100, shapes }
+    },
+})
+
+// The pens of the sheet without their rule: it reads `lines` of Knot Tube, so the sheet keeps it.
+const { visibleWhen: _ringRule, ...ringPen } = knotSheet.ringPen
+const { visibleWhen: _lengthRule, ...lengthPen } = knotSheet.lengthPen
+
+/** Gives the ring edges and the lengthwise edges a pen each. */
+export const knotPensNode = kindPensNode('knot-pens', 'Knot Pens', 'ringPen', 'lengthPen', {
+    first: ringPen,
+    second: lengthPen,
+})
+
+/** Draws the background, then paints the faces in a ramp of three colours over their light, far faces fading into it. */
+export const knotColoursNode = defineNode({
+    type: 'knot-colours',
+    name: 'Knot Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        shadow: knotSheet.shadow,
+        mid: knotSheet.mid,
+        highlight: knotSheet.highlight,
+        fog: knotSheet.fog,
+        strokeColor: knotSheet.strokeColor,
+        strokeAlpha: knotSheet.strokeAlpha,
+        strokeWidth: knotSheet.strokeWidth,
+        bgAngle: knotSheet.bgAngle,
+        bgStart: knotSheet.bgStart,
+        bgEnd: knotSheet.bgEnd,
+        colorSpace: knotSheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, { frame }, inputs) {
+        const v = inputs.shapes
         const shade = colorRamp([p.shadow, p.mid, p.highlight], p.colorSpace)
         const fogColor = colorRamp([p.bgStart], p.colorSpace)(0)
         const strokeColor = colorRamp([p.strokeColor], p.colorSpace)(0)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-        const drawStroke = p.strokeAlpha > 0 && strokeWidth > 0
+        const strokeWidth = p.strokeWidth * v.strokeUnit
 
         target.rect(0, 0, frame.w, frame.h, {
             fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
         })
 
+        // the fog goes over the shapes that have a depth; one with none is not faded
         let near = -Infinity
         let far = Infinity
-        for (const d of depth) {
-            near = Math.max(near, d)
-            far = Math.min(far, d)
+        for (const s of v.shapes) {
+            if (s.depth === undefined) continue
+            near = Math.max(near, s.depth)
+            far = Math.min(far, s.depth)
         }
         const range = near - far > 1e-9 ? near - far : 1
 
-        for (let i = 0; i < depth.length; i++) {
-            const o = i * 10
-            const outline = pts.subarray(o, o + 10)
-            const normal: Vec3 = [normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]]
-            const fog = p.fog * ((near - depth[i]) / range)
-            const fill = mixHex(shade(lambert(normal, p.lightYaw, p.lightPitch)), fogColor, fog)
-            // a hairline in the fill color hides the seams between neighbouring faces
-            target.path([outline], true, { fill, fillOpacity: 1, stroke: fill, strokeWidth: 0.12, strokeOpacity: 1 })
-            if (!drawStroke || edges[i] === 0) continue
-            const lines: ArrayLike<number>[] = []
-            if (edges[i] & 1) lines.push(pts.subarray(o, o + 4))
-            if (edges[i] & 2) lines.push(pts.subarray(o + 2, o + 6))
-            target.path(lines, false, {
-                stroke: mixHex(strokeColor, fogColor, fog),
-                strokeOpacity: p.strokeAlpha,
-                strokeWidth,
-            })
+        for (const s of v.shapes) {
+            const fog = s.depth === undefined ? 0 : p.fog * ((near - s.depth) / range)
+            const fill = mixHex(shade(s.t), fogColor, fog)
+            s.paint(
+                target,
+                { fill, fillOpacity: 1 },
+                { stroke: mixHex(strokeColor, fogColor, fog), strokeOpacity: p.strokeAlpha, strokeWidth },
+                shade
+            )
         }
-    },
-
-    lineArt(p, { frame }, data) {
-        // one pen in single mode, so ring and lengthwise edges still join
-        const pens = isMulti(p) ? [p.ringPen, p.lengthPen] : [1, 1]
-        return joinByPen(unpackParts((data ?? knotData(p, frame)).lines, pens), 0.25) satisfies Geometry
     },
 })

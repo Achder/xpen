@@ -71,6 +71,18 @@ export const orbChain: readonly SplitStep[] = [
     { suffix: 'bg', type: 'background', input: 'art' },
 ]
 
+/**
+ * Knot: tube → `hidden` (hidden-lines) → `pens` (knot-pens) → `join` (join-edges) → `colours` (knot-colours), which
+ * draws the background itself: its fog fades to the first background colour.
+ */
+export const knotChain: readonly SplitStep[] = [
+    { suffix: '', type: 'knot-tube', input: '' },
+    { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+    { suffix: 'pens', type: 'knot-pens', input: 'shapes' },
+    { suffix: 'join', type: 'join-edges', input: 'shapes' },
+    { suffix: 'colours', type: 'knot-colours', input: 'shapes' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -80,6 +92,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['displace', displaceChain],
     ['twist', twistChain],
     ['orb', orbChain],
+    ['knot', knotChain],
 ])
 
 /** The room between two nodes of a chain. */

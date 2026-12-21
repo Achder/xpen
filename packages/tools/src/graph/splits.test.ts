@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
+import { knotSheet } from '../knot/knot'
 import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
@@ -355,6 +356,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['displace', displaceSheet, []],
         ['twist', twistSheet, []],
         ['orb', orbSheet, []],
+        ['knot', knotSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -487,5 +489,34 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('orb')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3], penMode: 'multi' })
+    })
+
+    it('loads a Knot graph with grid lines, multi pens, changed values and two pins removed', () => {
+        const template = getTemplate('knot')!
+        const changed = { lines: 'grid', gridStep: 3, fill: false, rings: 120, ringPen: 2, lengthPen: 3, fog: 0.8 }
+        const core = { ...defaultParams(knotSheet), ...changed, bgStart: '#123456' }
+        const old = oldGraph('knot', core)
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.lines' && ref !== 'core.lengthPen')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ lines: 'grid', gridStep: 3, fill: false, rings: 120 })
+        expect(params('core-hidden')).toEqual({})
+        expect(params('core-pens')).toEqual({ ringPen: 2, lengthPen: 3 })
+        expect(params('core-join')).toEqual({})
+        expect(params('core-colours')).toMatchObject({ fog: 0.8, bgStart: '#123456' })
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.lines', 'core-pens.lengthPen']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('knot')
+        expect(valuesOf(g)).toEqual({
+            ...valuesOf(template.graph),
+            ...changed,
+            bgStart: '#123456',
+            penMode: 'multi',
+        })
     })
 })
