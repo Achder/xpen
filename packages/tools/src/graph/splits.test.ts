@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
+import { displaceSheet } from '../displace/displace'
 import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
@@ -349,6 +350,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['squaddle', squaddleSheet, ['fillAlphaScale', 'strokeAlphaScale']],
         ['wordy', wordySheet, []],
         ['waves', wavesSheet, []],
+        ['displace', displaceSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -356,6 +358,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         'core-hidden',
         'core-pens',
         'core-connect',
+        'core-join',
         'core-colours',
         'core-bg',
     ])
@@ -409,6 +412,28 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         const unpinned = ['core-connect.connect', 'core.rows']
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('waves')
+        expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3] })
+    })
+
+    it('loads a Displace graph with Flat Lines off, changed values and two pins removed', () => {
+        const template = getTemplate('displace')!
+        const changed = { flat: false, rows: 33, style: 'billow', strokeStart: '#123456', background: '#123456' }
+        const core = { ...defaultParams(displaceSheet), ...changed, pens: [2, 3] }
+        const old = oldGraph('displace', core)
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.flat' && ref !== 'core.background')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ flat: false, rows: 33, style: 'billow' })
+        expect(params('core-fill')).toEqual({})
+        expect(params('core-join')).toEqual({})
+        expect(params('core-pens')).toEqual({ pens: [2, 3] })
+        expect(params('core-colours').strokeStart).toBe('#123456')
+        expect(params('core-bg')).toEqual({ background: '#123456' })
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.flat', 'core-bg.background']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('displace')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3] })
     })
 })

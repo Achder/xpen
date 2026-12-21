@@ -1,6 +1,7 @@
 import type { ParamSchema } from './define'
+import { displaceSheet } from './displace/displace'
 import { getNodeType } from './graph/nodes'
-import { ringsChain, wavesChain, type SplitStep } from './graph/splits'
+import { displaceChain, ringsChain, wavesChain, type SplitStep } from './graph/splits'
 import type { SpecOverride, Template } from './graph/types'
 import { defaultParams } from './params'
 import { squaddleSheet } from './squaddle/squaddle'
@@ -99,7 +100,7 @@ export const templates: Template[] = [
     coreTemplate('text', 'Text', 'text', false),
     splitTemplate('waves', 'Waves', wavesChain, wavesSheet),
     coreTemplate('knot', 'Knot', 'knot', true),
-    coreTemplate('displace', 'Displace', 'displace', true),
+    splitTemplate('displace', 'Displace', displaceChain, displaceSheet),
     coreTemplate('city', 'City', 'city', false),
     coreTemplate('fabric', 'Fabric', 'fabric', true),
     coreTemplate('orb', 'Orb', 'orb', true),

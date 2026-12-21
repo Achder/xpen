@@ -35,12 +35,27 @@ export const wavesChain: readonly SplitStep[] = [
     { suffix: 'bg', type: 'background', input: 'art' },
 ]
 
+/**
+ * Displace: rows → `fill` (fill-below) → `hidden` (hidden-lines) → `pens` (spread-pens) → `join` (join-lines) →
+ * `colours` (displace-colours) → `bg` (plain-background).
+ */
+export const displaceChain: readonly SplitStep[] = [
+    { suffix: '', type: 'displaced-rows', input: '' },
+    { suffix: 'fill', type: 'fill-below', input: 'shapes' },
+    { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+    { suffix: 'pens', type: 'spread-pens', input: 'shapes' },
+    { suffix: 'join', type: 'join-lines', input: 'shapes' },
+    { suffix: 'colours', type: 'displace-colours', input: 'shapes' },
+    { suffix: 'bg', type: 'plain-background', input: 'art' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
     ['squaddle', ringsChain('squaddle-shapes')],
     ['wordy', ringsChain('wordy-copies')],
     ['waves', wavesChain],
+    ['displace', displaceChain],
 ])
 
 /** The room between two nodes of a chain. */

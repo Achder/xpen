@@ -3,7 +3,7 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
 import type { ParamValue } from '../define'
-import { displaceTool } from '../displace/displace'
+import { displaceSheet } from '../displace/displace'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
 import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
@@ -282,7 +282,7 @@ describe('plain background', () => {
     })
 
     it('has the background colour of Displace', () => {
-        expect(plainBackgroundNode.params).toEqual({ background: displaceTool.params.background })
+        expect(plainBackgroundNode.params).toEqual({ background: displaceSheet.background })
     })
 })
 
