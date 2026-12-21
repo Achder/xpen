@@ -96,8 +96,9 @@ export function compileGraph(
         if (!byNode) locals.set(P, (byNode = new Map()))
         let values = byNode.get(id)
         if (!values) {
-            values = {}
-            for (const [key, flat] of flatKeys.get(id)!) values[key] = P[flat]
+            // fromEntries, not one store per key: in V8 an object that gets more than about 16 keys by keyed stores
+            // turns into a slow dictionary, and a source reads its values in its inner loops
+            values = Object.fromEntries([...flatKeys.get(id)!].map(([key, flat]) => [key, P[flat]]))
             values.penMode = (penModeKey === undefined ? undefined : P[penModeKey]) as ParamValue
             byNode.set(id, values)
         }

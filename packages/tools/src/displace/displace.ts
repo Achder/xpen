@@ -3,7 +3,7 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
-import { defineNode } from '../graph/types'
+import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
@@ -322,11 +322,23 @@ export const displacedRowsNode = defineNode({
     },
 
     // the lines are the pieces of each row, but a row hides with the full row: also a row with no pieces;
-    // with Fill off nothing hides, so no outlines (this line art runs on every draw then)
+    // with Fill off nothing hides, so no outlines (this line art runs on every draw then); the pieces are unpacked at
+    // the first read: when nothing hides, Hidden Lines' prepare reads no lines
     lineArt(p, _ctx, _inputs, data) {
-        const lines = unpackLines(data.pieces).map((l, i) => ({ part: data.pieceRow[i], points: l.points }))
+        let lines: ShapeLines['lines'] | undefined
         const fills = p.fill ? unpackLines(data.rows).map((r) => [r.points]) : undefined
-        return { count: data.rows.ends.length, lines, hides: p.fill, fills, prepared: true }
+        return {
+            count: data.rows.ends.length,
+            get lines() {
+                return (lines ??= unpackLines(data.pieces).map((l, i) => ({
+                    part: data.pieceRow[i],
+                    points: l.points,
+                })))
+            },
+            hides: p.fill,
+            fills,
+            prepared: true,
+        }
     },
 
     // paints the prepared rows, so a draft's color frame is coarse too and no noise runs here

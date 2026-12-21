@@ -3,7 +3,7 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
-import { defineNode } from '../graph/types'
+import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
@@ -616,9 +616,17 @@ export const waveRowsNode = defineNode({
         return { rows: packLines(rows.map((r) => r.points)), t: Float64Array.from(rows, (r) => r.t) }
     },
 
+    // the rows are unpacked at the first read: when nothing hides, Hidden Lines' prepare reads no lines
     lineArt(p, _ctx, _inputs, data) {
-        const lines = unpackLines(data.rows).map(({ points }, part) => ({ part, points }))
-        return { count: data.rows.ends.length, lines, hides: p.fill, prepared: true }
+        let lines: ShapeLines['lines'] | undefined
+        return {
+            count: data.rows.ends.length,
+            get lines() {
+                return (lines ??= unpackLines(data.rows).map(({ points }, part) => ({ part, points })))
+            },
+            hides: p.fill,
+            prepared: true,
+        }
     },
 
     // paints the prepared rows, so a draft's color frame is coarse too and no noise runs here

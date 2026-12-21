@@ -3,16 +3,17 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
 import type { ParamValue } from '../define'
-import { displaceSheet } from '../displace/displace'
+import { displacedRowsNode, displaceSheet } from '../displace/displace'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
-import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
-import { joinByPen, occludeGeometry, packParts } from '../occlude'
+import { defineNode, type AnyNodeType, type NodeLookup, type ShapeLines } from '../graph/types'
+import { joinByPen, occludeGeometry, packLines, packParts } from '../occlude'
 import { defaultParams } from '../params'
 import { edgesBelow } from '../rows'
-import { wavesSheet } from '../waves/waves'
+import { waveRowsNode, wavesSheet } from '../waves/waves'
 import { connectRowsNode } from './connect-rows'
 import { fillBelowNode } from './fill-below'
+import { hiddenLinesNode } from './hidden-lines'
 import { joinLinesNode } from './join-lines'
 import { plainBackgroundNode } from './plain-background'
 import { shapeGeometry } from './ramp-colours'
@@ -363,4 +364,38 @@ describe('the row nodes in odd graphs', () => {
         const rows = run(['test-rows', 'fill-below', 'hidden-lines', 'join-lines', 'ramp-colours', 'plain-background'])
         expect(rows.calls).toHaveLength(3)
     })
+})
+
+describe('the prepared row sources', () => {
+    /** The rows above packed, with a count of the reads of the packed points. */
+    function counted() {
+        const packed = packLines(ROWS)
+        const read = { count: 0 }
+        return {
+            read,
+            rows: {
+                ends: packed.ends,
+                get points() {
+                    read.count++
+                    return packed.points
+                },
+            },
+        }
+    }
+    const sources: [string, AnyNodeType, (rows: unknown) => unknown][] = [
+        ['Wave Rows', waveRowsNode, (rows) => ({ rows, t: Float64Array.of(0, 1) })],
+        ['Displaced Rows', displacedRowsNode, (rows) => ({ rows, pieces: rows, pieceRow: Uint32Array.of(0, 1) })],
+    ]
+    it.each(sources)(
+        '%s unpacks its lines at the first read: with Fill off, Hidden Lines prepares none',
+        (_, node, data) => {
+            const { read, rows } = counted()
+            const v = node.lineArt({ fill: false }, ctx, {}, data(rows)) as ShapeLines
+            expect(hiddenLinesNode.prepare!({}, ctx, { shapes: v })).toBeNull()
+            expect(read.count).toBe(0)
+            expect(v.lines).toEqual(ROWS.map((points, part) => ({ part, points })))
+            expect(v.lines).toBe(v.lines)
+            expect(read.count).toBe(1)
+        }
+    )
 })

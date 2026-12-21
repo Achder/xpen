@@ -333,7 +333,10 @@ export function unpackLines({ points, ends }: PackedLines, pen = 1): Geometry {
     const out: Geometry = []
     let start = 0
     for (const end of ends) {
-        out.push({ pen, points: Array.from(points.subarray(start, end)) })
+        // a plain loop: `Array.from` of a typed array took about four times as long in V8, twice in WebKit
+        const line: number[] = []
+        for (let k = start; k < end; k++) line.push(points[k])
+        out.push({ pen, points: line })
         start = end
     }
     return out
