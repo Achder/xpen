@@ -187,18 +187,23 @@ export function compileGraph(
     }
     const upstream = new Map(heavy.map((id) => [id, upstreamOf(id)]))
 
+    /** The params of the nodes that change the frame on the way of a node to the output (through `parent`). */
+    const frameDeps = (id: string): string[] => {
+        const deps: string[] = []
+        for (let at = parent.get(id); at !== undefined; at = parent.get(at)) {
+            deps.push(...(node(at).inputFrameDeps ?? []).map((k: string) => depKey(at!, k)))
+        }
+        return deps
+    }
     const prepareDeps: string[] = []
     for (const id of heavy) {
         const t = node(id)
         const deps = (t.prepareDeps ?? []).map((k: string) => depKey(id, k))
-        // The frame of a heavy node depends on the params of the nodes that change the frame on its way to the output.
-        if (t.prepareUsesFrame) {
-            for (let at = parent.get(id); at !== undefined; at = parent.get(at)) {
-                deps.push(...(node(at).inputFrameDeps ?? []).map((k: string) => depKey(at!, k)))
-            }
-        }
-        // `prepare` reads the line art of its inputs: every param upstream that line art may read.
+        if (t.prepareUsesFrame) deps.push(...frameDeps(id))
+        // `prepare` reads the line art of its inputs: every param upstream that line art may read, and the frame of
+        // each node upstream, which the node that reached it first decides (that can be on another branch).
         for (const up of upstream.get(id)!) {
+            deps.push(...frameDeps(up))
             for (const [key, flat] of flatKeys.get(up)!) if (node(up).params[key].only !== 'color') deps.push(flat)
         }
         for (const k of deps) if (k !== undefined && !prepareDeps.includes(k)) prepareDeps.push(k)
@@ -339,7 +344,8 @@ export function compileGraph(
         ),
         worker: heavy.length > 0 && heavy.every((id) => node(id).worker === true),
         prepareDeps,
-        prepareUsesFrame: heavy.some((id) => node(id).prepareUsesFrame),
+        // the line art of the inputs of a heavy node depends on the frame
+        prepareUsesFrame: heavy.some((id) => node(id).prepareUsesFrame || upstream.get(id)!.length > 0),
         gpuPreview: sources.every((t) => t.gpuPreview === true) && !reached.some((t) => t.gpuPreview === false),
         // Only the node that feeds the output clips the art.
         clipRect: (P, frame) => {

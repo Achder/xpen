@@ -507,6 +507,44 @@ describe('compileGraph shapes', () => {
         expect([...tool.prepareDeps!].sort()).toEqual(['d2.n', 'n'])
     })
 
+    it('prepares again for a frame param on the way of a node upstream that another branch reached first', () => {
+        // the inset branch reaches `d` first: its inset decides the frame of the shapes `h` reads
+        const tool = compile(
+            graphOf(
+                [
+                    ['d', 'dots'],
+                    ['k1', 'ink'],
+                    ['i', 'inset'],
+                    ['h', 'hide'],
+                    ['k2', 'ink'],
+                    ['j', 'join'],
+                    ['o', 'out'],
+                ],
+                [
+                    ['d', 'k1', 'shapes'],
+                    ['k1', 'i', 'art'],
+                    ['i', 'j', 'back'],
+                    ['d', 'h', 'shapes'],
+                    ['h', 'k2', 'shapes'],
+                    ['k2', 'j', 'front'],
+                    ['j', 'o', 'art'],
+                ]
+            )
+        )
+        expect([...tool.prepareDeps!].sort()).toEqual(['inset', 'n'])
+    })
+
+    it('uses the frame for a heavy node with inputs, whatever its own flag says', () => {
+        const blind = defineNode({ ...testTypes('hide')!, type: 'blind', prepareUsesFrame: false })
+        const types: NodeLookup = (t) => (t === 'blind' ? blind : testTypes(t))
+        const { nodes, wires } = structureOf(chainOf(['d', 'dots'], ['b', 'hide'], ['k', 'ink']))
+        const tool = compileGraph(
+            { nodes: nodes.map((n) => (n.id === 'b' ? { ...n, type: 'blind' } : n)), wires },
+            types
+        )
+        expect(tool.prepareUsesFrame).toBe(true)
+    })
+
     it('prepares a heavy node after the heavy node upstream of it, with its data', async () => {
         const sync = compile(chainOf(['d', 'dots'], ['h1', 'hide'], ['h2', 'hide'], ['k', 'ink']))
         expect(sync.prepare!(d(sync), { frame })).toEqual({ h1: { seen: 3, w: 100 }, h2: { seen: 4, w: 100 } })
