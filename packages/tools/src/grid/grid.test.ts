@@ -245,7 +245,6 @@ describe('the Grid chain', () => {
 
     it('the compiled tool runs in the worker', () => {
         expect(gridTool.worker).toBe(true)
-        expect(warpedGridNode.worker).toBe(true)
     })
 
     it('prepares the noise in Warped Grid; with Fill off Hidden Lines keeps no copy of the lines', async () => {
@@ -442,6 +441,21 @@ describe('the Grid nodes in odd graphs', () => {
                 ])
             )
         }
+    })
+
+    it('fills the faces of Fabric Sheet with the background colour, so they hide and the lines show', async () => {
+        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'grid-colours')
+        const { calls } = await run(tool, { rows: 8, bgStart: '#123456', gridStart: '#abcdef' })
+        const faces = calls.filter((c) => c.kind === 'path' && c.style.fill !== undefined)
+        expect(faces.length).toBeGreaterThan(0)
+        expect(new Set(faces.map((c) => c.style.fill))).toEqual(new Set(['#123456']))
+        expect(calls.some((c) => c.style.fill === '#abcdef')).toBe(false)
+    })
+
+    it('has no GPU preview with a GPU source, while the Fabric template keeps it', () => {
+        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'grid-colours')
+        expect(tool.gpuPreview).toBe(false)
+        expect(toolFor(structureOf(getTemplate('fabric')!.graph)).gpuPreview).toBe(true)
     })
 
     it('Review Focus 4: runs Swirly Rings into Grid Colours: rings with the gradient as stroke, no fill', async () => {

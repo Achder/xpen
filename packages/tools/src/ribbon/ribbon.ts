@@ -1,4 +1,4 @@
-import { isMulti, penListParam } from '../border'
+import { penListParam } from '../border'
 import { polylineLength } from '@xpen/vector/geometry'
 import type { ParamValues } from '../define'
 import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
@@ -951,7 +951,10 @@ export const ribbonBandsNode = defineNode({
     },
 })
 
-/** Draws a plain background, then the lines of the shapes in one color, with no fill. */
+/**
+ * Draws a plain background, then the lines of the shapes in one color, with no fill. A source that ignores
+ * `fillOpacity` (Fabric Sheet) gets the background color, so its faces hide and the lines show.
+ */
 export const ribbonColoursNode = defineNode({
     type: 'ribbon-colours',
     name: 'Ribbon Colours',
@@ -968,6 +971,6 @@ export const ribbonColoursNode = defineNode({
         const v = inputs.shapes
         target.rect(0, 0, frame.w, frame.h, { fill: p.background })
         const stroke = { stroke: p.lineColor, strokeOpacity: 1, strokeWidth: p.strokeWidth * v.strokeUnit }
-        for (const s of v.shapes) s.paint(target, { fill: p.lineColor, fillOpacity: 0 }, stroke)
+        for (const s of v.shapes) s.paint(target, { fill: p.background, fillOpacity: 0 }, stroke)
     },
 })

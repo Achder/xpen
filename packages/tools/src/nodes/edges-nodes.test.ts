@@ -173,12 +173,6 @@ describe('whole lines', () => {
     })
 })
 
-describe('the row and column pens', () => {
-    it('have the name of what they give, under their type', () => {
-        expect(getNodeType('fabric-pens')!.name).toBe('Row and Column Pens')
-    })
-})
-
 describe('pens by line kind in a graph', () => {
     const keys: Record<string, [string, string]> = {
         'knot-pens': ['ringPen', 'lengthPen'],

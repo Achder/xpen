@@ -43,7 +43,10 @@ export interface ShapeLines {
     fills?: number[][][]
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean
-    /** True when the lines are whole lines that must stay as they are: a join node passes them. */
+    /**
+     * True when the lines are whole lines that Join Edges must leave as they are (Connect Rows still connects them when
+     * its switch is on). A source that sets it also sets `prepared`.
+     */
     whole?: boolean
     /**
      * True when the lines come from the prepared data of the source: they can be unpacked at the first read. A node

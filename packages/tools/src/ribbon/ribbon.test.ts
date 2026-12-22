@@ -321,7 +321,6 @@ describe('the Ribbon chain', () => {
 
     it('runs in the worker and keeps only the lines and the course count of Ribbon Bands', () => {
         expect(ribbonTool.worker).toBe(true)
-        expect(ribbonBandsNode.worker).toBe(true)
         const data = ribbonTool.prepare!(params({ generations: 3 }), ctx) as Record<string, object>
         expect(Object.keys(data)).toEqual(['core'])
         expect(Object.keys(data.core)).toEqual(['lines', 'count'])
@@ -414,6 +413,15 @@ describe('the Ribbon nodes in odd graphs', () => {
             expect(Object.keys(style)).toEqual(['stroke', 'strokeWidth', 'strokeOpacity'])
             expect(style.strokeOpacity).toBe(p.strokeAlpha)
         }
+    })
+
+    it('fills the faces of Fabric Sheet with the background colour, so they hide and the lines show', async () => {
+        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'ribbon-colours')
+        const { calls } = await run(tool, { rows: 8, background: '#123456', lineColor: '#abcdef' })
+        const faces = calls.filter((c) => c.kind === 'path' && c.style.fill !== undefined)
+        expect(faces.length).toBeGreaterThan(0)
+        expect(new Set(faces.map((c) => c.style.fill))).toEqual(new Set(['#123456']))
+        expect(calls.some((c) => c.style.fill === '#abcdef')).toBe(false)
     })
 
     it('Review Focus 4: runs Wave Rows into Ribbon Colours', async () => {

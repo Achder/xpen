@@ -122,6 +122,7 @@ export const templates: Template[] = [
     splitTemplate('fabric', 'Fabric', fabricChain, fabricSheet),
     splitTemplate('orb', 'Orb', orbChain, orbSheet),
     splitTemplate('twist', 'Twist', twistChain, twistSheet),
+    // the id stays 'river' (the tool's earlier name), so saved documents, presets and graphs open
     splitTemplate('river', 'Ribbon', ribbonChain, ribbonSheet),
     coreTemplate('import', 'Import', 'import', true),
 ]

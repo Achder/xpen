@@ -131,7 +131,8 @@ describe('panelSchema sections of shared labels', () => {
         const schema = panelSchema(g, null)
         const { params, owners } = toolOf(g)
         for (const key of Object.keys(schema)) {
-            if (owners[key].node === 'core') expect(schema[key]).toBe(params[key])
+            const { node } = owners[key]
+            if (node === 'core' || node.startsWith('core-')) expect(schema[key]).toBe(params[key])
         }
         expect(Object.keys(schema).some((k) => owners[k].node === 'n1')).toBe(true)
     })

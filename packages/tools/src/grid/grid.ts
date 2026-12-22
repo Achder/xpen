@@ -544,13 +544,18 @@ export const warpedGridNode = defineNode({
         p.xStrokeWidth === 0 && p.yStrokeWidth === 0 ? ['Both stroke widths are 0 — nothing to draw.'] : [],
 })
 
-/** Draws a gradient background, then the lines of the shapes in one gradient across the frame, with no fill. */
+/**
+ * Draws a gradient background, then the lines of the shapes in one gradient across the frame, with no fill. A source
+ * that ignores `fillOpacity` (Fabric Sheet) gets the background colour, so its faces hide and the lines show.
+ */
 export const gridColoursNode = defineNode({
     type: 'grid-colours',
     name: 'Grid Colours',
     category: 'modify',
     inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
     output: 'art',
+    // the GL mesh preview cannot draw a gradient stroke
+    gpuPreview: false,
     params: {
         gridAngle: gridSheet.gridAngle,
         gridStart: gridSheet.gridStart,
@@ -567,6 +572,6 @@ export const gridColoursNode = defineNode({
         target.rect(0, 0, frame.w, frame.h, { fill: background })
         // Warped Grid has its own stroke widths; the shapes of another source get a thin line
         const stroke: StrokeStyle = { stroke: grid, strokeOpacity: 1, strokeWidth: 0.2 * v.strokeUnit }
-        for (const s of v.shapes) s.paint(target, { fill: p.gridStart, fillOpacity: 0 }, stroke)
+        for (const s of v.shapes) s.paint(target, { fill: p.bgStart, fillOpacity: 0 }, stroke)
     },
 })
