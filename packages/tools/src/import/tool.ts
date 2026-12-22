@@ -1,7 +1,8 @@
 import type { Geometry } from '@xpen/vector/geometry'
 import { hatch } from '../text/hatch'
 import { isMulti } from '../border'
-import { defineTool, type ParamValue, type ToolMessage } from '../define'
+import type { ParamValue, ToolMessage } from '../define'
+import { defineNode } from '../graph/types'
 import { ImportError, type ImportedDrawing } from './drawing'
 import { placeDrawing, readDrawing, type Align } from './place'
 
@@ -23,7 +24,7 @@ const aligns: { value: Align; label: string }[] = [
     { value: 'bottom-right', label: 'Bottom right' },
 ]
 
-const params = {
+export const importSheet = {
     file: {
         kind: 'file',
         label: 'File',
@@ -151,10 +152,13 @@ function hiddenSet(hidden: readonly string[]) {
     return new Set(hidden)
 }
 
-export const importTool = defineTool<typeof params, Data>({
-    id: 'import',
+export const importNode = defineNode({
+    type: 'import',
     name: 'Import',
-    params,
+    category: 'source',
+    inputs: [],
+    output: 'art',
+    params: importSheet,
     canvas: () => [{ kind: 'scale', label: 'Drawing scale', key: 'scalePct' }],
     // DOMParser does not exist in workers.
     worker: false,
@@ -162,7 +166,7 @@ export const importTool = defineTool<typeof params, Data>({
     // Oversized art keeps its full extent so the plot confirm can state how much will be cut.
     clipToFrame: false,
 
-    prepare({ file, fillStyle }) {
+    prepare({ file, fillStyle }): Data {
         if (!file) return { drawing: null, error: null }
         try {
             return { drawing: readDrawing(file, fillStyle !== 'off'), error: null }
@@ -172,7 +176,7 @@ export const importTool = defineTool<typeof params, Data>({
         }
     },
 
-    lineArt(p, { frame }, { drawing }) {
+    lineArt(p, { frame, placement }, _inputs, { drawing }) {
         if (!drawing) return []
         const hidden = hiddenSet(p.hiddenLayers)
         const visibleLayers = drawing.layers.filter((l) => !hidden.has(l.id))
@@ -186,11 +190,10 @@ export const importTool = defineTool<typeof params, Data>({
             frame
         )
         if (drawing.format !== 'svg' || p.fillStyle === 'off') return placed
-        // withPlacement transforms the result afterwards. Compensate its scale and rotation
-        // so these controls describe the final sheet, not the pre-placement geometry.
-        const global = p as Record<string, ParamValue>
-        const spacing = p.hatchSpacing / ((Number(global.placeScale) || 100) / 100)
-        const angle = p.hatchAngle - (Number(global.placeRotation) || 0)
+        // The nodes after this one scale and turn the result. Compensate that, so these controls describe the
+        // final sheet, not the geometry before the placement.
+        const spacing = p.hatchSpacing / (placement?.scale ?? 1)
+        const angle = p.hatchAngle - (placement?.rotation ?? 0)
         const result: Geometry = []
         let offset = 0
         for (const layer of visibleLayers) {

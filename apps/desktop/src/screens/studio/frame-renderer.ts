@@ -1,4 +1,4 @@
-import type { Mode, ParamValue } from '@xpen/tools'
+import type { GraphStructure, Mode, ParamValue } from '@xpen/tools'
 import type { Rect } from '@xpen/vector/geometry'
 import type { PenStyle } from '@xpen/vector/line-art-svg'
 import type { PackedGeometry } from '@xpen/vector/packed'
@@ -19,7 +19,8 @@ export const RENDER_CACHE_SIZE = 6
 export interface RenderRequest {
     type: 'render'
     seq: number
-    toolId: string
+    /** The graph of the tool to draw with; the worker answers an error without it. */
+    structure?: GraphStructure
     mode: Mode
     params: Record<string, ParamValue>
     frame: Rect
@@ -99,7 +100,7 @@ export function createFrameRenderer(createWorker: () => WorkerLike) {
         const req: RenderRequest = {
             type: 'render',
             seq: job.seq,
-            toolId: art.tool.id,
+            structure: art.tool.structure,
             mode: art.mode,
             params: readsData ? art.params : {},
             frame: art.frame,

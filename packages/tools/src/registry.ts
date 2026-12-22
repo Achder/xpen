@@ -1,56 +1,82 @@
-import { withBorder } from './border'
-import { withPlacement } from './placement'
 import type { Tool } from './define'
-import { gridTool as grid } from './grid/grid'
-import { importTool as importFile } from './import/tool'
-import { squaddleTool as squaddle } from './squaddle/squaddle'
-import { swirlyTool as swirly } from './swirly/swirly'
-import { wavesTool as waves } from './waves/waves'
-import { knotTool as knot } from './knot/knot'
-import { displaceTool as displace } from './displace/displace'
-import { cityTool as city } from './city/city'
-import { fabricTool as fabric } from './fabric/fabric'
-import { orbTool as orb } from './orb/orb'
-import { twistTool as twist } from './twist/twist'
-import { wordyTool as wordy } from './wordy/wordy'
-import { textTool as text } from './text/text'
-import { ribbonTool as ribbon } from './ribbon/ribbon'
+import { compileGraph } from './graph/compile'
+import { structureKey, structureOf } from './graph/graph'
+import { getNodeType } from './graph/nodes'
+import type { CompiledTool, GraphStructure, SpecOverride, Template } from './graph/types'
+import { templates } from './templates'
 
-// The studio tools: each one with the shared border params (`border.ts`), and the shared Position params
-// (`placement.ts`) unless it places its art itself (Text: dragged positions and rotation; City: pan and rotation).
-export const gridTool = withBorder(withPlacement(grid))
-export const swirlyTool = withBorder(withPlacement(swirly))
-export const squaddleTool = withBorder(withPlacement(squaddle))
-export const wordyTool = withBorder(withPlacement(wordy))
-export const textTool = withBorder(text)
-export const wavesTool = withBorder(withPlacement(waves))
-export const knotTool = withBorder(withPlacement(knot))
-export const displaceTool = withBorder(withPlacement(displace))
-export const cityTool = withBorder(city)
-export const fabricTool = withBorder(withPlacement(fabric))
-export const orbTool = withBorder(withPlacement(orb))
-export const twistTool = withBorder(withPlacement(twist))
-export const ribbonTool = withBorder(withPlacement(ribbon))
-export const importTool = withBorder(withPlacement(importFile))
+/** The sheet of a built-in template: each param's default is the template's value, the template's own specs on top. */
+function sheetOf(t: Template): { specs: Record<string, SpecOverride>; order?: readonly string[] } {
+    const specs: Record<string, SpecOverride> = {}
+    for (const n of t.graph.nodes) {
+        for (const [key, value] of Object.entries(n.params)) {
+            const ref = `${n.id}.${key}`
+            specs[ref] = { default: value, ...(t.specs && Object.hasOwn(t.specs, ref) ? t.specs[ref] : {}) }
+        }
+    }
+    return { specs, order: t.order }
+}
 
-// Tools are appended here as they are implemented.
-export const tools: Tool<any, any>[] = [
-    gridTool,
-    swirlyTool,
-    squaddleTool,
-    wordyTool,
-    textTool,
-    wavesTool,
-    knotTool,
-    displaceTool,
-    cityTool,
-    fabricTool,
-    orbTool,
-    twistTool,
-    ribbonTool,
-    importTool,
-]
+// The studio tools: each built-in template compiled, with the template's id, name and sheet.
+const builtIns = templates.map((t) =>
+    compileGraph(structureOf(t.graph), getNodeType, { id: t.id, name: t.name, ...sheetOf(t) })
+)
+const builtIn = (id: string) => builtIns.find((t) => t.id === id)!
+
+export const gridTool = builtIn('grid')
+export const swirlyTool = builtIn('swirly')
+export const squaddleTool = builtIn('squaddle')
+export const wordyTool = builtIn('wordy')
+export const textTool = builtIn('text')
+export const wavesTool = builtIn('waves')
+export const knotTool = builtIn('knot')
+export const displaceTool = builtIn('displace')
+export const cityTool = builtIn('city')
+export const fabricTool = builtIn('fabric')
+export const orbTool = builtIn('orb')
+export const twistTool = builtIn('twist')
+export const ribbonTool = builtIn('river')
+export const importTool = builtIn('import')
+
+export const tools: Tool<any, any>[] = [...builtIns]
 
 export function getTool(id: string): Tool<any, any> | undefined {
     return tools.find((t) => t.id === id)
+}
+
+const builtInByKey = new Map(builtIns.map((t) => [structureKey(t.structure), t]))
+/** Compiled graphs of other structures, by structure key: at most `MAX_COMPILED`, the oldest goes first. */
+const compiled = new Map<string, CompiledTool>()
+const MAX_COMPILED = 16
+
+/**
+ * The sheet of the built-in template whose `core` node (id and type) the structure has, cut to the template nodes (id
+ * and type) that the structure still has; none when no template has it. The core types of the templates differ.
+ */
+function sheetFor(s: GraphStructure): { specs?: Record<string, SpecOverride>; order?: readonly string[] } {
+    const typeOf = new Map(s.nodes.map((n) => [n.id, n.type]))
+    const t = templates.find((t) => t.graph.nodes.some((n) => n.id === 'core' && typeOf.get(n.id) === n.type))
+    if (!t) return {}
+    const kept = new Set(t.graph.nodes.filter((n) => typeOf.get(n.id) === n.type).map((n) => n.id))
+    const ofKept = (ref: string) => kept.has(ref.slice(0, ref.indexOf('.')))
+    const { specs, order } = sheetOf(t)
+    return {
+        specs: Object.fromEntries(Object.entries(specs).filter(([ref]) => ofKept(ref))),
+        order: order?.filter(ofKept),
+    }
+}
+
+/**
+ * The tool of a graph structure: the built-in tool of that structure, else the graph compiled (one time). A graph
+ * with the core node of a built-in template (an edited built-in graph or a user template) keeps the sheet of that
+ * template (`sheetFor`) and its own id: the id keys the prepared data.
+ */
+export function toolFor(structure: GraphStructure): CompiledTool {
+    const key = structureKey(structure)
+    const known = builtInByKey.get(key) ?? compiled.get(key)
+    if (known) return known
+    const tool = compileGraph(structure, getNodeType, sheetFor(structure))
+    compiled.set(key, tool)
+    if (compiled.size > MAX_COMPILED) compiled.delete(compiled.keys().next().value!)
+    return tool
 }

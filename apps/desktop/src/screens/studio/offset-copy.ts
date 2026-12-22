@@ -1,6 +1,6 @@
 // The offset copy: the same artwork with some line-art params nudged at random, plotted before the original (often
 // with another pen color) on the same sheet.
-import { PLACEMENT_KEYS, sanitizeParams, visibleParams, type ParamValue, type Point } from '@xpen/tools'
+import { sanitizeParams, visibleParams, type ParamValue, type Point } from '@xpen/tools'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { AnyTool } from './prepare-runner'
 
@@ -26,10 +26,10 @@ function random(seed: number): () => number {
     }
 }
 
-/** The params the copy may change: visible number and point params that line art reads, except the Position params (the copy stays where the original is). */
+/** The params the copy may change: visible number and point params that line art reads, except the params fixed in copies (Position: the copy stays where the original is). */
 function nudgeable(tool: AnyTool, params: Record<string, ParamValue>): string[] {
     return visibleParams(tool.params, params, 'lineArt').filter((k) => {
-        if (PLACEMENT_KEYS.includes(k)) return false
+        if (tool.fixedInCopies?.has(k)) return false
         const kind = tool.params[k].kind
         return kind === 'number' || kind === 'point'
     })

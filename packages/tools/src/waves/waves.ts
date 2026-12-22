@@ -1,20 +1,13 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type ParamValue, type ParamValues } from '../define'
+import { colorParams, colorRamp } from '../color/mix'
+import { penListParam } from '../border'
+import type { ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
+import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
-import {
-    occludeGeometry,
-    packLines,
-    packParts,
-    unpackLines,
-    unpackParts,
-    type PackedLines,
-    type PackedParts,
-} from '../occlude'
-import { spreadPens } from '../pens'
+import { packLines, unpackLines, type PackedLines } from '../occlude'
+import { shapeGeometry } from '../nodes/ramp-colours'
+import { areaBelow } from '../rows'
 
 const rows = 'Rows'
 const wave = 'Wave'
@@ -34,7 +27,8 @@ const SHAPES = [
     { value: 'hills', label: 'Hills', glyph: 'hills' },
 ] as const
 
-const params = {
+/** The params of the Waves tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const wavesSheet = {
     rows: {
         kind: 'number',
         visual: 'count',
@@ -442,23 +436,49 @@ const params = {
     pens: penListParam('The pens, spread evenly from the first row to the last.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the rows: the row keys of the sheet but Connect Rows, with the same specs. */
+const rowParams = {
+    rows: wavesSheet.rows,
+    detail: wavesSheet.detail,
+    marginX: wavesSheet.marginX,
+    marginY: wavesSheet.marginY,
+    fill: wavesSheet.fill,
+    shape: wavesSheet.shape,
+    amplitude: wavesSheet.amplitude,
+    frequency: wavesSheet.frequency,
+    phase: wavesSheet.phase,
+    harmonicAmp: wavesSheet.harmonicAmp,
+    harmonicRatio: wavesSheet.harmonicRatio,
+    harmonicPhaseStep: wavesSheet.harmonicPhaseStep,
+    phaseStep: wavesSheet.phaseStep,
+    freqMorph: wavesSheet.freqMorph,
+    ampMorph: wavesSheet.ampMorph,
+    swell: wavesSheet.swell,
+    tilt: wavesSheet.tilt,
+    fan: wavesSheet.fan,
+    noiseAmp: wavesSheet.noiseAmp,
+    noiseScale: wavesSheet.noiseScale,
+    noiseMorph: wavesSheet.noiseMorph,
+    seed: wavesSheet.seed,
+    taper: wavesSheet.taper,
+    focus: wavesSheet.focus,
+    focusCenter: wavesSheet.focusCenter,
+}
+
+type P = ParamValues<typeof rowParams>
 
 interface Data {
     /** The wave rows (points of `waveRows`), top to bottom, and the `t` of each. */
     rows: PackedLines
     t: Float64Array
-    /** The visible lines with Fill on. */
-    visible: PackedParts | null
 }
 
-/** Params that change the wave lines (and so the prepared Fill lines). */
+/** Params that change the wave rows. */
 const GEOMETRY = [
     'rows',
     'detail',
     'marginX',
     'marginY',
-    'fill',
     'shape',
     'amplitude',
     'frequency',
@@ -565,34 +585,14 @@ export function waveRows(p: P, frame: Size): WaveRow[] {
     return out
 }
 
-/** The edges that close a row into the area below it, down past the frame: from the row's last point to its first. */
-function edgesBelow(points: readonly number[], frame: Size): number[] {
-    let maxY = frame.h
-    for (let k = 1; k < points.length; k += 2) maxY = Math.max(maxY, points[k])
-    const floor = maxY + 1
-    const n = points.length
-    return [points[n - 2], points[n - 1], points[n - 2], floor, points[0], floor, points[0], points[1]]
-}
-
-/** The area below a row, down past the frame: what the row hides of the rows behind it. */
-function areaBelow(points: readonly number[], frame: Size): number[] {
-    return [...points, ...edgesBelow(points, frame).slice(2)]
-}
-
-/** All rows as one serpentine line: odd rows run right to left. */
-function serpentine(lines: readonly number[][]): number[] {
-    const out: number[] = []
-    lines.forEach((l, i) => {
-        if (i % 2 === 0) out.push(...l)
-        else for (let k = l.length - 2; k >= 0; k -= 2) out.push(l[k], l[k + 1])
-    })
-    return out
-}
-
-export const wavesTool = defineTool<typeof params, Data>({
-    id: 'waves',
-    name: 'Waves',
-    params,
+/** The wave rows as shapes, top (back) to bottom (front); with Fill on, each row hides the area below it. */
+export const waveRowsNode = defineNode({
+    type: 'wave-rows',
+    name: 'Wave Rows',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: rowParams,
     // A larger phase moves the waves left: dragging right lowers it by one turn per wave length.
     canvas: (p, frame) => {
         const width = frame.w * (1 - 2 * p.marginX)
@@ -606,71 +606,73 @@ export const wavesTool = defineTool<typeof params, Data>({
               ]
             : []
     },
-    // Fill removes hidden lines, which can take a moment with many rows, so it runs off the main thread.
+    // Many rows with noise take a moment, so they run off the main thread.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare(p, { frame }) {
+    prepare(p, { frame }): Data {
         const rows = waveRows(p, frame)
-        const visible = p.fill
-            ? packParts(
-                  occludeGeometry(
-                      // the fill as the row plus the edges below it: the same edges as `areaBelow` (so the same mask),
-                      // without a copy of every row; the pen holds the row index until `lineArt` picks the pens
-                      rows.map((r, i) => ({
-                          lines: [r.points],
-                          fill: [r.points, edgesBelow(r.points, frame)],
-                          pen: i,
-                      })),
-                      frame
-                  )
-              )
-            : null
-        return { rows: packLines(rows.map((r) => r.points)), t: Float64Array.from(rows, (r) => r.t), visible }
+        return { rows: packLines(rows.map((r) => r.points)), t: Float64Array.from(rows, (r) => r.t) }
     },
 
-    // draws the prepared rows, so a draft's color frame is coarse too and no noise runs here
-    color(target, p, { frame }, data) {
+    // the rows are unpacked at the first read: when nothing hides, Hidden Lines' prepare reads no lines
+    lineArt(p, _ctx, _inputs, data) {
+        let lines: ShapeLines['lines'] | undefined
+        return {
+            count: data.rows.ends.length,
+            get lines() {
+                return (lines ??= unpackLines(data.rows).map(({ points }, part) => ({ part, points })))
+            },
+            hides: p.fill,
+            prepared: true,
+        }
+    },
+
+    // paints the prepared rows, so a draft's color frame is coarse too and no noise runs here
+    paints: (_p, ctx, _inputs, data) => ({
+        strokeUnit: ctx.frame.w / 100,
+        shapes: unpackLines(data.rows).map(({ points }, i) => ({
+            t: data.t[i],
+            paint(target, fill, stroke) {
+                if (fill.fillOpacity > 0) target.path([areaBelow(points, ctx.frame)], true, fill)
+                if (stroke.strokeOpacity > 0 && stroke.strokeWidth > 0) target.path([points], false, stroke)
+            },
+        })),
+    }),
+})
+
+/** Paints the rows in a stroke ramp of three colours and a fill ramp of two, from the first row to the last. */
+export const waveColoursNode = defineNode({
+    type: 'wave-colours',
+    name: 'Wave Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        strokeStart: wavesSheet.strokeStart,
+        strokeMid: wavesSheet.strokeMid,
+        strokeEnd: wavesSheet.strokeEnd,
+        strokeAlpha: wavesSheet.strokeAlpha,
+        strokeWidth: wavesSheet.strokeWidth,
+        fillStart: wavesSheet.fillStart,
+        fillEnd: wavesSheet.fillEnd,
+        fillAlpha: wavesSheet.fillAlpha,
+        colorSpace: wavesSheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, _ctx, inputs) {
+        const v = inputs.shapes
         const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], p.colorSpace)
         const fillRamp = colorRamp([p.fillStart, p.fillEnd], p.colorSpace)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
-
-        unpackLines(data.rows).forEach(({ points }, i) => {
-            const t = data.t[i]
-            if (p.fillAlpha > 0) {
-                target.path([areaBelow(points, frame)], true, { fill: fillRamp(t), fillOpacity: p.fillAlpha })
-            }
-            if (p.strokeAlpha > 0 && strokeWidth > 0) {
-                target.path([points], false, {
-                    stroke: strokeRamp(t),
-                    strokeOpacity: p.strokeAlpha,
-                    strokeWidth,
-                })
-            }
-        })
-    },
-
-    lineArt(p, _ctx, data) {
-        const n = data.rows.ends.length
-        const pens = isMulti(p) ? spreadPens(p.pens, n) : new Array<number>(n).fill(1)
-        if (data.visible) return unpackParts(data.visible, pens)
-        const lines = unpackLines(data.rows).map((r) => r.points)
-        if (p.connect) {
-            // one serpentine per run of rows on one pen
-            const out: Geometry = []
-            for (let start = 0; start < n;) {
-                let end = start + 1
-                while (end < n && pens[end] === pens[start]) end++
-                out.push({ pen: pens[start], points: serpentine(lines.slice(start, end)) })
-                start = end
-            }
-            return out
+        const strokeWidth = p.strokeWidth * v.strokeUnit
+        for (const s of v.shapes) {
+            s.paint(
+                target,
+                { fill: fillRamp(s.t), fillOpacity: p.fillAlpha },
+                { stroke: strokeRamp(s.t), strokeOpacity: p.strokeAlpha, strokeWidth },
+                fillRamp
+            )
         }
-        return lines.map((points, i): Geometry[number] => ({ pen: pens[i], points }))
     },
 })

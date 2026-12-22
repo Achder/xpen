@@ -1,6 +1,10 @@
-import { ErrorNote } from '@xpen/ui'
+import { Button, ErrorNote } from '@xpen/ui'
 import {
-    getTool,
+    exposedKey,
+    nodeName,
+    panelSchema,
+    structureKey,
+    structureOf,
     visibleParams,
     type CanvasGesture,
     type Handle,
@@ -13,16 +17,28 @@ import { reachablePolygon, type Matrix } from '@xpen/plot'
 import { EMPTY_GEOMETRY } from '@xpen/vector/packed'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { Rect } from '@xpen/vector/geometry'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
-import { currentParams, useStudio, type OffsetCopy } from '../../state/studio'
+import {
+    currentGraph,
+    currentMode,
+    currentParams,
+    currentTool,
+    EDITOR_MAX_HEIGHT,
+    EDITOR_MIN_HEIGHT,
+    editorMaxHeight,
+    useStudio,
+    type OffsetCopy,
+} from '../../state/studio'
+import { findTemplate, useTemplates } from '../../state/templates'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
 import { layerPensForFile } from './match-pens'
 import { OffsetCopyPanel } from './OffsetCopyPanel'
+import { SplitHandle } from './nodes/SplitHandle'
 import { ParamPanel } from './ParamPanel'
 import { PlotPanel } from './PlotPanel'
 import { PresetMenu } from './PresetMenu'
@@ -45,6 +61,8 @@ const defaultCopyRunners = [
     createPrepareRunner(createToolWorker),
 ]
 const NO_COPIES: OffsetCopy[] = []
+// The node editor and its library load only when the editor is first opened.
+const NodeEditor = lazy(() => import('./nodes/NodeEditor'))
 
 /**
  * One offset copy's line art: `geometry` is the last one (it stays on screen while a draft is computed), `finished`
@@ -112,12 +130,72 @@ export function canvasGestures(
 export function StudioScreen({
     runner = defaultRunner,
     copyRunners = defaultCopyRunners,
-}: { runner?: Pick<PrepareRunner, 'run'>; copyRunners?: Pick<PrepareRunner, 'run'>[] } = {}) {
-    const toolId = useStudio((s) => s.toolId)
-    const mode = useStudio((s) => s.mode)
+    initialSelectedNode,
+}: {
+    runner?: Pick<PrepareRunner, 'run'>
+    copyRunners?: Pick<PrepareRunner, 'run'>[]
+    /** The node whose params the panel starts with (the node editor selects nodes; tests use this). */
+    initialSelectedNode?: string
+} = {}) {
+    const templateId = useStudio((s) => s.templateId)
+    const mode = useStudio(currentMode)
     const layout = useStudio((s) => s.layout)
+    const editorOpen = useStudio((s) => s.editorOpen)
+    const editorHeight = useStudio((s) => s.editorHeight)
+    const graph = useStudio(currentGraph)
     const params = useStudio(currentParams)
-    const tool = getTool(toolId)!
+    const tool = useStudio(currentTool)
+    // The templates store can hydrate after the studio store: a user template may be missing for a moment.
+    useTemplates((s) => s.templates)
+    const template = findTemplate(templateId)
+    const toolName = template?.name ?? 'Template'
+    // The panel shows the pinned params, or all params of the selected node (while the graph has that node). A template
+    // change or closing the editor gives back the pinned params.
+    const [selected, setSelected] = useState<string | null>(initialSelectedNode ?? null)
+    const [seen, setSeen] = useState({ templateId, editorOpen })
+    if (seen.templateId !== templateId || seen.editorOpen !== editorOpen) {
+        setSeen({ templateId, editorOpen })
+        if (seen.templateId !== templateId || !editorOpen) setSelected(null)
+    }
+    const selectedNode = selected !== null && graph.nodes.some((n) => n.id === selected) ? selected : null
+    const schema = useMemo(() => panelSchema(graph, selectedNode), [graph, selectedNode])
+    const pins = useMemo(() => {
+        const exposed = new Set(graph.exposed)
+        const keyOf = (key: string) => exposedKey(graph, key)
+        return {
+            pinned: (key: string) => exposed.has(keyOf(key) ?? ''),
+            toggle: (keys: string[], on: boolean) =>
+                useStudio.getState().setExposed(
+                    templateId,
+                    keys.flatMap((k) => keyOf(k) ?? []),
+                    on
+                ),
+        }
+    }, [graph, templateId])
+    const resetLabel = useMemo(
+        () =>
+            template && structureKey(tool.structure) !== structureKey(structureOf(template.graph))
+                ? 'Reset to template'
+                : undefined,
+        [tool, template]
+    )
+
+    // The editor may take the room that the preview and it share, less 200 px for the preview; the stored height stays
+    // (a larger window shows it again). Without ResizeObserver (tests) the room is not known.
+    const canvasBox = useRef<HTMLDivElement>(null)
+    const editorBox = useRef<HTMLElement>(null)
+    const [room, setRoom] = useState<number | null>(null)
+    useEffect(() => {
+        const canvas = canvasBox.current
+        const editor = editorBox.current
+        if (!editorOpen || !canvas || !editor || typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(() => setRoom(canvas.clientHeight + editor.offsetHeight))
+        observer.observe(canvas)
+        observer.observe(editor)
+        return () => observer.disconnect()
+    }, [editorOpen])
+    const maxHeight = room === null ? EDITOR_MAX_HEIGHT : editorMaxHeight(room)
+    const shownHeight = Math.min(editorHeight, maxHeight)
 
     const sheet = useSettings((s) => s.sheet)
     const marginMm = useSettings((s) => s.marginMm)
@@ -142,28 +220,33 @@ export function StudioScreen({
 
     // A newly chosen import file starts with each layer on the pen nearest its color (once, when its data arrives).
     const pens = usePens()
-    const handledFile = useRef<unknown>(toolId === 'import' ? params.file : null)
-    const lastTool = useRef(toolId)
-    const importFile = toolId === 'import' ? params.file : undefined
-    const importDataFile = output.dataParams.file
-    const importLayers = (output.data as { drawing?: { layers: { id: string; key: string }[] } | null } | undefined)
-        ?.drawing?.layers
+    const importNode = tool.structure.nodes.find((n) => n.type === 'import')
+    const fileKey = importNode && tool.flatKey(importNode.id, 'file')
+    const layerPensKey = importNode && tool.flatKey(importNode.id, 'layerPens')
+    const handledFile = useRef<unknown>(fileKey ? params[fileKey] : null)
+    const lastTool = useRef(templateId)
+    const importFile = fileKey ? params[fileKey] : undefined
+    const importDataFile = fileKey ? output.dataParams[fileKey] : undefined
+    // The prepared data is per graph node: the layers are in the data of the import node.
+    const importData = output.data as
+        Record<string, { drawing?: { layers: { id: string; key: string }[] } | null } | undefined> | undefined
+    const importLayers = importNode && importData?.[importNode.id]?.drawing?.layers
     useEffect(() => {
         // The file already in the store when Import is entered counts as handled: its layer pens are the user's.
-        if (lastTool.current !== toolId) {
-            lastTool.current = toolId
+        if (lastTool.current !== templateId) {
+            lastTool.current = templateId
             handledFile.current = importFile ?? null
             return
         }
-        if (importFile === undefined) return
+        if (importFile === undefined || !layerPensKey) return
         const next = layerPensForFile(handledFile.current, importFile, importDataFile, importLayers, pens)
         if (!next) return
         handledFile.current = next.handled
-        useStudio.getState().setParam('import', 'layerPens', next.layerPens)
-    }, [toolId, importFile, importDataFile, importLayers, pens])
+        useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
+    }, [templateId, layerPensKey, importFile, importDataFile, importLayers, pens])
 
     // The offset copies follow the params: the same nudges (seed) applied to the current values.
-    const offsetCopies = useStudio((s) => s.offsetCopies[s.toolId]) ?? NO_COPIES
+    const offsetCopies = useStudio((s) => s.offsetCopies[s.templateId]) ?? NO_COPIES
     const offsetStrength = useStudio((s) => s.offsetStrength)
     const copy1 = useOffsetCopy(tool, params, frame.rect, copyRunners[0], offsetCopies[0], offsetStrength)
     const copy2 = useOffsetCopy(tool, params, frame.rect, copyRunners[1], offsetCopies[1], offsetStrength)
@@ -234,7 +317,7 @@ export function StudioScreen({
         <div className="grid h-full grid-cols-[1fr_25rem]">
             <section aria-label="Preview" className="flex min-h-0 min-w-0 flex-col gap-3 p-4">
                 <StudioHeader />
-                <div className="min-h-0 flex-1">
+                <div ref={canvasBox} className="min-h-0 flex-1">
                     <StudioCanvas
                         sheet={sheet}
                         frame={frame}
@@ -246,7 +329,7 @@ export function StudioScreen({
                             handlesKey
                                 ? {
                                       value: params[handlesKey] as Handle[],
-                                      onChange: (h) => useStudio.getState().setParam(toolId, handlesKey, h),
+                                      onChange: (h) => useStudio.getState().setParam(templateId, handlesKey, h),
                                       onEditStart: () => useStudio.getState().beginEdit(),
                                       onEditEnd: () => useStudio.getState().endEdit(),
                                   }
@@ -254,18 +337,44 @@ export function StudioScreen({
                         }
                         gestures={{
                             ...gestures,
-                            onChange: (key, value) => useStudio.getState().setParam(toolId, key, value),
+                            onChange: (key, value) => useStudio.getState().setParam(templateId, key, value),
                             onEditStart: () => useStudio.getState().beginEdit(),
                             onEditEnd: () => useStudio.getState().endEdit(),
                         }}
                         points={{
                             value: points,
-                            onChange: (key, value) => useStudio.getState().setParam(toolId, key, value),
+                            onChange: (key, value) => useStudio.getState().setParam(templateId, key, value),
                             onEditStart: () => useStudio.getState().beginEdit(),
                             onEditEnd: () => useStudio.getState().endEdit(),
                         }}
                     />
                 </div>
+                {editorOpen && (
+                    <>
+                        <SplitHandle
+                            height={shownHeight}
+                            min={EDITOR_MIN_HEIGHT}
+                            max={maxHeight}
+                            onChange={(h) => useStudio.getState().setEditorHeight(h)}
+                        />
+                        <section
+                            ref={editorBox}
+                            aria-label="Nodes"
+                            className="shrink-0 overflow-hidden rounded-sm border border-line"
+                            style={{ height: shownHeight }}
+                        >
+                            <Suspense fallback={null}>
+                                <NodeEditor
+                                    key={templateId}
+                                    templateId={templateId}
+                                    graph={graph}
+                                    selected={selectedNode}
+                                    onSelect={setSelected}
+                                />
+                            </Suspense>
+                        </section>
+                    </>
+                )}
             </section>
             <aside
                 aria-label="Controls"
@@ -288,16 +397,38 @@ export function StudioScreen({
                         )}
                     </div>
                 )}
-                <PresetMenu key={toolId} toolId={toolId} params={params} />
+                <PresetMenu key={templateId} templateId={templateId} graph={graph} />
+                {selectedNode !== null && (
+                    <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate text-sm font-semibold text-text">
+                                {nodeName(graph, selectedNode)}
+                            </span>
+                            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                                Show pinned
+                            </Button>
+                        </div>
+                        {Object.keys(schema).length === 0 ? (
+                            <p className="text-sm text-muted">This node has no parameters.</p>
+                        ) : (
+                            visibleParams(schema, params, mode).length === 0 && (
+                                <p className="text-sm text-muted">This node has no parameters in this mode.</p>
+                            )
+                        )}
+                    </div>
+                )}
                 <ParamPanel
                     tool={tool}
+                    schema={schema}
+                    pins={selectedNode === null ? undefined : pins}
+                    resetLabel={resetLabel}
                     values={params}
                     mode={mode}
                     data={output.data}
-                    onChange={(key, value) => useStudio.getState().setParam(toolId, key, value)}
+                    onChange={(key, value) => useStudio.getState().setParam(templateId, key, value)}
                     onEditStart={() => useStudio.getState().beginEdit()}
                     onEditEnd={() => useStudio.getState().endEdit()}
-                    onReset={() => useStudio.getState().resetParams(toolId)}
+                    onReset={() => useStudio.getState().resetParams(templateId)}
                 />
                 <OffsetCopyPanel
                     available={canOffset(tool, params)}
@@ -305,20 +436,20 @@ export function StudioScreen({
                     onStrength={(v) => useStudio.getState().setOffsetStrength(v)}
                     pens={pens}
                     copies={copyMaps}
-                    onNew={(i) => useStudio.getState().newOffsetCopy(toolId, i)}
+                    onNew={(i) => useStudio.getState().newOffsetCopy(templateId, i)}
                     onRemove={(i) => {
                         // The pens shown stay: removing a copy does not move the default pens of the others.
-                        useStudio.getState().keepOffsetPens(toolId, copyMaps)
-                        useStudio.getState().removeOffsetCopy(toolId, i)
+                        useStudio.getState().keepOffsetPens(templateId, copyMaps)
+                        useStudio.getState().removeOffsetCopy(templateId, i)
                     }}
                     onPen={(i, from, to) => {
                         // The pens shown stay: picking one pen does not move the default pens of the other copies.
-                        useStudio.getState().keepOffsetPens(toolId, copyMaps)
-                        useStudio.getState().setOffsetPen(toolId, i, from, to)
+                        useStudio.getState().keepOffsetPens(templateId, copyMaps)
+                        useStudio.getState().setOffsetPen(templateId, i, from, to)
                     }}
                 />
                 <PlotPanel
-                    toolName={tool.name}
+                    toolName={toolName}
                     mode={mode}
                     geometry={geometry}
                     frame={frame.rect}
@@ -327,7 +458,7 @@ export function StudioScreen({
                     error={output.error ?? copyErrors[0] ?? null}
                 />
                 <ExportPanel
-                    toolName={tool.name}
+                    toolName={toolName}
                     mode={mode}
                     art={{ ...art, geometry }}
                     sheet={sheet}

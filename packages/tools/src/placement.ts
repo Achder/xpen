@@ -1,10 +1,11 @@
 import { mapPoints } from '@xpen/vector/geometry'
 import type { Paint, Size, Style, VectorTarget } from '@xpen/vector/types'
-import type { ParamSchema, ParamValue, Tool } from './define'
+import type { CanvasGesture, ParamSchema, ParamValue } from './define'
+import { defineNode } from './graph/types'
 
 const section = 'Position'
 
-/** Params that scale, move and turn the whole drawing (see `withPlacement`). Keys must not clash with a tool's own params. */
+/** The params of the Position node: they scale, move and turn the whole drawing. */
 export const placementParams = {
     placeRotation: {
         kind: 'number',
@@ -59,8 +60,6 @@ export const placementParams = {
         hint: 'Moves the whole drawing down (or up, below zero). Lines past the frame are cut off.',
     },
 } satisfies ParamSchema
-
-export const PLACEMENT_KEYS: readonly string[] = Object.keys(placementParams)
 
 /** `[a, b, c, d, e, f]`: x' = a·x + c·y + e, y' = b·x + d·y + f. */
 type Affine = readonly [number, number, number, number, number, number]
@@ -136,39 +135,34 @@ export function transformTarget(target: VectorTarget, m: Affine): VectorTarget {
     }
 }
 
-/**
- * The tool with the Position params added: line art and the color drawing are scaled and turned around the frame
- * center and moved. At the defaults nothing changes (the same line art, bit for bit). The tool's preview controls follow the art.
- */
-export function withPlacement(tool: Tool<any, any>): Tool<any, any> {
-    for (const key of PLACEMENT_KEYS) {
-        if (Object.hasOwn(tool.params, key)) throw new Error(`${tool.id}: param "${key}" clashes with the position`)
-    }
-    const { color, canvas } = tool
-    return {
-        ...tool,
-        params: { ...tool.params, ...placementParams },
-        lineArt: (p, ctx, data) => {
-            const art = tool.lineArt(p, ctx, data)
-            const m = placementMatrix(p, ctx.frame)
-            return m ? mapPoints(art, (x, y) => apply(m, x, y)) : art
-        },
-        color: color
-            ? (target, p, ctx, data) => {
-                  const m = placementMatrix(p, ctx.frame)
-                  color(m ? transformTarget(target, m) : target, p, ctx, data)
-              }
-            : undefined,
-        canvas: canvas
-            ? (p, frame, data) => {
-                  const m = placementMatrix(p, frame)
-                  return canvas(p, frame, data).map((g) => {
-                      if (!m || g.kind === 'drag') return g
-                      const c = g.center ?? { x: frame.w / 2, y: frame.h / 2 }
-                      const [x, y] = apply(m, c.x, c.y)
-                      return { ...g, center: { x, y } }
-                  })
-              }
-            : undefined,
-    }
+/** Gestures that follow the art: their centers (the frame center when absent) move like the art. */
+function placeGestures(p: Record<string, ParamValue>, frame: Size, gestures: CanvasGesture[]): CanvasGesture[] {
+    const m = placementMatrix(p, frame)
+    return gestures.map((g) => {
+        if (!m || g.kind === 'drag') return g
+        const c = g.center ?? { x: frame.w / 2, y: frame.h / 2 }
+        const [x, y] = apply(m, c.x, c.y)
+        return { ...g, center: { x, y } }
+    })
 }
+
+/** Scales and turns its input around the frame center and moves it. At the defaults the art is the same array. */
+export const positionNode = defineNode({
+    type: 'position',
+    name: 'Position',
+    category: 'modify',
+    inputs: [{ key: 'art', label: 'Art', type: 'art' }],
+    output: 'art',
+    params: placementParams,
+    fixedInCopies: true,
+    inputPlacement: (p) => ({ scale: (Number(p.placeScale) || 100) / 100, rotation: Number(p.placeRotation) || 0 }),
+    lineArt: (p, { frame }, inputs) => {
+        const m = placementMatrix(p, frame)
+        return m ? mapPoints(inputs.art, (x, y) => apply(m, x, y)) : inputs.art
+    },
+    color: (target, p, { frame }, inputs) => {
+        const m = placementMatrix(p, frame)
+        inputs.art(m ? transformTarget(target, m) : target)
+    },
+    mapGestures: placeGestures,
+})

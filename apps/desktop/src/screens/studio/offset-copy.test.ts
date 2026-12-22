@@ -1,4 +1,4 @@
-import { defaultParams, tools, visibleParams, type ParamSpec, type Point } from '@xpen/tools'
+import { defaultParams, gridTool, tools, visibleParams, type ParamSpec, type Point } from '@xpen/tools'
 import { describe, expect, it } from 'vitest'
 import { packGeometry } from '@xpen/vector/packed'
 import { canOffset, copyPenMap, defaultCopyPen, joinGeometry, offsetParams, remapPens } from './offset-copy'
@@ -36,6 +36,16 @@ describe('offsetParams', () => {
         const copies = new Set([0.1, 0.2, 0.3, 0.4, 0.5].map((s) => JSON.stringify(offsetParams(tool, params, s))))
         expect(copies.size).toBeGreaterThan(1)
         expect(copies.has(JSON.stringify(params))).toBe(false)
+    })
+
+    it('never changes the Position params: the copy stays where the original is', () => {
+        const params = defaultParams(gridTool.params)
+        const place = Object.keys(params).filter((k) => k.startsWith('place'))
+        expect(place).toHaveLength(4)
+        for (let i = 0; i < 20; i++) {
+            const copy = offsetParams(gridTool, params, i / 20)
+            for (const k of place) expect(copy[k], k).toBe(params[k])
+        }
     })
 })
 

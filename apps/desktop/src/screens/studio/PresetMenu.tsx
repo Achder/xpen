@@ -1,37 +1,37 @@
-import type { ParamValue } from '@xpen/tools'
-import { Button, ConfirmDialog, Select, TextField } from '@xpen/ui'
+import { withoutFiles, type Graph } from '@xpen/tools'
+import { Button, ConfirmDialog, ErrorNote, Select, TextField } from '@xpen/ui'
 import { useState } from 'react'
 import { PRESET_NAME_MAX, presetName, usePresets, type Preset } from '../../state/presets'
-import { presetParams, useStudio, type OffsetCopy, type PresetOffset } from '../../state/studio'
+import { useStudio, type OffsetCopy, type PresetOffset } from '../../state/studio'
 
 const NONE: Preset[] = []
 
 /** The picked preset and the state right after it was applied or saved. */
 interface PresetPick {
     name: string
-    params: Record<string, ParamValue>
+    graph: Graph
     copies: OffsetCopy[] | undefined
     strength: number
 }
 
-/** The current state of the tool, as a `PresetPick` named `name`. */
-function pickNow(toolId: string, name: string): PresetPick {
+/** The current state of the template, as a `PresetPick` named `name`. */
+function pickNow(templateId: string, name: string): PresetPick {
     const s = useStudio.getState()
-    return { name, params: s.params[toolId], copies: s.offsetCopies[toolId], strength: s.offsetStrength }
+    return { name, graph: s.graphs[templateId], copies: s.offsetCopies[templateId], strength: s.offsetStrength }
 }
 
-/** Saved parameter sets of one tool: pick one to apply it, save the current parameters, delete the picked one. */
-export function PresetMenu({ toolId, params }: { toolId: string; params: Record<string, ParamValue> }) {
-    const presets = usePresets((s) => s.presets[toolId]) ?? NONE
-    // The selection holds until the params are edited afterwards (the tool changing remounts this: see StudioScreen).
+/** Saved parameter sets of one template: pick one to apply it, save the current parameters, delete the picked one. */
+export function PresetMenu({ templateId, graph }: { templateId: string; graph: Graph }) {
+    const presets = usePresets((s) => s.presets[templateId]) ?? NONE
+    // The selection holds until the graph is edited afterwards (the template changing remounts this: see StudioScreen).
     // It also ends when the offset copies or strength change, so the preset can be applied again.
-    const copies = useStudio((s) => s.offsetCopies[toolId])
+    const copies = useStudio((s) => s.offsetCopies[templateId])
     const strength = useStudio((s) => s.offsetStrength)
     const [pick, setPick] = useState<PresetPick | null>(null)
+    // Why the last pick was not applied: the node types of the preset that this version lacks.
+    const [refused, setRefused] = useState<string[] | null>(null)
     const selected =
-        pick !== null && pick.params === params && pick.copies === copies && pick.strength === strength
-            ? pick.name
-            : null
+        pick !== null && pick.graph === graph && pick.copies === copies && pick.strength === strength ? pick.name : null
     const [naming, setNaming] = useState(false)
     const [draft, setDraft] = useState('')
     const [error, setError] = useState<string | undefined>()
@@ -43,15 +43,20 @@ export function PresetMenu({ toolId, params }: { toolId: string; params: Record<
     function apply(name: string) {
         const preset = presets.find((p) => p.name === name)
         if (!preset) return
-        useStudio.getState().applyPreset(toolId, preset.params, preset.offset)
-        setPick(pickNow(toolId, name))
+        const result = useStudio.getState().applyPreset(templateId, preset.graph, preset.offset)
+        if (!result.applied) {
+            setRefused(result.missing)
+            return
+        }
+        setRefused(null)
+        setPick(pickNow(templateId, name))
     }
 
     function commit(name: string) {
         const { offsetCopies, offsetStrength } = useStudio.getState()
-        const offset: PresetOffset = { copies: offsetCopies[toolId] ?? [], strength: offsetStrength }
-        usePresets.getState().save(toolId, name, presetParams(toolId, params), offset)
-        setPick(pickNow(toolId, name))
+        const offset: PresetOffset = { copies: offsetCopies[templateId] ?? [], strength: offsetStrength }
+        usePresets.getState().save(templateId, name, withoutFiles(graph), offset)
+        setPick(pickNow(templateId, name))
         setNaming(false)
         setDraft('')
         setError(undefined)
@@ -79,6 +84,13 @@ export function PresetMenu({ toolId, params }: { toolId: string; params: Record<
                 onChange={apply}
                 disabled={presets.length === 0}
             />
+            {refused && (
+                <ErrorNote>
+                    This preset cannot be used here.
+                    {refused.length > 0 &&
+                        ` It needs a node type that this version does not have: ${refused.join(', ')}.`}
+                </ErrorNote>
+            )}
             <div className="flex gap-2">
                 <Button size="sm" onClick={() => setNaming(true)} disabled={naming}>
                     Save as…
@@ -137,7 +149,7 @@ export function PresetMenu({ toolId, params }: { toolId: string; params: Record<
                 confirmLabel="Delete"
                 tone="danger"
                 onConfirm={() => {
-                    if (chosen) usePresets.getState().remove(toolId, chosen.name)
+                    if (chosen) usePresets.getState().remove(templateId, chosen.name)
                     setPick(null)
                 }}
                 onOpenChange={setDeleting}

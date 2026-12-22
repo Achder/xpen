@@ -19,30 +19,59 @@ async function send(data: unknown) {
     return post.mock.calls
 }
 
-test('transferList collects the buffers of top-level typed arrays once each', () => {
+test('transferList collects the buffers of typed arrays down to three plain objects deep, once each', () => {
     const a = new Float32Array(4)
     const b = new Uint8Array(a.buffer)
     const c = new Float64Array(2)
-    expect(transferList({ a, b, c, n: 1, nested: { d: new Float32Array(1) } })).toEqual([a.buffer, c.buffer])
+    const d = new Float32Array(1)
+    const nested = { deeper: { d, deepest: { e: new Float32Array(1) } } }
+    expect(transferList({ a, b, c, n: 1, nested })).toEqual([a.buffer, c.buffer, d.buffer])
     expect(transferList(null)).toEqual([])
     expect(transferList('x')).toEqual([])
 })
 
+test('transferList also collects the typed arrays of each node in prepared graph data', () => {
+    expect(transferList({ core: { a: new Float64Array(2), n: 1 }, x: null })).toHaveLength(1)
+})
+
+test('transferList collects the packed lines of a node', () => {
+    // the shape of `packParts`
+    const lines = { points: new Float64Array(4), ends: new Uint32Array(1), parts: new Uint16Array(1) }
+    expect(transferList({ h: { lines, count: 1 } })).toEqual([
+        lines.points.buffer,
+        lines.ends.buffer,
+        lines.parts.buffer,
+    ])
+})
+
+/** The grid's prepared data, as a worker reply carries it. */
+interface GridData {
+    core: { displacement: Float32Array }
+    'core-hidden': { lines: { points: Float64Array; ends: Uint32Array; parts: Uint16Array } }
+}
+/** The buffers of the grid's data, in the order `transferList` finds them. */
+const gridBuffers = ({ core: { displacement }, 'core-hidden': { lines } }: GridData) => [
+    displacement.buffer,
+    lines.points.buffer,
+    lines.ends.buffer,
+    lines.parts.buffer,
+]
+
 test('the worker answers with the prepared data and its line art, and transfers their buffers', async () => {
     const params = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
     const frame = { w: 10, h: 10 }
-    const calls = await send({ id: 7, toolId: 'grid', params, frame })
+    const calls = await send({ id: 7, structure: gridTool.structure!, params, frame })
     expect(calls).toHaveLength(1)
     const [msg, options] = calls[0] as unknown as [
-        { id: number; ok: boolean; data: { displacement: Float32Array }; geometry: PackedGeometry },
+        { id: number; ok: boolean; data: GridData; geometry: PackedGeometry },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.id).toBe(7)
     expect(msg.ok).toBe(true)
-    expect(msg.data.displacement).toHaveLength(8)
+    expect(msg.data.core.displacement).toHaveLength(8)
     expect(msg.geometry).toEqual(lineArtGeometry(gridTool as AnyTool, params, frame, msg.data))
     expect(msg.geometry.ends.length).toBeGreaterThan(0)
-    expect(options.transfer).toEqual([msg.data.displacement.buffer, ...packedBuffers(msg.geometry)])
+    expect(options.transfer).toEqual([...gridBuffers(msg.data), ...packedBuffers(msg.geometry)])
 })
 
 test('a line-art error keeps the prepared data and says what went wrong', async () => {
@@ -50,34 +79,62 @@ test('a line-art error keeps the prepared data and says what went wrong', async 
     vi.spyOn(gridTool, 'lineArt').mockImplementation(() => {
         throw new Error('No lines.')
     })
-    const calls = await send({ id: 9, toolId: 'grid', params, frame: { w: 10, h: 10 } })
+    const calls = await send({ id: 9, structure: gridTool.structure!, params, frame: { w: 10, h: 10 } })
     const [msg, options] = calls[0] as unknown as [
-        { ok: boolean; data: { displacement: Float32Array }; geometry?: unknown; lineArtError: string },
+        { ok: boolean; data: GridData; geometry?: unknown; lineArtError: string },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
-    expect(msg.data.displacement).toHaveLength(8)
+    expect(msg.data.core.displacement).toHaveLength(8)
     expect(msg.geometry).toBeUndefined()
     expect(msg.lineArtError).toBe('No lines.')
-    expect(options.transfer).toEqual([msg.data.displacement.buffer])
+    expect(options.transfer).toEqual(gridBuffers(msg.data))
 })
 
-test('the worker answers an unknown tool with an error', async () => {
-    const calls = await send({ id: 8, toolId: 'nope', params: {}, frame: { w: 10, h: 10 } })
-    expect(calls[0][0]).toEqual({ id: 8, ok: false, error: 'Unknown tool: nope' })
+test('the worker answers a structure that does not compile with the error', async () => {
+    const structure = { nodes: [{ id: 'a', type: 'nope' }], wires: [] }
+    const calls = await send({ id: 8, structure, params: {}, frame: { w: 10, h: 10 } })
+    expect(calls[0][0]).toMatchObject({ id: 8, ok: false, error: expect.stringContaining('Unknown node type: nope') })
+})
+
+test('the worker answers a request without a structure with an error', async () => {
+    const calls = await send({ id: 11, params: {}, frame: { w: 10, h: 10 } })
+    expect(calls[0][0]).toMatchObject({ id: 11, ok: false })
+})
+
+test('the worker prepares the structure it is sent: the grid plus an unwired merge node gives the grid geometry', async () => {
+    const params = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
+    const frame = { w: 10, h: 10 }
+    const structure = { ...gridTool.structure!, nodes: [...gridTool.structure!.nodes, { id: 'm', type: 'merge' }] }
+    const [[plain]] = await send({ id: 12, structure: gridTool.structure!, params, frame })
+    const [[merged]] = await send({ id: 13, structure, params, frame })
+    expect(merged).toMatchObject({ id: 13, ok: true })
+    expect((merged as { geometry: unknown }).geometry).toEqual((plain as { geometry: unknown }).geometry)
+})
+
+test('the render worker answers an error for a structure that does not compile or is missing', async () => {
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas)
+    const bad = await send(renderRequest({ seq: 5, structure: { nodes: [{ id: 'a', type: 'nope' }], wires: [] } }))
+    expect(bad[0][0]).toMatchObject({
+        type: 'error',
+        seq: 5,
+        error: expect.stringContaining('Unknown node type: nope'),
+    })
+    const none = await send(renderRequest({ seq: 6, structure: undefined }))
+    expect(none[0][0]).toMatchObject({ type: 'error', seq: 6 })
 })
 
 test('a coarse draft is answered with its data only: the render worker makes its line art', async () => {
     const params = defaultParams(gridTool.params)
-    const calls = await send({ id: 10, toolId: 'grid', params, frame: { w: 180, h: 267 }, draft: true })
+    const calls = await send({ id: 10, structure: gridTool.structure!, params, frame: { w: 180, h: 267 }, draft: true })
     const [msg, options] = calls[0] as unknown as [
-        { ok: boolean; coarse: boolean; data: { displacement: Float32Array }; geometry?: unknown },
+        { ok: boolean; coarse: boolean; data: GridData; geometry?: unknown },
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
     expect(msg.coarse).toBe(true)
     expect(msg.geometry).toBeUndefined()
-    expect(options.transfer).toEqual([msg.data.displacement.buffer])
+    expect(options.transfer).toEqual(gridBuffers(msg.data))
 })
 
 /** An OffscreenCanvas whose 2D context ignores every call and whose bitmaps are plain markers. */
@@ -107,7 +164,7 @@ class FakeOffscreenCanvas {
 const renderRequest = (over: Partial<RenderRequest>): RenderRequest => ({
     type: 'render',
     seq: 1,
-    toolId: 'grid',
+    structure: gridTool.structure!,
     mode: 'lineArt',
     params: {},
     frame: { x: 15, y: 15, w: 180, h: 267 },
@@ -168,7 +225,7 @@ test('a draw error is answered with its message', async () => {
         throw new Error('Gradient stops are invalid.')
     })
     const calls = await send(
-        renderRequest({ seq: 5, mode: 'color', dataId: 300, data: { displacement: new Float32Array(0) } })
+        renderRequest({ seq: 5, mode: 'color', dataId: 300, data: { core: { displacement: new Float32Array(0) } } })
     )
     expect(calls[0][0]).toEqual({ type: 'error', seq: 5, error: 'Gradient stops are invalid.' })
 })

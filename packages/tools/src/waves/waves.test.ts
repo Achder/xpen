@@ -2,9 +2,16 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { tools } from '../registry'
-import { variantsOf } from '../test-variants'
-import { waveRows, wavesTool } from './waves'
+import type { ParamValue, Tool } from '../define'
+import { compileGraph } from '../graph/compile'
+import { structureOf } from '../graph/graph'
+import { wavesChain } from '../graph/splits'
+import type { GraphStructure, Wire } from '../graph/types'
+import { defaultParams, visibleParams } from '../params'
+import { toolFor, tools, wavesTool } from '../registry'
+import { getTemplate } from '../templates'
+import { sharedSpecMismatches, variantsOf } from '../test-variants'
+import { waveColoursNode, waveRows, waveRowsNode, wavesSheet } from './waves'
 
 type Params = Parameters<typeof wavesTool.lineArt>[0]
 
@@ -15,6 +22,10 @@ function defaults(over: Partial<Params> = {}): Params {
 
 const frame = { w: 100, h: 150 }
 const length = (g: { points: number[] }[]) => g.reduce((n, l) => n + polylineLength(l.points), 0)
+/** The rows of the Wave Rows node for the flat values of the tool. */
+const rowsOf = (p: Params, f = frame) => waveRows(p as Parameters<typeof waveRows>[0], f)
+/** The prepared data of a node of the Waves template. */
+const dataOf = (data: unknown, id: string) => (data as Record<string, unknown>)[id]
 
 describe('wavesTool', () => {
     it('is registered after Wordy, then the depth tools, then Import', () => {
@@ -35,7 +46,7 @@ describe('wavesTool', () => {
     })
 
     it('one row per Rows, spanning the margins, top to bottom', () => {
-        const rows = waveRows(defaults({ rows: 10, detail: 50 }), frame)
+        const rows = rowsOf(defaults({ rows: 10, detail: 50 }))
         expect(rows).toHaveLength(10)
         for (const r of rows) {
             expect(r.points).toHaveLength(51 * 2)
@@ -47,10 +58,10 @@ describe('wavesTool', () => {
 
     it('flat waves sit on evenly spaced baselines', () => {
         const flat = defaults({ rows: 5, amplitude: 0, noiseAmp: 0 })
-        const ys = waveRows(flat, frame).map((r) => r.points[1])
+        const ys = rowsOf(flat).map((r) => r.points[1])
         // y margin 0.1 of 150: rows from 15 to 135
         ;[15, 45, 75, 105, 135].forEach((y, i) => expect(ys[i]).toBeCloseTo(y, 9))
-        expect(waveRows(defaults({ rows: 1, amplitude: 0, noiseAmp: 0 }), frame)[0].points[1]).toBeCloseTo(75, 9)
+        expect(rowsOf(defaults({ rows: 1, amplitude: 0, noiseAmp: 0 }))[0].points[1]).toBeCloseTo(75, 9)
     })
 
     it('each row morphs: Phase Drift shifts the wave from row to row', () => {
@@ -64,23 +75,23 @@ describe('wavesTool', () => {
             freqMorph: 0,
             phaseStep: 90,
         })
-        const [a, b] = waveRows(p, frame)
+        const [a, b] = rowsOf(p)
         // spacing 60, amplitude 3 spacings: row 0 starts at phase 0 (on its baseline), row 1 a quarter period on (a crest)
         expect(a.points[1]).toBeCloseTo(15, 9)
         expect(b.points[1]).toBeCloseTo(75 - 3 * 60, 9)
-        expect(waveRows({ ...p, phaseStep: 0 }, frame)[1].points[1]).toBeCloseTo(75, 9)
+        expect(rowsOf({ ...p, phaseStep: 0 })[1].points[1]).toBeCloseTo(75, 9)
     })
 
     it('line art: Fill (default on) hides the lines that rows in front cover', async () => {
         expect(defaults().fill).toBe(true)
         // strong morph: rows cross the rows behind them
         const p = defaults({ amplitude: 5, frequency: 2, noiseAmp: 2.5, noiseMorph: 0.12, harmonicPhaseStep: -9 })
-        const data = await wavesTool.prepare!(p, { frame })
+        const data = (await wavesTool.prepare!(p, { frame })) as Record<string, unknown>
         const filled = wavesTool.lineArt(p, { frame }, data)
-        const plain = wavesTool.lineArt(p, { frame }, { ...data, visible: null })
+        const plain = wavesTool.lineArt(p, { frame }, { ...data, 'core-hidden': null })
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) - 1)
-        expect((await wavesTool.prepare!(defaults({ fill: false }), { frame })).visible).toBeNull()
+        expect(dataOf(await wavesTool.prepare!(defaults({ fill: false }), { frame }), 'core-hidden')).toBeNull()
     })
 
     it('line art: Connect Rows draws one serpentine line', async () => {
@@ -177,7 +188,7 @@ describe('wavesTool', () => {
     it('every shape starts on the baseline', () => {
         for (const shape of ['sine', 'triangle', 'square', 'saw', 'hills']) {
             const p = defaults({ shape, rows: 1, harmonicAmp: 0, noiseAmp: 0, taper: 0, focus: 0, swell: 0 })
-            const y = waveRows(p, frame)[0].points[1]
+            const y = rowsOf(p)[0].points[1]
             // one row: the spacing is a tenth of the height (12); hills is |sin| shifted down and starts at the trough
             expect(y).toBeCloseTo(shape === 'hills' ? 75 + 3 * 12 : 75, 9)
         }
@@ -208,5 +219,138 @@ describe('wavesTool', () => {
         expect(art[1].points).toHaveLength(3 * 21 * 2)
         // each block starts on the left edge again
         expect(art[1].points[0]).toBeCloseTo(art[0].points[0], 9)
+    })
+})
+
+describe('the Waves chain', () => {
+    const rowKeys = Object.keys(wavesSheet)
+        .slice(0, 26)
+        .filter((key) => key !== 'connect')
+    const colourKeys = [
+        'strokeStart',
+        'strokeMid',
+        'strokeEnd',
+        'strokeAlpha',
+        'strokeWidth',
+        'fillStart',
+        'fillEnd',
+        'fillAlpha',
+        'colorSpace',
+    ]
+
+    it('Wave Rows has the 25 row keys of the sheet and Wave Colours the 9 colour keys, with the same spec objects', () => {
+        expect(rowKeys).toHaveLength(25)
+        expect(rowKeys.at(-1)).toBe('focusCenter')
+        expect(Object.keys(waveRowsNode.params)).toEqual(rowKeys)
+        expect(Object.keys(waveColoursNode.params)).toEqual(colourKeys)
+        const sheet = wavesSheet as Record<string, unknown>
+        for (const [key, spec] of Object.entries(waveRowsNode.params)) expect(spec).toBe(sheet[key])
+        for (const [key, spec] of Object.entries(waveColoursNode.params)) expect(spec).toBe(sheet[key])
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset, hint and the rule of connect', () => {
+        expect(sharedSpecMismatches(wavesSheet, wavesChain)).toEqual({ checked: 14, mismatches: [] })
+    })
+
+    it('prepares the rows in the Wave Rows node; with Fill off Hidden Lines keeps no second copy', async () => {
+        const p = defaults({ fill: false, rows: 5 })
+        const data = await wavesTool.prepare!(p, { frame })
+        expect(Object.keys(data as object)).toEqual(['core', 'core-hidden'])
+        const rows = dataOf(data, 'core') as { rows: { ends: ArrayLike<number> }; t: Float64Array }
+        expect(rows.rows.ends).toHaveLength(5)
+        expect(Array.from(rows.t)).toEqual([0, 0.25, 0.5, 0.75, 1])
+        expect(dataOf(data, 'core-hidden')).toBeNull()
+        expect(dataOf(await wavesTool.prepare!(defaults(), { frame }), 'core-hidden')).toMatchObject({ cut: true })
+    })
+
+    it('without prepared data the line art and the colour throw, as before', () => {
+        const target = new Proxy({} as VectorTarget, { get: () => () => {} })
+        for (const fill of [true, false]) {
+            const p = defaults({ fill })
+            expect(() => wavesTool.lineArt(p, { frame }, undefined)).toThrow()
+            expect(() => wavesTool.color!(target, p, { frame }, undefined)).toThrow()
+        }
+    })
+
+    it('shows Connect Rows only with Fill off, in the built-in tool and in the tool with one added node', () => {
+        const s = structureOf(getTemplate('waves')!.graph)
+        const added = toolFor({ nodes: [...s.nodes, { id: 'm', type: 'merge' }], wires: s.wires })
+        expect(added.id.startsWith('graph:')).toBe(true)
+        for (const tool of [wavesTool, added]) {
+            const values = (fill: boolean) => ({ ...defaultParams(tool.params), fill })
+            expect(visibleParams(tool.params, values(false), 'lineArt')).toContain('connect')
+            expect(visibleParams(tool.params, values(true), 'lineArt')).not.toContain('connect')
+            expect(visibleParams(tool.params, values(false), 'color')).not.toContain('connect')
+        }
+    })
+})
+
+describe('the Waves nodes in odd graphs', () => {
+    const ctx = { frame }
+    /** The line art in both pen modes and the colour calls of a tool; each must run. */
+    async function run(tool: Tool<any, any>, over: Record<string, ParamValue> = {}) {
+        const counts: number[] = []
+        for (const penMode of ['single', 'multi']) {
+            const p = { ...defaultParams(tool.params), penMode, pens: [1, 2], ...over }
+            counts.push(tool.lineArt(p, ctx, await tool.prepare?.(p, ctx)).length)
+        }
+        const p = { ...defaultParams(tool.params), ...over }
+        const calls: string[] = []
+        const target = new Proxy({} as VectorTarget, { get: (_, kind: string) => () => void calls.push(kind) })
+        tool.color!(target, p, ctx, await tool.prepare?.(p, ctx))
+        return { counts, calls }
+    }
+    /** Nodes (id = type) wired in a line, in order, then Position, Border and Plot. */
+    function chain(...types: string[]) {
+        const all = [...types, 'position', 'border', 'plot']
+        return compileGraph({
+            nodes: all.map((t) => ({ id: t, type: t })),
+            wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: i + 1 < types.length ? 'shapes' : 'art' })),
+        })
+    }
+    /** The Waves template with the node `id` and its wires removed and `wires` added. */
+    function without(id: string, wires: Wire[]): GraphStructure {
+        const s = structureOf(getTemplate('waves')!.graph)
+        return {
+            nodes: s.nodes.filter((n) => n.id !== id),
+            wires: [...s.wires.filter((w) => w.from !== id && w.to !== id), ...wires],
+        }
+    }
+    const paths = (n: number) => Array<string>(n).fill('path')
+
+    it('runs Wave Rows straight into Ramp Colours: every row, a fill and a stroke each', async () => {
+        const { counts, calls } = await run(chain('wave-rows', 'ramp-colours'))
+        expect(counts).toEqual([60, 60])
+        expect(calls).toEqual(paths(120))
+    })
+
+    it('runs Swirly Rings into Wave Colours: one shape per ring, as with Ramp Colours', async () => {
+        const ramp = await run(chain('swirly-rings', 'ramp-colours'), { fill: false })
+        const { counts, calls } = await run(chain('swirly-rings', 'wave-colours'), { fill: false })
+        expect(counts[0]).toBeGreaterThan(1)
+        expect(counts).toEqual(ramp.counts)
+        expect(calls).toEqual(ramp.calls)
+        expect(calls.every((c) => c === 'ellipse')).toBe(true)
+    })
+
+    it('runs Wave Rows into Join Lines: the lines are whole, nothing joins', async () => {
+        const { counts, calls } = await run(chain('wave-rows', 'join-lines', 'wave-colours'))
+        expect(counts).toEqual([60, 60])
+        expect(calls).toEqual(paths(120))
+    })
+
+    it('runs the chain with Fill on and no Fill Below: Hidden Lines cuts, Connect Rows passes', async () => {
+        const tool = toolFor(without('core-fill', [{ from: 'core', to: 'core-hidden', input: 'shapes' }]))
+        const { counts, calls } = await run(tool, { connect: true })
+        expect(counts[0]).toBeGreaterThan(0)
+        expect(counts).toEqual((await run(tool)).counts)
+        expect(calls).toEqual(['rect', ...paths(120)])
+    })
+
+    it('runs the chain with Fill on and no Hidden Lines: every row, nothing connected', async () => {
+        const tool = toolFor(without('core-hidden', [{ from: 'core-fill', to: 'core-pens', input: 'shapes' }]))
+        const { counts, calls } = await run(tool, { connect: true })
+        expect(counts).toEqual([60, 60])
+        expect(calls).toEqual(['rect', ...paths(120)])
     })
 })

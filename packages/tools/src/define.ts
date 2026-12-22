@@ -1,5 +1,6 @@
 import type { Geometry, Rect } from '@xpen/vector/geometry'
 import type { Size, VectorTarget } from '@xpen/vector/types'
+import type { GraphStructure } from './graph/types'
 
 export type Mode = 'color' | 'lineArt'
 
@@ -245,6 +246,13 @@ export type ToolMessage = string | { text: string; tone: 'error' }
 
 export interface ToolContext {
     frame: Size
+    /** How the nodes after this one scale (a factor) and turn (degrees) the art; absent when none does. */
+    placement?: Placement
+}
+
+export interface Placement {
+    scale: number
+    rotation: number
 }
 
 /** A number param that a preview gesture sets: `per` is its change for one frame-local mm of pointer travel. */
@@ -293,6 +301,10 @@ export interface Tool<S extends ParamSchema = ParamSchema, D = unknown> {
     dynamicOptions?: (data: D) => Record<string, { value: string; label: string; defaultPen?: number }[]>
     /** The controls on the preview, for these values and frame; `data` is absent until prepared. */
     canvas?: (p: ParamValues<S>, frame: Size, data: D | undefined) => CanvasGesture[]
+    /** Set on a compiled graph: what a worker needs to build the same tool. */
+    structure?: GraphStructure
+    /** Params an offset copy never changes. */
+    fixedInCopies?: ReadonlySet<string>
 }
 
 export function defineTool<const S extends ParamSchema, D = undefined>(tool: Tool<S, D>): Tool<S, D> {

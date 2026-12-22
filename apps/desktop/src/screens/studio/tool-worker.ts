@@ -1,7 +1,7 @@
 // The tool worker module, started three times by role. The interactive and refine workers run `tool.prepare` (and
 // the line-art step for results that are not coarse) for tools with `worker: true`; the render worker draws preview
 // frames on its own OffscreenCanvas and sends them back as bitmaps.
-import { draftPrepare, getTool } from '@xpen/tools'
+import { draftPrepare, toolFor } from '@xpen/tools'
 import { createGlTarget, type GlTarget } from '@xpen/vector'
 import { packedBuffers, type PackedGeometry } from '@xpen/vector/packed'
 import { RENDER_CACHE_SIZE, type RenderRequest, type RenderResponse } from './frame-renderer'
@@ -9,13 +9,21 @@ import { lineArtGeometry } from './line-art'
 import type { AnyTool, PrepareRequest, PrepareResponse } from './prepare-runner'
 import { renderFrame, usesGl } from './render-frame'
 
-/** The buffers of the typed arrays at the top level of `data`, each once (they are moved, not copied). */
+const isPlainObject = (v: unknown): v is object =>
+    typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
+
+/**
+ * The buffers of the typed arrays in `data` and in its plain objects down to three deep (data → graph node → field →
+ * packed arrays), each once. Only for the reply of a prepare: they are moved, not copied, so the worker must not use
+ * the data after it. The main thread keeps its data, so what it sends to the render worker is copied.
+ */
 export function transferList(data: unknown): ArrayBuffer[] {
-    if (typeof data !== 'object' || data === null) return []
     const buffers = new Set<ArrayBuffer>()
-    for (const value of Object.values(data)) {
+    const walk = (value: unknown, depth: number) => {
         if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer) buffers.add(value.buffer)
+        else if (depth > 0 && isPlainObject(value)) for (const v of Object.values(value)) walk(v, depth - 1)
     }
+    if (isPlainObject(data)) walk(data, 3)
     return [...buffers]
 }
 
@@ -25,11 +33,12 @@ function reply(res: PrepareResponse | RenderResponse, transfer: Transferable[] =
     self.postMessage(res, { transfer })
 }
 
-async function prepare({ id, toolId, params, frame, draft }: PrepareRequest) {
+async function prepare({ id, structure, params, frame, draft }: PrepareRequest) {
     try {
-        const tool = getTool(toolId)
-        const prepare = tool?.prepare
-        if (!prepare) throw new Error(`Unknown tool: ${toolId}`)
+        if (!structure) throw new Error('The request has no graph structure.')
+        const tool = toolFor(structure) as AnyTool
+        const prepare = tool.prepare
+        if (!prepare) throw new Error(`The tool ${tool.id} has nothing to prepare.`)
         const { value, coarse } = draft
             ? draftPrepare(() => prepare(params, { frame }))
             : { value: prepare(params, { frame }), coarse: false }
@@ -86,8 +95,8 @@ function render(req: RenderRequest) {
     const data = dataId === null ? req.data : payload(dataId, req.data)
     const geometry = geometryId === null ? null : (payload(geometryId, req.geometry) as PackedGeometry)
     try {
-        const tool = getTool(req.toolId) as AnyTool | undefined
-        if (!tool) throw new Error(`Unknown tool: ${req.toolId}`)
+        if (!req.structure) throw new Error('The request has no graph structure.')
+        const tool = toolFor(req.structure) as AnyTool
         // 1 x 1 until the 2D path draws on it (`renderFrame` sizes it then): frames that go to WebGL2 never need it.
         canvas ??= new OffscreenCanvas(1, 1)
         const { mode, params, frame, dataFrame, view, pens, paper } = req

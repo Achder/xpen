@@ -1,10 +1,8 @@
-import type { Geometry } from '@xpen/vector/geometry'
-import { colorParams, colorRamp, linearGradient } from '../color/mix'
-import { occludeGeometry, packParts, unpackParts, type OccludeShape, type PackedParts } from '../occlude'
-import { spreadPens } from '../pens'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type ParamValue, type ParamValues, type ToolMessage } from '../define'
+import { colorParams } from '../color/mix'
+import { penListParam } from '../border'
+import type { ParamValue, ParamValues, ToolMessage } from '../define'
 import { seesaw } from '../form'
+import { defineNode, type ShapePaints } from '../graph/types'
 import { OUTLINE_FONTS, getFont } from './fonts'
 import { HERSHEY_FONTS, hersheySkipped, hersheyText } from './hershey'
 import { missingChars, textOutline } from './outline'
@@ -16,7 +14,8 @@ const fill = 'Fill'
 const stroke = 'Stroke'
 const background = 'Background'
 
-const params = {
+/** The params of the Wordy tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const wordySheet = {
     text: {
         kind: 'text',
         label: 'Text',
@@ -357,10 +356,28 @@ const params = {
     pens: penListParam('The pens, spread evenly from the first copy of the text to the last.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the copies: the copy keys of the sheet, with the same specs. */
+const copyParams = {
+    text: wordySheet.text,
+    font: wordySheet.font,
+    fontSize: wordySheet.fontSize,
+    fontScale: wordySheet.fontScale,
+    lineFont: wordySheet.lineFont,
+    shapes: wordySheet.shapes,
+    rotation: wordySheet.rotation,
+    fill: wordySheet.fill,
+    xStride: wordySheet.xStride,
+    yStride: wordySheet.yStride,
+    xAmplitude: wordySheet.xAmplitude,
+    yAmplitude: wordySheet.yAmplitude,
+    xWobbleFreq: wordySheet.xWobbleFreq,
+    yWobbleFreq: wordySheet.yWobbleFreq,
+    xWobblePhase: wordySheet.xWobblePhase,
+    yWobblePhase: wordySheet.yWobblePhase,
+    wobble: wordySheet.wobble,
+}
 
-/** The visible lines with Fill on. */
-type Data = { lines: PackedParts; count: number } | null
+type P = ParamValues<typeof copyParams>
 
 interface Placement {
     t: number
@@ -401,88 +418,46 @@ function* placements(p: P, frame: { w: number; h: number }): Generator<Placement
     }
 }
 
-export const wordyTool = defineTool<typeof params, Data>({
-    id: 'wordy',
-    name: 'Wordy',
-    params,
-    // Fill removes hidden lines (20 ms – 1 s), so it runs off the main thread.
-    worker: true,
-    prepareDeps: [
-        'text',
-        'font',
-        'fontSize',
-        'fontScale',
-        'lineFont',
-        'shapes',
-        'rotation',
-        'xStride',
-        'yStride',
-        'xAmplitude',
-        'yAmplitude',
-        'xWobbleFreq',
-        'yWobbleFreq',
-        'xWobblePhase',
-        'yWobblePhase',
-        'wobble',
-        'fill',
-    ],
-    prepareUsesFrame: true,
-
-    prepare(p, { frame }) {
-        if (!p.fill || p.lineFont !== 'outline') return null
-        const font = getFont(p.font)
-        const shapes: OccludeShape[] = []
-        for (const q of placements(p, frame)) {
-            // the pen holds the copy index until `lineArt` picks the pens
-            if (q.size > 0)
-                shapes.push({ lines: textOutline(font, p.text, q.x, q.y, q.size, q.rotation), pen: shapes.length })
+/** The copies of the text of the Wordy tool as shapes, back to front; with Fill on and the outline font, each copy hides what is behind it. */
+export const wordyCopiesNode = defineNode({
+    type: 'wordy-copies',
+    name: 'Wordy Copies',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: copyParams,
+    lineArt(p, ctx) {
+        // a copy with no lines counts too: the pens are spread over all copies
+        const copies = [...placements(p, ctx.frame)].filter((q) => q.size > 0)
+        const lines: { part: number; points: number[] }[] = []
+        const font = p.lineFont === 'outline' ? getFont(p.font) : null
+        for (const [i, q] of copies.entries()) {
+            const outline = font
+                ? textOutline(font, p.text, q.x, q.y, q.size, q.rotation)
+                : hersheyText(p.lineFont, p.text, q.x, q.y, q.size, q.rotation).lines
+            for (const points of outline) lines.push({ part: i, points })
         }
-        return { lines: packParts(occludeGeometry(shapes, frame)), count: shapes.length }
+        // Hershey letters are single strokes with no area to fill
+        return { count: copies.length, lines, hides: p.fill && p.lineFont === 'outline' }
     },
-
-    color(target, p, { frame }) {
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], p.colorSpace)
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], p.colorSpace)
-        const strokeWidth = p.strokeWidth * (frame.w / 25)
+    // colour always draws the outline font; the homepage paints the stroke first, then the fill over it
+    paints(p, ctx) {
         const font = getFont(p.font)
-
-        target.rect(0, 0, frame.w, frame.h, {
-            fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
-        })
-
-        for (const q of placements(p, frame)) {
+        const shapes: ShapePaints['shapes'] = []
+        for (const q of placements(p, ctx.frame)) {
             if (!(q.size > 0)) continue
             const polylines = textOutline(font, p.text, q.x, q.y, q.size, q.rotation)
             if (polylines.length === 0) continue
-            // the homepage paints the stroke first, then the fill over it
-            target.path(polylines, true, {
-                stroke: strokeRamp(q.t),
-                strokeOpacity: p.strokeAlpha * seesaw(p.strokeAlphaScale, q.t),
-                strokeWidth,
-            })
-            target.path(polylines, true, {
-                fill: fillRamp(q.t),
-                fillOpacity: p.fillAlpha * seesaw(p.fillAlphaScale, q.t),
+            shapes.push({
+                t: q.t,
+                paint: (target, fill, stroke) => {
+                    target.path(polylines, true, stroke)
+                    target.path(polylines, true, fill)
+                },
             })
         }
+        return { strokeUnit: ctx.frame.w / 25, shapes }
     },
-
-    lineArt(p, { frame }, data) {
-        const copies = data ? [] : [...placements(p, frame)].filter((q) => q.size > 0)
-        const n = data ? data.count : copies.length
-        const pens = isMulti(p) ? spreadPens(p.pens, n) : new Array<number>(n).fill(1)
-        if (data) return unpackParts(data.lines, pens)
-        const out: Geometry = []
-        const font = p.lineFont === 'outline' ? getFont(p.font) : null
-        for (const [i, q] of copies.entries()) {
-            const lines = font
-                ? textOutline(font, p.text, q.x, q.y, q.size, q.rotation)
-                : hersheyText(p.lineFont, p.text, q.x, q.y, q.size, q.rotation).lines
-            for (const points of lines) out.push({ pen: pens[i], points })
-        }
-        return out
-    },
-
     messages(p) {
         if (p.text.trim() === '') return ['Type some text to draw.']
         const out: ToolMessage[] = []

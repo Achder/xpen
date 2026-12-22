@@ -1,13 +1,26 @@
-import { describe, expect, it, vi } from 'vitest'
-import { cityTool, loadMap, prepareCity } from './city'
+import type { Style, VectorTarget } from '@xpen/vector/types'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ParamSchema, ParamValue, ParamValues, Tool } from '../define'
+import { compileGraph } from '../graph/compile'
+import { structureOf } from '../graph/graph'
+import { cityChain } from '../graph/splits'
 import { packLines } from '../occlude'
+import { defaultParams, visibleParams } from '../params'
+import { cityTool, toolFor } from '../registry'
+import { getTemplate } from '../templates'
+import { sharedSpecMismatches } from '../test-variants'
+import { cityColoursNode, cityMapNode, citySheet, loadMap, prepareCity } from './city'
 import { lonLatToWorld, makeView, metersPerWorld, worldToView } from './geo'
 import type { Building, CityIo, Street } from './io'
 
-type Params = Parameters<typeof cityTool.lineArt>[0]
+// The compiled tool reads the module constant `cityIo`: the mock puts this object in its place, each test fills it.
+const { mockIo } = vi.hoisted(() => ({ mockIo: {} as CityIo }))
+vi.mock('./io', async (original) => ({ ...(await original<typeof import('./io')>()), cityIo: mockIo }))
+
+type Params = ParamValues<typeof citySheet>
 
 function defaults(over: Partial<Params> = {}): Params {
-    const base = Object.fromEntries(Object.entries(cityTool.params).map(([k, spec]) => [k, (spec as any).default]))
+    const base = defaultParams(cityTool.params)
     return { ...base, address: 'Marienplatz, München', ...over } as Params
 }
 
@@ -371,6 +384,8 @@ describe('loadMap streets', () => {
 })
 
 describe('cityTool', () => {
+    beforeEach(() => void Object.assign(mockIo, fakeIo()))
+
     it('offers the street classes', () => {
         const o = cityTool.dynamicOptions!({} as any)
         expect(o.streetClasses.map((c) => c.value)).toEqual([
@@ -393,12 +408,14 @@ describe('cityTool', () => {
         const lines = [[0, 0, 1, 1]]
         const pk = (packLines as any)(lines)
         cityTool.color!(target as any, p, { frame } as any, {
-            outlines: pk,
-            contours: pk,
-            streets: pk,
-            streetHatch: pk,
-            status: { kind: 'empty' },
-            mmPerMeter: 0,
+            core: {
+                outlines: pk,
+                contours: pk,
+                streets: pk,
+                streetHatch: pk,
+                status: { kind: 'empty' },
+                mmPerMeter: 0,
+            },
         })
         expect(calls).toHaveLength(3)
         expect(new Set(calls).size).toBe(3)
@@ -406,7 +423,7 @@ describe('cityTool', () => {
 
     it('messages', () => {
         const credit = '© OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles'
-        const m = (status: any, p = defaults()) => cityTool.messages!(p, { status } as any)
+        const m = (status: any, p = defaults()) => cityTool.messages!(p, { core: { status } } as any)
         expect(m({ kind: 'empty' })).toEqual(['Type an address to load the map.'])
         expect(m({ kind: 'notFound', address: 'Marienplatz, München' })).toEqual([
             { text: 'Address not found: Marienplatz, München', tone: 'error' },
@@ -419,7 +436,7 @@ describe('cityTool', () => {
 
     it('line art is contours, streets, outlines on one pen, and repeatable', async () => {
         const p = defaults()
-        const art = async () => cityTool.lineArt(p, { frame }, await prepareCity(p, frame, fakeIo()))
+        const art = async () => cityTool.lineArt(p, { frame }, await cityTool.prepare!(p, { frame }))
         const a = await art()
         expect(a.length).toBeGreaterThan(1)
         expect(new Set(a.map((l) => l.pen))).toEqual(new Set([1]))
@@ -431,6 +448,7 @@ describe('cityTool', () => {
         const p = defaults({ address: '' })
         const data = await cityTool.prepare!(p, { frame })
         expect(cityTool.lineArt(p, { frame }, data)).toEqual([])
+        expect(mockIo.geocode).not.toHaveBeenCalled()
     })
 })
 
@@ -444,8 +462,156 @@ describe('cityTool pens', () => {
             streetHatchPen: 4,
             buildingPen: 5,
         } as never)
-        const data = await prepareCity(p, frame, fakeIo([square(40)], slope, [road]))
+        const data = { core: await prepareCity(p, frame, fakeIo([square(40)], slope, [road])) }
         const g = cityTool.lineArt(p, { frame }, data)
         expect(new Set(g.map((l) => l.pen))).toEqual(new Set([2, 3, 4, 5]))
+    })
+})
+
+const penKeys = ['contourPen', 'streetPen', 'streetHatchPen', 'buildingPen']
+
+describe('the City chain', () => {
+    const colourKeys = ['buildingColor', 'contourColor', 'streetColor', 'strokeAlpha', 'strokeWidth', 'colorSpace']
+
+    it('City Map has the first 16 keys of the sheet, City Colours its 6 colour keys, same specs', () => {
+        expect(Object.keys(citySheet)).toHaveLength(27)
+        expect(Object.keys(cityMapNode.params)).toEqual(Object.keys(citySheet).slice(0, 16))
+        expect(Object.keys(cityColoursNode.params)).toEqual(colourKeys)
+        const sheet = citySheet as ParamSchema
+        for (const [key, spec] of Object.entries(cityMapNode.params)) expect(spec).toBe(sheet[key])
+        for (const [key, spec] of Object.entries(cityColoursNode.params)) expect(spec).toBe(sheet[key])
+    })
+
+    it('the nodes after the source have the specs of the sheet, except default, hint and the rules', () => {
+        expect(sharedSpecMismatches(citySheet, cityChain)).toEqual({ checked: 11, mismatches: [] })
+    })
+
+    it('without prepared data the line art and the colour throw', () => {
+        const target = new Proxy({} as VectorTarget, { get: () => () => {} })
+        expect(() => cityTool.lineArt(defaults(), { frame }, undefined)).toThrow()
+        expect(() => cityTool.color!(target, defaults(), { frame }, undefined)).toThrow()
+    })
+
+    it('shows the four pens as before, also with one added node', () => {
+        const s = structureOf(getTemplate('city')!.graph)
+        const added = toolFor({ nodes: [...s.nodes, { id: 'm', type: 'merge' }], wires: s.wires })
+        expect(added.id.startsWith('graph:')).toBe(true)
+        const bools = [true, false]
+        for (const tool of [cityTool, added]) {
+            for (const penMode of ['single', 'multi']) {
+                for (const showContours of bools) {
+                    for (const showStreets of bools) {
+                        for (const hatch of bools) {
+                            for (const showBuildings of bools) {
+                                const over = { penMode, showContours, showStreets, hatch, showBuildings }
+                                const visible = visibleParams(
+                                    tool.params,
+                                    { ...defaultParams(tool.params), ...over },
+                                    'lineArt'
+                                )
+                                const multi = penMode === 'multi'
+                                const want = {
+                                    contourPen: multi && showContours,
+                                    streetPen: multi && showStreets,
+                                    streetHatchPen: multi && showStreets && hatch,
+                                    buildingPen: multi && showBuildings,
+                                }
+                                const got = penKeys.map((key) => [key, visible.includes(key)])
+                                expect(Object.fromEntries(got), JSON.stringify(over)).toEqual(want)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
+})
+
+describe('the City nodes in odd graphs', () => {
+    const ctx = { frame }
+    const address = 'Marienplatz, München'
+    const pens = { contourPen: 2, streetPen: 3, streetHatchPen: 4, buildingPen: 5, pens: [7, 8] }
+    beforeEach(() => void Object.assign(mockIo, fakeIo([square(40)], slope, [street('minor', -1500, 0, 1500, 0)])))
+
+    /** The line art in both pen modes and the colour calls of a tool; each must run. */
+    async function run(tool: Tool<any, any>, over: Record<string, ParamValue> = {}) {
+        const arts: { pen: number; points: number[] }[][] = []
+        for (const penMode of ['single', 'multi']) {
+            const p = { ...defaultParams(tool.params), address, ...pens, penMode, ...over }
+            arts.push(tool.lineArt(p, ctx, await tool.prepare?.(p, ctx)))
+        }
+        for (const l of arts.flat()) expect(l.points.every(Number.isFinite)).toBe(true)
+        const p = { ...defaultParams(tool.params), address, ...over }
+        const calls: { kind: string; style: Style }[] = []
+        const target = new Proxy({} as VectorTarget, {
+            get:
+                (_, kind: string) =>
+                (...args: unknown[]) =>
+                    void calls.push({ kind, style: args.at(-1) as Style }),
+        })
+        tool.color!(target, p, ctx, await tool.prepare?.(p, ctx))
+        return { arts, pens: arts.map((a) => new Set(a.map((l) => l.pen))), calls }
+    }
+    /** Nodes (id = type) wired in a line, in order, then Border and Plot. */
+    function chain(...types: string[]) {
+        const all = [...types, 'border', 'plot']
+        return compileGraph({
+            nodes: all.map((t) => ({ id: t, type: t })),
+            wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: i + 1 < types.length ? 'shapes' : 'art' })),
+        })
+    }
+    const points = (art: { points: number[] }[]) => art.map((l) => l.points)
+
+    it('with stroke alpha 0 the only colour call is the background', async () => {
+        const { calls } = await run(cityTool, { strokeAlpha: 0 })
+        expect(calls).toEqual([{ kind: 'rect', style: { fill: '#0d0b14' } }])
+    })
+
+    it('City Colours takes its first or last colour for a `t` outside 0 to 1, the first for NaN', () => {
+        const strokes: unknown[] = []
+        const shapes = [-1, 2, NaN].map((t) => ({
+            t,
+            paint: (_target: VectorTarget, _fill: Style, stroke: Style) => void strokes.push(stroke.stroke),
+        }))
+        const p = defaultParams(cityColoursNode.params) as Parameters<NonNullable<typeof cityColoursNode.color>>[1]
+        cityColoursNode.color!({} as VectorTarget, p, ctx, { shapes: { strokeUnit: 1, shapes } }, undefined)
+        const first = citySheet.contourColor.default
+        expect(strokes).toEqual([first, citySheet.buildingColor.default, first])
+    })
+
+    it('Review Focus 3: runs City Map straight into City Colours: the same lines on pen 1, no background', async () => {
+        const got = await run(chain('city-map', 'city-colours'))
+        const template = await run(cityTool)
+        expect(got.arts.map(points)).toEqual(template.arts.map(points))
+        expect(got.pens).toEqual([new Set([1]), new Set([1])])
+        expect(got.calls).toEqual(template.calls.slice(1))
+    })
+
+    it('Review Focus 3: Hidden Lines before City Pens keeps the same lines', async () => {
+        const tool = chain('city-map', 'hidden-lines', 'city-pens', 'city-colours')
+        const got = await run(tool)
+        const template = await run(cityTool)
+        expect(got.arts).toEqual(template.arts)
+        expect(template.pens).toEqual([new Set([1]), new Set([2, 3, 4, 5])])
+        expect(got.calls).toEqual(template.calls.slice(1))
+    })
+
+    it('Review Focus 3: City Pens after a source with more parts than keys starts again at the first pen', async () => {
+        const { arts } = await run(chain('swirly-rings', 'city-pens', 'city-colours'))
+        expect(arts[1].slice(0, 6).map((l) => l.pen)).toEqual([2, 3, 4, 5, 2, 3])
+    })
+
+    it('Review Focus 4: City Map into Spread Pens and Ramp Colours draws three stroke colours', async () => {
+        const { arts, calls } = await run(chain('city-map', 'spread-pens', 'ramp-colours'))
+        expect(arts.map(points)).toEqual((await run(cityTool)).arts.map(points))
+        expect(calls.map((c) => c.kind)).toEqual(['path', 'path', 'path'])
+        expect(new Set(calls.map((c) => c.style.stroke)).size).toBe(3)
+    })
+
+    it('Review Focus 4: runs Swirly Rings into City Colours: each ring in one of the three colours', async () => {
+        const { arts, calls } = await run(chain('swirly-rings', 'hidden-lines', 'spread-pens', 'city-colours'))
+        expect(arts[0].length).toBeGreaterThan(0)
+        const colours = [citySheet.contourColor, citySheet.streetColor, citySheet.buildingColor]
+        expect(new Set(calls.map((c) => c.style.stroke))).toEqual(new Set(colours.map((c) => c.default)))
     })
 })

@@ -1,4 +1,4 @@
-import type { Mode, ParamSpec, ParamValue } from '@xpen/tools'
+import { getTemplate, graphFromValues, valuesOf, type Mode, type ParamSpec, type ParamValue } from '@xpen/tools'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { previewProbe, type PreviewFrame } from '../screens/studio/preview-probe'
@@ -155,7 +155,7 @@ function changes(c: BenchCase, values: number[]): Promise<Change[]> {
         const step = (i: number) => {
             const t = performance.now()
             useStudio.getState().setParam(c.tool.id, c.dragParam, values[i])
-            done.push({ value: useStudio.getState().params[c.tool.id][c.dragParam] as number, t })
+            done.push({ value: valuesOf(useStudio.getState().graphs[c.tool.id])[c.dragParam] as number, t })
             if (i + 1 === values.length) resolve(done)
             else setTimeout(() => step(i + 1), Math.max(0, t0 + (i + 1) * STEP_MS - performance.now()))
         }
@@ -168,11 +168,12 @@ const shownValue = (c: BenchCase, f: Frame) => f.params[c.dragParam]
 /** Sets the case's tool, mode and params and waits for the final frame. */
 async function setUp(c: BenchCase, mode: Mode) {
     const s = useStudio.getState()
-    s.setTool(c.tool.id)
+    s.setTemplate(c.tool.id)
     s.setMode(mode)
-    // A fresh object, so the screen always draws a new frame for it.
-    const params = { ...c.params }
-    useStudio.setState({ params: { ...useStudio.getState().params, [c.tool.id]: params } })
+    // A fresh graph (and values object), so the screen always draws a new frame for it.
+    const graph = graphFromValues(getTemplate(c.tool.id)!.graph, c.params)
+    const params = valuesOf(graph)
+    useStudio.setState({ graphs: { ...useStudio.getState().graphs, [c.tool.id]: graph } })
     await waitForFrame(
         `${c.id} ${mode} setup`,
         (f) => f.toolId === c.tool.id && f.mode === mode && f.params === params && !f.computing,

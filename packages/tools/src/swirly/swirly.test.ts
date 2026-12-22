@@ -1,8 +1,11 @@
 import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
-import { tools } from '../registry'
-import { swirlyTool } from './swirly'
+import { ringsChain } from '../graph/splits'
+import { unpackPieces, type PackedParts } from '../occlude'
+import { swirlyTool, tools } from '../registry'
+import { sharedSpecMismatches } from '../test-variants'
+import { swirlyRingsNode, swirlySheet } from './swirly'
 
 type Params = Parameters<typeof swirlyTool.lineArt>[0]
 
@@ -12,6 +15,9 @@ function defaults(over: Partial<Params> = {}): Params {
 }
 
 const frame = { w: 100, h: 150 }
+
+/** The prepared data of the Hidden Lines node of the Swirly template. */
+const hidden = (data: unknown) => (data as Record<string, unknown>)['core-hidden']
 
 describe('swirlyTool', () => {
     it('is registered right after grid', () => {
@@ -95,7 +101,16 @@ describe('swirlyTool', () => {
         const plain = swirlyTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) - 1)
-        expect(await swirlyTool.prepare!(defaults({ fill: false }), { frame })).toBeNull()
+    })
+
+    it('without Fill the prepared data holds all lines, which draw as the line art with no data', async () => {
+        const p = defaults({ fill: false })
+        const data = await swirlyTool.prepare!(p, { frame })
+        const plain = swirlyTool.lineArt(p, { frame }, null)
+        const lines = hidden(data) as { lines: PackedParts; count: number }
+        expect(lines.count).toBe(38)
+        expect(unpackPieces(lines.lines).map((l) => l.points)).toEqual(plain.map((l) => l.points))
+        expect(swirlyTool.lineArt(p, { frame }, data)).toEqual(plain)
     })
 
     it('multi pens: the outer half of the rings is pen 2, the inner half pen 5', () => {
@@ -113,5 +128,22 @@ describe('swirlyTool', () => {
         expect(new Set(art.map((l) => l.pen))).toEqual(new Set([2, 5]))
         const single = swirlyTool.lineArt(defaults(), { frame }, await swirlyTool.prepare!(defaults(), { frame }))
         expect(art.map((l) => l.points)).toEqual(single.map((l) => l.points))
+    })
+})
+
+describe('swirlyRingsNode and swirlySheet', () => {
+    const ringKeys = ['stride', 'rotation', 'fill', 'radiusX', 'radiusY', 'radiusMin', 'freq', 'offsetX', 'offsetY']
+
+    it('the rings node has the 9 shape keys of the sheet, with the same spec objects', () => {
+        expect(Object.keys(swirlyRingsNode.params)).toEqual(ringKeys)
+        for (const key of ringKeys) {
+            expect(swirlyRingsNode.params[key as keyof typeof swirlyRingsNode.params]).toBe(
+                swirlySheet[key as keyof typeof swirlySheet]
+            )
+        }
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
+        expect(sharedSpecMismatches(swirlySheet, ringsChain('swirly-rings'))).toEqual({ checked: 14, mismatches: [] })
     })
 })

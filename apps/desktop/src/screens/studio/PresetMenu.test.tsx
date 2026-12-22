@@ -1,13 +1,20 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, expect, test } from 'vitest'
+import { defineNode, nodeTypes, splitTemplate, templates, valuesOf, type Graph } from '@xpen/tools'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { resetPresetsStore, usePresets } from '../../state/presets'
-import { currentParams, resetStudioStore, useStudio } from '../../state/studio'
+import { currentGraph, resetStudioStore, useStudio } from '../../state/studio'
 import { PresetMenu } from './PresetMenu'
 
 function Harness() {
-    const params = useStudio(currentParams)
-    return <PresetMenu toolId="grid" params={params} />
+    const graph = useStudio(currentGraph)
+    return <PresetMenu templateId="grid" graph={graph} />
+}
+
+/** The menu of any template, with that template's working graph. */
+function TemplateHarness({ templateId }: { templateId: string }) {
+    const graph = useStudio((s) => s.graphs[templateId])
+    return <PresetMenu templateId={templateId} graph={graph} />
 }
 
 beforeEach(() => {
@@ -26,12 +33,12 @@ async function saveAs(name: string) {
 
 test('saves, replaces after a confirm, applies and deletes a preset', async () => {
     useStudio.getState().setParam('grid', 'xShapes', 12)
-    const saved = useStudio.getState().params.grid
+    const saved = valuesOf(useStudio.getState().graphs.grid)
     render(<Harness />)
 
     await saveAs('Wide')
     expect(names()).toEqual(['Wide'])
-    expect(usePresets.getState().presets.grid[0].params).toEqual(saved)
+    expect(valuesOf(usePresets.getState().presets.grid[0].graph as Graph)).toEqual(saved)
 
     await saveAs('wide')
     const replace = await screen.findByRole('alertdialog')
@@ -42,7 +49,7 @@ test('saves, replaces after a confirm, applies and deletes a preset', async () =
     useStudio.getState().setParam('grid', 'xShapes', 30)
     await userEvent.click(screen.getByRole('combobox', { name: 'Preset' }))
     await userEvent.click(await screen.findByRole('option', { name: 'wide' }))
-    expect(useStudio.getState().params.grid).toEqual(saved)
+    expect(valuesOf(useStudio.getState().graphs.grid)).toEqual(saved)
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
     const del = await screen.findByRole('alertdialog')
@@ -74,4 +81,68 @@ test('a preset saves the offset copies and strength, and applying it brings them
     await userEvent.click(await screen.findByRole('option', { name: 'Copies' }))
     expect(s().offsetCopies.grid).toEqual(copies)
     expect(s().offsetStrength).toBe(40)
+})
+
+test('a saved preset holds no file: not in the preset, not in storage', async () => {
+    useStudio.getState().setParam('import', 'file', { name: 'secret.svg', text: '<svg>secret</svg>' })
+    useStudio.getState().setParam('import', 'fit', 'actual')
+    render(<TemplateHarness templateId="import" />)
+    await saveAs('Mine')
+
+    const graph = usePresets.getState().presets.import[0].graph as Graph
+    expect(graph.nodes.find((n) => n.type === 'import')!.params.file).toBeNull()
+    expect(valuesOf(graph).fit).toBe('actual')
+    await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
+    expect(localStorage.getItem('xpen-presets-2')).not.toContain('secret')
+})
+
+test('a saved preset holds no image: not in the preset, not in storage', async () => {
+    const fake = defineNode({
+        type: 'photo',
+        name: 'Photo',
+        category: 'source',
+        inputs: [],
+        output: 'art',
+        params: { image: { kind: 'image', label: 'Image' }, n: { kind: 'seed', label: 'S', default: 0.5 } },
+        lineArt: () => [],
+    })
+    nodeTypes.set(fake.type, fake)
+    templates.push(splitTemplate(fake.type, fake.name, [{ suffix: '', type: fake.type, input: '' }], fake.params))
+    try {
+        resetStudioStore()
+        const image = { id: 'i', name: 'secret.png', width: 1, height: 1, pixels: new Uint8ClampedArray(4) }
+        useStudio.getState().setParam('photo', 'image', image)
+        expect(valuesOf(useStudio.getState().graphs.photo).image).toBe(image)
+        render(<TemplateHarness templateId="photo" />)
+        await saveAs('Mine')
+
+        const graph = usePresets.getState().presets.photo[0].graph as Graph
+        expect(graph.nodes.find((n) => n.id === 'core')!.params.image).toBeNull()
+        await vi.waitFor(() => expect(localStorage.getItem('xpen-presets-2')).toContain('Mine'))
+        expect(localStorage.getItem('xpen-presets-2')).not.toContain('secret')
+    } finally {
+        templates.splice(
+            templates.findIndex((t) => t.id === fake.type),
+            1
+        )
+        nodeTypes.delete(fake.type)
+        resetStudioStore()
+    }
+})
+
+test('a preset with a node type this version lacks is not applied, and a note says which', async () => {
+    const before = useStudio.getState().graphs.grid
+    const future = { ...before, nodes: [...before.nodes, { id: 'f1', type: 'future', x: 0, y: 0, params: {} }] }
+    usePresets.setState({
+        presets: { grid: [{ name: 'Later', savedAt: '2026-12-20T00:00:00Z', graph: future as unknown as Graph }] },
+    })
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('combobox', { name: 'Preset' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Later' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+        'This preset cannot be used here. It needs a node type that this version does not have: future.'
+    )
+    expect(screen.getByRole('combobox', { name: 'Preset' })).toHaveTextContent('Choose a preset…')
+    expect(useStudio.getState().graphs.grid).toBe(before)
 })

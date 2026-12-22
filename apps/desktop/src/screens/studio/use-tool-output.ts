@@ -55,8 +55,19 @@ function useKept<T>(value: T, same: (kept: T, value: T) => boolean): T {
 
 /** Prepared results kept per hook, so going back to recent params (or another tool) is instant. */
 const CACHE_SIZE = 4
+/** Tools whose last result is kept in `shown`; the one shown longest ago is dropped first. */
+const MAX_SHOWN = 16
 /** The key must stay this long (ms) after its draft is shown before the full-quality prepare starts. */
 export const REFINE_DELAY_MS = 250
+
+/** `shown` with `entry` for `id`, as the newest of at most `MAX_SHOWN` (a plain object keeps insertion order). */
+function withShown(shown: Record<string, Entry>, id: string, entry: Entry): Record<string, Entry> {
+    const rest = { ...shown }
+    delete rest[id]
+    const ids = Object.keys(rest)
+    if (ids.length >= MAX_SHOWN) delete rest[ids[0]]
+    return { ...rest, [id]: entry }
+}
 
 /**
  * Runs the tool for `params` in `frame`: prepare (cached by `prepareKey`, through `runner`) then line art. While a
@@ -94,7 +105,7 @@ export function useToolOutput(
     const draft = forKey.find((e) => e.coarse)
     // The current key's data: the full-quality result, else its draft.
     const fresh = final ?? draft
-    if (fresh && fresh !== shown[tool.id]) setShown({ ...shown, [tool.id]: fresh })
+    if (fresh && fresh !== shown[tool.id]) setShown(withShown(shown, tool.id, fresh))
     const stale = fresh ? undefined : shown[tool.id]
     const failMessage = key !== null && !final && failure?.key === key ? failure.message : null
 
@@ -129,7 +140,9 @@ export function useToolOutput(
                     setEntries((prev) => [...prev.filter((e) => e.key !== key), entry].slice(-CACHE_SIZE))
                     // A finished result newer than the one on screen replaces it even if the key has moved on (a drag);
                     // an older one never does.
-                    setShown((prev) => (prev[tool.id] && prev[tool.id].seq > n ? prev : { ...prev, [tool.id]: entry }))
+                    setShown((prev) =>
+                        prev[tool.id] && prev[tool.id].seq > n ? prev : withShown(prev, tool.id, entry)
+                    )
                     setFailure((f) => (f?.key === key ? null : f))
                 },
                 (e: unknown) => {

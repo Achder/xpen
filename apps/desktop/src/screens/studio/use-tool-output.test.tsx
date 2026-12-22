@@ -58,7 +58,7 @@ test('geometry is the packed frame-local tool output', async () => {
     expect(result.current.error).toBeNull()
     expect(result.current.geometry!.ends.length).toBeGreaterThan(0)
     expect(result.current.geometry).toEqual(expectedGrid(params, frame))
-    expect(result.current.data).toHaveProperty('displacement')
+    expect(result.current.data).toHaveProperty('core.displacement')
 })
 
 test('the last geometry stays while a newer prepare runs', async () => {
@@ -517,4 +517,34 @@ test('stale coarse draft data has no geometry either, even after a line-art para
     rerender({ params: tickParams({ n: 3, len: 7 }) })
     expect(result.current.data).toEqual({ n: 2 })
     expect(result.current.geometry).toBeNull()
+})
+
+test('the shown results of at most 16 tools are kept; the oldest goes first', async () => {
+    const tools = Array.from(
+        { length: 17 },
+        (_, i) =>
+            defineTool({
+                id: `t${i}`,
+                name: `T${i}`,
+                params: { n: { kind: 'number', label: 'N', min: 1, max: 99, step: 1, default: 1 } },
+                prepare: (p) => ({ n: p.n }),
+                lineArt: () => [],
+            }) as unknown as AnyTool
+    )
+    const runner = createPrepareRunner(null)
+    const { result, rerender } = renderHook(({ tool, params }: Props) => useToolOutput(tool, params, frame, runner), {
+        initialProps: { tool: tools[0], params: { n: 1 } as Params },
+    })
+    await waitFor(() => expect(result.current.computing).toBe(false))
+    for (const tool of tools.slice(1)) {
+        rerender({ tool, params: { n: 1 } })
+        await waitFor(() => expect(result.current.computing).toBe(false))
+    }
+
+    // A new key of the 17th tool still shows its last result; the first tool's was dropped.
+    rerender({ tool: tools[16], params: { n: 2 } })
+    expect(result.current.data).toEqual({ n: 1 })
+    rerender({ tool: tools[0], params: { n: 2 } })
+    expect(result.current.data).toBeUndefined()
+    expect(result.current.computing).toBe(true)
 })

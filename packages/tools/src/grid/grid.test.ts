@@ -3,9 +3,18 @@ import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it, vi } from 'vitest'
 import { draftPrepare } from '../draft'
 import { computeDisplacement } from './field'
-import { gridTool } from './grid'
-import { visibleParams } from '../params'
-import { tools } from '../registry'
+import type { ParamSchema, ParamValue, Tool } from '../define'
+import { compileGraph } from '../graph/compile'
+import { structureOf } from '../graph/graph'
+import { gridChain } from '../graph/splits'
+import type { GraphStructure, ShapeLines, Wire } from '../graph/types'
+import type { PackedParts } from '../occlude'
+import { defaultParams, visibleParams } from '../params'
+import { gridTool, toolFor, tools } from '../registry'
+import { getTemplate } from '../templates'
+import { sharedSpecMismatches } from '../test-variants'
+import { colorRamp } from '../color/mix'
+import { gridColoursNode, gridSheet, warpedGridNode } from './grid'
 
 // counts the noise computations; the real function still runs
 vi.mock('./field', async (importOriginal) => {
@@ -21,6 +30,9 @@ function defaults(over: Partial<Params> = {}): Params {
 }
 
 const frame = { w: 100, h: 150 }
+/** The prepared data of a node of the Grid template. */
+const dataOf = (data: unknown, id: string) => (data as Record<string, unknown>)[id]
+const length = (g: { points: number[] }[]) => g.reduce((n, l) => n + polylineLength(l.points), 0)
 
 describe('grid noise cache', () => {
     it('keeps a draft field and a full field, so a drag on a param that is not noise computes no noise', () => {
@@ -79,7 +91,6 @@ describe('gridTool', () => {
             const q = { ...p, fill }
             return gridTool.lineArt(q, { frame }, gridTool.prepare!(q, { frame }) as any)
         }
-        const length = (g: { points: number[] }[]) => g.reduce((n, l) => n + polylineLength(l.points), 0)
 
         it('Fill (default on) hides what folded rows in front cover', () => {
             expect(defaults().fill).toBe(true)
@@ -206,5 +217,290 @@ describe('gridTool pens', () => {
 
     it('in single mode rows and columns share a pen', () => {
         expect(pens(run({ penMode: 'single', fill: true, xStrokeWidth: 0.2, yStrokeWidth: 0.2 }))).toEqual(new Set([1]))
+    })
+})
+
+describe('the Grid chain', () => {
+    const sourceKeys = Object.keys(gridSheet).slice(0, 16)
+    const colourKeys = ['gridAngle', 'gridStart', 'gridEnd', 'bgAngle', 'bgStart', 'bgEnd']
+    const sourceLines = (over: Record<string, ParamValue>): ShapeLines => {
+        const p = { ...defaultParams(warpedGridNode.params), ...over } as never
+        return warpedGridNode.lineArt(p, { frame }, {}, warpedGridNode.prepare!(p, { frame }, {}) as never)
+    }
+
+    it('Warped Grid has the 16 noise, grid and stroke keys of the sheet, Grid Colours the 6 colour keys, same specs', () => {
+        expect(sourceKeys[0]).toBe('noiseFreq')
+        expect(sourceKeys[15]).toBe('yStrokeWidth')
+        expect(Object.keys(warpedGridNode.params)).toEqual(sourceKeys)
+        expect(Object.keys(gridColoursNode.params)).toEqual(colourKeys)
+        expect(Object.keys(gridSheet)).toEqual([...sourceKeys, ...colourKeys, 'rowPen', 'columnPen'])
+        const sheet = gridSheet as ParamSchema
+        for (const [key, spec] of Object.entries(warpedGridNode.params)) expect(spec).toBe(sheet[key])
+        for (const [key, spec] of Object.entries(gridColoursNode.params)) expect(spec).toBe(sheet[key])
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset, hint and the rule of the pens', () => {
+        expect(sharedSpecMismatches(gridSheet, gridChain)).toEqual({ checked: 8, mismatches: [] })
+    })
+
+    it('the compiled tool runs in the worker', () => {
+        expect(gridTool.worker).toBe(true)
+    })
+
+    it('prepares the noise in Warped Grid; with Fill off Hidden Lines keeps no copy of the lines', async () => {
+        const data = await gridTool.prepare!(defaults({ fill: false }), { frame })
+        expect(Object.keys(data as object)).toEqual(['core', 'core-hidden'])
+        expect(Object.keys(dataOf(data, 'core') as object)).toEqual(['displacement'])
+        expect(dataOf(data, 'core-hidden')).toBeNull()
+        expect(dataOf(await gridTool.prepare!(defaults(), { frame }), 'core-hidden')).toMatchObject({ cut: true })
+    })
+
+    it('without prepared data the line art and the colour throw', () => {
+        const target = new Proxy({} as VectorTarget, { get: () => () => {} })
+        for (const fill of [true, false]) {
+            const p = defaults({ fill })
+            expect(() => gridTool.lineArt(p, { frame }, undefined)).toThrow()
+            expect(() => gridTool.color!(target, p, { frame }, undefined)).toThrow()
+        }
+    })
+
+    it('with Fill on each band is a shape: its row, then its column pieces, and its cells hide', () => {
+        const v = sourceLines({ xShapes: 4, yShapes: 3, yStrokeWidth: 0.2 })
+        expect(v).toMatchObject({ count: 2, shapeCount: 3, hides: true, prepared: true })
+        expect(v.whole).toBeUndefined()
+        // a row and 4 column pieces for each band; the last band has its row only
+        const band = (shape: number) => [[0, shape], ...Array.from({ length: 4 }, () => [1, shape])]
+        expect(v.lines.map((l) => [l.part, l.shape])).toEqual([...band(0), ...band(1), [0, 2]])
+        expect(v.lines.map((l) => l.points.length)).toEqual([8, 4, 4, 4, 4, 8, 4, 4, 4, 4, 8])
+        expect(v.fills!.map((f) => f.map((cell) => cell.length))).toEqual([[10, 10, 10], [10, 10, 10], []])
+        // one build behind both getters
+        expect(v.lines).toBe(v.lines)
+        expect(v.fills).toBe(v.fills)
+    })
+
+    it('with Fill off the lines are whole rows, then whole columns, with no shapes', () => {
+        const v = sourceLines({ xShapes: 4, yShapes: 3, yStrokeWidth: 0.2, fill: false })
+        expect(v).toMatchObject({ count: 2, hides: false, prepared: true, whole: true })
+        expect(v.shapeCount).toBeUndefined()
+        expect(v.fills).toBeUndefined()
+        expect(v.lines.map((l) => l.part)).toEqual([0, 0, 0, 1, 1, 1, 1])
+        expect(v.lines.every((l) => l.shape === undefined)).toBe(true)
+        expect(v.lines).toBe(v.lines)
+    })
+
+    it('shows the pens as before: in multi mode, for the directions drawn, also with one added node', () => {
+        const s = structureOf(getTemplate('grid')!.graph)
+        const added = toolFor({ nodes: [...s.nodes, { id: 'm', type: 'merge' }], wires: s.wires })
+        expect(added.id.startsWith('graph:')).toBe(true)
+        for (const tool of [gridTool, added]) {
+            for (const penMode of ['single', 'multi']) {
+                for (const xStrokeWidth of [0, 0.2]) {
+                    for (const yStrokeWidth of [0, 0.2]) {
+                        const values = { ...defaultParams(tool.params), penMode, xStrokeWidth, yStrokeWidth }
+                        const visible = visibleParams(tool.params, values, 'lineArt')
+                        expect(visible.includes('rowPen')).toBe(penMode === 'multi' && xStrokeWidth > 0)
+                        expect(visible.includes('columnPen')).toBe(penMode === 'multi' && yStrokeWidth > 0)
+                    }
+                }
+            }
+        }
+    })
+
+    it('Review Focus 1: with Fill off rows and columns on one pen stay whole lines', async () => {
+        for (const pens of [{ penMode: 'single' }, { penMode: 'multi', rowPen: 2, columnPen: 2 }]) {
+            const p = defaults({ fill: false, yStrokeWidth: 0.2, ...pens } as never)
+            const data = await gridTool.prepare!(p, { frame })
+            expect(dataOf(data, 'core-hidden')).toBeNull()
+            const g = gridTool.lineArt(p, { frame }, data)
+            const [columns, rows] = [135, 371]
+            expect(g).toHaveLength(rows + columns)
+            expect(g.slice(0, rows).every((l) => l.points.length === columns * 2)).toBe(true)
+            expect(g.slice(rows).every((l) => l.points.length === rows * 2)).toBe(true)
+        }
+    })
+
+    it('Review Focus 1: with Fill on lines under 1 mm stay', async () => {
+        const p = defaults({ yStrokeWidth: 0.2 })
+        const g = gridTool.lineArt(p, { frame }, await gridTool.prepare!(p, { frame }))
+        expect(g.some((l) => polylineLength(l.points) < 1)).toBe(true)
+    })
+})
+
+describe('the Grid nodes in odd graphs', () => {
+    const ctx = { frame }
+    const small = { xShapes: 20, yShapes: 30, yStrokeWidth: 0.2 }
+    /** The line art in both pen modes and the colour calls of a tool; each must run. */
+    async function run(tool: Tool<any, any>, over: Record<string, ParamValue> = {}) {
+        const arts: { pen: number; points: number[] }[][] = []
+        for (const penMode of ['single', 'multi']) {
+            const p = { ...defaultParams(tool.params), penMode, pens: [1, 2], rowPen: 2, columnPen: 3, ...over }
+            arts.push(tool.lineArt(p, ctx, await tool.prepare?.(p, ctx)))
+        }
+        for (const l of arts.flat()) expect(l.points.every(Number.isFinite)).toBe(true)
+        const p = { ...defaultParams(tool.params), ...over }
+        const calls: { kind: string; args: unknown[]; style: Style }[] = []
+        const target = new Proxy({} as VectorTarget, {
+            get:
+                (_, kind: string) =>
+                (...args: unknown[]) =>
+                    void calls.push({ kind, args: args.slice(0, -1), style: args.at(-1) as Style }),
+        })
+        tool.color!(target, p, ctx, await tool.prepare?.(p, ctx))
+        return {
+            counts: arts.map((a) => a.length),
+            pens: arts.map((a) => new Set(a.map((l) => l.pen))),
+            kinds: calls.map((c) => c.kind),
+            calls,
+        }
+    }
+    /** Nodes (id = type) wired in a line, in order, then Position, Border and Plot. */
+    function chain(...types: string[]) {
+        const all = [...types, 'position', 'border', 'plot']
+        return compileGraph({
+            nodes: all.map((t) => ({ id: t, type: t })),
+            wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: i + 1 < types.length ? 'shapes' : 'art' })),
+        })
+    }
+    /** The Grid template with the node `id` and its wires removed and `wires` added. */
+    function without(id: string, wires: Wire[]): GraphStructure {
+        const s = structureOf(getTemplate('grid')!.graph)
+        return {
+            nodes: s.nodes.filter((n) => n.id !== id),
+            wires: [...s.wires.filter((w) => w.from !== id && w.to !== id), ...wires],
+        }
+    }
+    /** The lines of the source: whole lines with Fill off, a row and column pieces for each band with Fill on. */
+    const sourceCount = (fill: boolean) => (fill ? 30 + 29 * 20 : 30 + 20)
+
+    it('Review Focus 3: runs Warped Grid straight into Grid Colours: every line of the source on pen 1', async () => {
+        for (const fill of [true, false]) {
+            const { counts, pens, kinds } = await run(chain('warped-grid', 'grid-colours'), { ...small, fill })
+            expect(counts).toEqual([sourceCount(fill), sourceCount(fill)])
+            expect(pens).toEqual([new Set([1]), new Set([1])])
+            expect(kinds).toEqual(['rect', 'path', 'path'])
+        }
+    })
+
+    it('Review Focus 3: runs the chain without Join Edges: one line for each piece', async () => {
+        const tool = toolFor(without('core-join', [{ from: 'core-pens', to: 'core-colours', input: 'shapes' }]))
+        for (const fill of [true, false]) {
+            const over = { ...small, fill }
+            const { counts, pens, kinds } = await run(tool, over)
+            const data = await tool.prepare!({ ...defaultParams(tool.params), ...over }, ctx)
+            const hidden = dataOf(data, 'core-hidden') as { lines: PackedParts } | null
+            const pieces = hidden ? hidden.lines.ends.length : sourceCount(false)
+            expect(counts).toEqual([pieces, pieces])
+            expect(pens).toEqual([new Set([1]), new Set([2, 3])])
+            expect(kinds).toEqual(['rect', 'path', 'path'])
+            if (fill) expect(pieces).toBeGreaterThan((await run(gridTool, over)).counts[0])
+        }
+    })
+
+    it('Review Focus 3: runs the chain without the pens node: all on pen 1, as in single mode', async () => {
+        const tool = toolFor(without('core-pens', [{ from: 'core-hidden', to: 'core-join', input: 'shapes' }]))
+        for (const fill of [true, false]) {
+            const over = { ...small, fill }
+            const { counts, pens, kinds } = await run(tool, over)
+            const before = (await run(gridTool, over)).counts[0]
+            expect(counts).toEqual([before, before])
+            expect(pens).toEqual([new Set([1]), new Set([1])])
+            expect(kinds).toEqual(['rect', 'path', 'path'])
+        }
+    })
+
+    it('Review Focus 3: runs the chain with Spread Pens in place of the pens node: the pens of the list', async () => {
+        const s = structureOf(getTemplate('grid')!.graph)
+        const tool = toolFor({
+            nodes: s.nodes.map((n) => (n.id === 'core-pens' ? { id: n.id, type: 'spread-pens' } : n)),
+            wires: s.wires,
+        })
+        for (const fill of [true, false]) {
+            const { pens, kinds } = await run(tool, { ...small, fill })
+            expect(pens).toEqual([new Set([1]), new Set([1, 2])])
+            expect(kinds).toEqual(['rect', 'path', 'path'])
+        }
+    })
+
+    it('Review Focus 4: Ramp Colours paints rows and columns in the end colours of its stroke ramp, see-through', async () => {
+        const tool = chain('warped-grid', 'hidden-lines', 'fabric-pens', 'join-edges', 'ramp-colours')
+        const p = defaultParams(tool.params)
+        const ramp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd] as string[], p.colorSpace as string)
+        expect(p.strokeAlpha).toBeLessThan(1)
+        for (const fill of [true, false]) {
+            const over = { ...small, fill }
+            const { counts, pens, calls } = await run(tool, over)
+            expect(counts).toEqual((await run(gridTool, over)).counts)
+            expect(pens).toEqual([new Set([1]), new Set([2, 3])])
+            expect(calls.map((c) => c.kind)).toEqual(['path', 'path'])
+            // the widths stay those of the source (0.159 and 0.2, times 1 % of the frame width)
+            expect(calls.map((c) => Object.entries(c.style))).toEqual(
+                [0, 1].map((t) => [
+                    ['stroke', ramp(t)],
+                    ['strokeWidth', t === 0 ? 0.159 : 0.2],
+                    ['strokeOpacity', p.strokeAlpha],
+                ])
+            )
+        }
+    })
+
+    it('fills the faces of Fabric Sheet with the background colour, so they hide and the lines show', async () => {
+        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'grid-colours')
+        const { calls } = await run(tool, { rows: 8, bgStart: '#123456', gridStart: '#abcdef' })
+        const faces = calls.filter((c) => c.kind === 'path' && c.style.fill !== undefined)
+        expect(faces.length).toBeGreaterThan(0)
+        expect(new Set(faces.map((c) => c.style.fill))).toEqual(new Set(['#123456']))
+        expect(calls.some((c) => c.style.fill === '#abcdef')).toBe(false)
+    })
+
+    it('has no GPU preview with a GPU source, while the Fabric template keeps it', () => {
+        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'grid-colours')
+        expect(tool.gpuPreview).toBe(false)
+        expect(toolFor(structureOf(getTemplate('fabric')!.graph)).gpuPreview).toBe(true)
+    })
+
+    it('Review Focus 4: runs Swirly Rings into Grid Colours: rings with the gradient as stroke, no fill', async () => {
+        const tool = chain('swirly-rings', 'hidden-lines', 'spread-pens', 'grid-colours')
+        const { counts, calls } = await run(tool)
+        expect(counts[0]).toBeGreaterThan(0)
+        expect(calls[0].kind).toBe('rect')
+        expect(calls.length).toBeGreaterThan(1)
+        for (const { style } of calls.slice(1)) {
+            expect(style.stroke).toMatchObject({
+                stops: [
+                    { offset: 0, color: '#a6ff00' },
+                    { offset: 1, color: '#00ffe1' },
+                ],
+            })
+            expect(style.strokeWidth).toBeGreaterThan(0)
+            expect(style.fillOpacity ?? 0).toBe(0)
+        }
+    })
+
+    it('Review Focus 5: shapes that draw nothing or little run with no error, also as a draft', async () => {
+        const cases: [Record<string, ParamValue>, number][] = [
+            // [values, lines with Fill off]
+            [{ xShapes: 1 }, 1],
+            [{ yShapes: 1 }, 1],
+            [{ xShapes: 1, yShapes: 1 }, 0],
+            [{ xStrokeWidth: 0, yStrokeWidth: 0 }, 0],
+            [{ xAmp: 0, yAmp: 0 }, 50],
+        ]
+        for (const [over, lines] of cases) {
+            for (const fill of [true, false]) {
+                const { counts, kinds } = await run(gridTool, { ...small, ...over, fill })
+                if (!fill || lines === 0) expect(counts).toEqual([lines, lines])
+                expect(kinds).toEqual(['rect', 'path', 'path'])
+                // reach 0 in a draft: no octave of noise
+                const p = defaults({ ...small, ...over, fill } as never)
+                const draft = draftPrepare(() => gridTool.prepare!(p, ctx))
+                expect(draft.coarse).toBe(true)
+                const art = gridTool.lineArt(p, ctx, await draft.value)
+                expect(art.every((l) => l.points.length >= 4 && l.points.every(Number.isFinite))).toBe(true)
+                const calls: string[] = []
+                const target = new Proxy({} as VectorTarget, { get: (_, k: string) => () => void calls.push(k) })
+                gridTool.color!(target, p, ctx, await draft.value)
+                expect(calls).toEqual(['rect', 'path', 'path'])
+            }
+        }
     })
 })

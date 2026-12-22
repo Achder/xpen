@@ -1,21 +1,13 @@
-import { polylineLength, type Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
 import { colorParams, colorRamp } from '../color/mix'
-import { isMulti, penListParam } from '../border'
-import { defineTool, type NumberSpec, type ParamValue, type ParamValues } from '../define'
+import { penListParam } from '../border'
+import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
+import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
-import {
-    joinByPen,
-    occludeGeometry,
-    packLines,
-    packParts,
-    unpackLines,
-    unpackParts,
-    type PackedLines,
-    type PackedParts,
-} from '../occlude'
-import { spreadPens } from '../pens'
+import { packLines, unpackLines, type PackedLines } from '../occlude'
+import { shapeGeometry } from '../nodes/ramp-colours'
+import { areaBelow } from '../rows'
 
 const lines = 'Lines'
 const noise = 'Noise'
@@ -41,7 +33,8 @@ const num = <const M extends Partial<NumberSpec> = {}>(
 const color = (label: string, def: string) =>
     ({ kind: 'color', label, section: colors, only: 'color', default: def }) as const
 
-const params = {
+/** The params of the Displace tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const displaceSheet = {
     rows: num('Rows', lines, 2, 400, 90, 1, {
         visual: 'count',
         reset: 90,
@@ -147,7 +140,26 @@ const params = {
     pens: penListParam('The pens, spread evenly from the first row to the last.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the rows: the line, noise and area keys of the sheet, with the same specs. */
+const rowParams = {
+    rows: displaceSheet.rows,
+    detail: displaceSheet.detail,
+    marginX: displaceSheet.marginX,
+    marginY: displaceSheet.marginY,
+    amplitude: displaceSheet.amplitude,
+    fill: displaceSheet.fill,
+    flat: displaceSheet.flat,
+    style: displaceSheet.style,
+    scale: displaceSheet.scale,
+    octaves: displaceSheet.octaves,
+    warp: displaceSheet.warp,
+    seed: displaceSheet.seed,
+    coverage: displaceSheet.coverage,
+    areaScale: displaceSheet.areaScale,
+    softness: displaceSheet.softness,
+}
+
+type P = ParamValues<typeof rowParams>
 
 interface Data {
     /** The full rows, top to bottom: what each row hides with Fill on. */
@@ -155,17 +167,15 @@ interface Data {
     /** The drawn pieces of the rows (the whole rows with Flat Lines on) and the row of each. */
     pieces: PackedLines
     pieceRow: Uint32Array
-    /** The visible pieces with Fill on, each with its row as its part (`lineArt` joins them per pen). */
-    visible: PackedParts | null
 }
 
+/** Params that change the rows and their pieces. */
 const GEOMETRY = [
     'rows',
     'detail',
     'marginX',
     'marginY',
     'amplitude',
-    'fill',
     'flat',
     'style',
     'scale',
@@ -288,81 +298,103 @@ function displacedPieces({ points, base }: Row): number[][] {
     return out
 }
 
-/** The edges that close a row into the area below it, down past the frame: from the row's last point to its first. */
-function edgesBelow(points: readonly number[], frame: Size): number[] {
-    let maxY = frame.h
-    for (let k = 1; k < points.length; k += 2) maxY = Math.max(maxY, points[k])
-    const floor = maxY + 1
-    const n = points.length
-    return [points[n - 2], points[n - 1], points[n - 2], floor, points[0], floor, points[0], points[1]]
-}
-
-export const displaceTool = defineTool<typeof params, Data>({
-    id: 'displace',
-    name: 'Displace',
-    params,
-    // Fill removes hidden lines, which can take a moment with many rows, so it runs off the main thread.
+/** The displaced rows as shapes, top (back) to bottom (front); with Fill on, each full row hides the area below it. */
+export const displacedRowsNode = defineNode({
+    type: 'displaced-rows',
+    name: 'Displaced Rows',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: rowParams,
+    // The noise of many rows takes a moment, so it runs off the main thread.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare(p, { frame }) {
+    prepare(p, { frame }): Data {
         const rows = displaceRows(p, frame)
         const drawn = rows.map((r) => (p.flat ? [r.points] : displacedPieces(r)))
-        // the pen holds the row index until `lineArt` picks the pens and joins the pieces
-        const visible = p.fill
-            ? packParts(
-                  occludeGeometry(
-                      rows.map((r, i) => ({ lines: drawn[i], fill: [r.points, edgesBelow(r.points, frame)], pen: i })),
-                      frame
-                  )
-              )
-            : null
         return {
             rows: packLines(rows.map((r) => r.points)),
             pieces: packLines(drawn.flat()),
             pieceRow: Uint32Array.from(drawn.flatMap((d, i) => d.map(() => i))),
-            visible,
         }
     },
 
-    color(target, p, { frame }, data) {
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeEnd], p.colorSpace)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-        const drawStroke = p.strokeAlpha > 0 && strokeWidth > 0
-        const one = (c: string) => colorRamp([c], p.colorSpace)(0)
-        const fill = one(p.fillColor)
-        target.rect(0, 0, frame.w, frame.h, { fill: one(p.background) })
+    // the lines are the pieces of each row, but a row hides with the full row: also a row with no pieces;
+    // with Fill off nothing hides, so no outlines (this line art runs on every draw then); the pieces are unpacked at
+    // the first read: when nothing hides, Hidden Lines' prepare reads no lines
+    lineArt(p, _ctx, _inputs, data) {
+        let lines: ShapeLines['lines'] | undefined
+        const fills = p.fill ? unpackLines(data.rows).map((r) => [r.points]) : undefined
+        return {
+            count: data.rows.ends.length,
+            get lines() {
+                return (lines ??= unpackLines(data.pieces).map((l, i) => ({
+                    part: data.pieceRow[i],
+                    points: l.points,
+                })))
+            },
+            hides: p.fill,
+            fills,
+            prepared: true,
+        }
+    },
+
+    // paints the prepared rows, so a draft's color frame is coarse too and no noise runs here
+    paints(_p, ctx, _inputs, data) {
         const rows = unpackLines(data.rows)
         const pieces = unpackLines(data.pieces)
         const last = Math.max(1, rows.length - 1)
         let k = 0
-        rows.forEach(({ points }, i) => {
-            target.path([[...points, ...edgesBelow(points, frame).slice(2)]], true, {
-                fill,
-                fillOpacity: 1,
-            })
-            const mine: number[][] = []
-            for (; k < pieces.length && data.pieceRow[k] === i; k++) mine.push(pieces[k].points)
-            if (drawStroke && mine.length > 0) {
-                target.path(mine, false, {
-                    stroke: strokeRamp(i / last),
-                    strokeOpacity: p.strokeAlpha,
-                    strokeWidth,
-                })
-            }
-        })
+        return {
+            strokeUnit: ctx.frame.w / 100,
+            shapes: rows.map(({ points }, i) => {
+                const mine: number[][] = []
+                for (; k < pieces.length && data.pieceRow[k] === i; k++) mine.push(pieces[k].points)
+                return {
+                    t: i / last,
+                    paint(target, fill, stroke) {
+                        if (fill.fillOpacity > 0) target.path([areaBelow(points, ctx.frame)], true, fill)
+                        if (stroke.strokeOpacity > 0 && stroke.strokeWidth > 0 && mine.length > 0) {
+                            target.path(mine, false, stroke)
+                        }
+                    },
+                }
+            }),
+        }
     },
+})
 
-    lineArt(p, _ctx, data) {
-        const n = data.rows.ends.length
-        const pens = isMulti(p) ? spreadPens(p.pens, n) : new Array<number>(n).fill(1)
-        // joined per pen, so in single mode as before; pieces under a millimetre would only plot as dots
-        if (data.visible)
-            return joinByPen(unpackParts(data.visible, pens), 0.25).filter((l) => polylineLength(l.points) >= 1)
-        return unpackLines(data.pieces).map((l, i) => ({
-            pen: pens[data.pieceRow[i]],
-            points: l.points,
-        })) satisfies Geometry
+/** Paints the rows in one fill colour and a stroke ramp of two colours, from the first row to the last. */
+export const displaceColoursNode = defineNode({
+    type: 'displace-colours',
+    name: 'Displace Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    // Stroke Alpha tints Stroke Start, so both are here
+    params: {
+        fillColor: displaceSheet.fillColor,
+        strokeStart: displaceSheet.strokeStart,
+        strokeEnd: displaceSheet.strokeEnd,
+        strokeAlpha: displaceSheet.strokeAlpha,
+        strokeWidth: displaceSheet.strokeWidth,
+        colorSpace: displaceSheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, _ctx, inputs) {
+        const v = inputs.shapes
+        const strokeRamp = colorRamp([p.strokeStart, p.strokeEnd], p.colorSpace)
+        // a ramp of one colour gives the colour as lower-case 6-digit hex
+        const fill = colorRamp([p.fillColor], p.colorSpace)(0)
+        const strokeWidth = p.strokeWidth * v.strokeUnit
+        for (const s of v.shapes) {
+            s.paint(
+                target,
+                { fill, fillOpacity: 1 },
+                { stroke: strokeRamp(s.t), strokeOpacity: p.strokeAlpha, strokeWidth }
+            )
+        }
     },
 })

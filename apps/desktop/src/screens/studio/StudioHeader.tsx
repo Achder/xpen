@@ -1,16 +1,16 @@
-import { IconButton, Segmented, Select } from '@xpen/ui'
-import { getTool, modesOf, tools, type Mode } from '@xpen/tools'
-import { Redo2, Undo2 } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { IconButton, Segmented, Select, cn } from '@xpen/ui'
+import { modesOf, type Mode } from '@xpen/tools'
+import { Redo2, Undo2, Workflow } from 'lucide-react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { useStudio, type Layout } from '../../state/studio'
+import { currentMode, currentTool, useStudio, type Layout } from '../../state/studio'
+import { allTemplates, findTemplate, useTemplates } from '../../state/templates'
 
 const MODE_LABELS: Record<Mode, string> = { color: 'Color', lineArt: 'Line art' }
 const LAYOUTS: { value: Layout; label: string }[] = [
     { value: 'reachable', label: 'Reachable' },
     { value: 'sheet', label: 'Sheet' },
 ]
-const TOOL_OPTIONS = tools.map((t) => ({ value: t.id, label: t.name }))
 const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'radio', 'range', 'reset', 'submit'])
 
 // Undo and redo close any open gesture first, so a later edit is not swallowed by it.
@@ -57,22 +57,33 @@ function Labelled({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function StudioHeader() {
-    const toolId = useStudio((s) => s.toolId)
-    const mode = useStudio((s) => s.mode)
+    const templateId = useStudio((s) => s.templateId)
+    const tool = useStudio(currentTool)
+    const mode = useStudio(currentMode)
     const layout = useStudio((s) => s.layout)
     const canUndo = useStore(useStudio.temporal, (s) => s.pastStates.length > 0)
     const canRedo = useStore(useStudio.temporal, (s) => s.futureStates.length > 0)
-    const modes = modesOf(getTool(toolId)!)
+    const editorOpen = useStudio((s) => s.editorOpen)
+    const userTemplates = useTemplates((s) => s.templates)
+    const options = useMemo(
+        () => allTemplates(userTemplates).map((t) => ({ value: t.id, label: t.name })),
+        [userTemplates]
+    )
+    const modes = modesOf(tool)
     useUndoKeys()
 
     return (
         <header className="flex flex-wrap items-end gap-4">
             <div className="w-44">
                 <Select
-                    label="Tool"
-                    value={toolId}
-                    options={TOOL_OPTIONS}
-                    onChange={(id) => useStudio.getState().setTool(id)}
+                    label="Template"
+                    value={options.some((o) => o.value === templateId) ? templateId : ''}
+                    placeholder="Template"
+                    options={options}
+                    onChange={(id) => {
+                        const t = findTemplate(id)
+                        if (t) useStudio.getState().selectTemplate(t)
+                    }}
                 />
             </div>
             {modes.length > 1 && (
@@ -94,6 +105,13 @@ export function StudioHeader() {
                 />
             </Labelled>
             <div className="ml-auto flex items-center gap-1 pb-0.5">
+                <IconButton
+                    label="Nodes"
+                    aria-pressed={editorOpen}
+                    icon={<Workflow aria-hidden="true" className="size-4" />}
+                    onClick={() => useStudio.getState().setEditorOpen(!editorOpen)}
+                    className={cn(editorOpen && 'text-accent')}
+                />
                 <IconButton
                     label="Undo"
                     icon={<Undo2 aria-hidden="true" className="size-4" />}

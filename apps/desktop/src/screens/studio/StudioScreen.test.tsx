@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { gridTool, type ParamValue } from '@xpen/tools'
+import { getTemplate, gridTool, valuesOf, withValue, type ParamValue } from '@xpen/tools'
 import type { Size } from '@xpen/vector/types'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ServerInfo } from '../../lib/server'
 import { resetServerStore, useServer } from '../../state/server'
 import { useSettings } from '../../state/settings'
 import { resetStudioStore, useStudio } from '../../state/studio'
+import { resetTemplatesStore } from '../../state/templates'
 import { FakeClient } from '../../test/fake-client'
 import { createPrepareRunner, type AnyTool } from './prepare-runner'
 import { StudioScreen } from './StudioScreen'
@@ -17,13 +18,15 @@ const initialSettings = useSettings.getInitialState()
 /** Small grid params keep the inline prepare fast; set before render, so not undoable. */
 function lightGrid() {
     const s = useStudio.getState()
-    useStudio.setState({ params: { ...s.params, grid: { ...s.params.grid, xShapes: 4, yShapes: 4, octaves: 1 } } })
+    const grid = withValue(withValue(withValue(s.graphs.grid, 'xShapes', 4), 'yShapes', 4), 'octaves', 1)
+    useStudio.setState({ graphs: { ...s.graphs, grid } })
     useStudio.temporal.getState().clear()
 }
 
 beforeEach(async () => {
     resetServerStore()
     resetStudioStore()
+    resetTemplatesStore()
     useSettings.setState(initialSettings, true)
     lightGrid()
     await act(() => useServer.getState().connect(info, new FakeClient()))
@@ -36,7 +39,7 @@ afterEach(() => {
 
 test('the Tool select lists Grid and Import', async () => {
     render(<StudioScreen />)
-    const toolSelect = screen.getByRole('combobox', { name: 'Tool' })
+    const toolSelect = screen.getByRole('combobox', { name: 'Template' })
     expect(toolSelect).toHaveTextContent('Grid')
     await userEvent.click(toolSelect)
     expect(await screen.findByRole('option', { name: 'Grid' })).toBeInTheDocument()
@@ -45,7 +48,7 @@ test('the Tool select lists Grid and Import', async () => {
 
 test('Save SVG is disabled while line art has nothing to export', async () => {
     render(<StudioScreen />)
-    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Template' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Import' }))
     expect(screen.getByRole('button', { name: 'Save SVG…' })).toBeDisabled()
 })
@@ -53,7 +56,7 @@ test('Save SVG is disabled while line art has nothing to export', async () => {
 test('switching to Import hides Mode', async () => {
     render(<StudioScreen />)
     expect(screen.getByRole('radiogroup', { name: 'Mode' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Template' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Import' }))
     expect(screen.queryByRole('radiogroup', { name: 'Mode' })).toBeNull()
     expect(screen.getByRole('radiogroup', { name: 'Frame' })).toBeInTheDocument()
@@ -63,7 +66,7 @@ test('switching to Import hides Mode', async () => {
 })
 
 test('an import error shows as an error note, a hint as plain text', async () => {
-    useStudio.getState().setTool('import')
+    useStudio.getState().setTemplate('import')
     useStudio.getState().setParam('import', 'file', { name: 'logo.png', text: 'x' })
     render(<StudioScreen />)
     const controls = within(screen.getByRole('complementary', { name: 'Controls' }))
@@ -77,10 +80,10 @@ test('an import error shows as an error note, a hint as plain text', async () =>
 test('a new import file matches its stroke layers to pens once, and a removed file clears them', async () => {
     const svg = (stroke: string) =>
         `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="${stroke}"/></svg>`
-    useStudio.getState().setTool('import')
+    useStudio.getState().setTemplate('import')
     useStudio.getState().setParam('import', 'layerPens', { 'layer-9': 4 })
     render(<StudioScreen />)
-    const layerPens = () => useStudio.getState().params.import.layerPens
+    const layerPens = () => valuesOf(useStudio.getState().graphs.import).layerPens
     expect(layerPens()).toEqual({ 'layer-9': 4 })
 
     act(() => useStudio.getState().setParam('import', 'file', { name: 'a.svg', text: svg('#ff0000') }))
@@ -103,10 +106,10 @@ test('switching to Import keeps the layer pens of a file already chosen', async 
         useStudio.getState().setParam('import', 'file', { name: 'a.svg', text })
         useStudio.getState().setParam('import', 'layerPens', { 'layer-1': 7 })
     })
-    act(() => useStudio.getState().setTool('import'))
+    act(() => useStudio.getState().setTemplate('import'))
     await act(async () => {})
     await new Promise((r) => setTimeout(r, 50))
-    expect(useStudio.getState().params.import.layerPens).toEqual({ 'layer-1': 7 })
+    expect(valuesOf(useStudio.getState().graphs.import).layerPens).toEqual({ 'layer-1': 7 })
 })
 
 test('shows the sheet caption and the not-calibrated note', () => {
@@ -186,4 +189,87 @@ test('color mode keeps drawing the shown data with the params it was prepared wi
 
     await act(async () => pending[1]())
     expect(color.mock.lastCall?.[1]).toMatchObject({ xShapes: 5 })
+})
+
+const controls = () => within(screen.getByRole('complementary', { name: 'Controls' }))
+
+test('the panel shows the pinned params only', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen />)
+    expect(controls().getByLabelText('Stride')).toBeInTheDocument()
+    expect(controls().queryByRole('button', { name: 'Pin Stride' })).toBeNull()
+
+    act(() => useStudio.getState().setExposed('swirly', ['core.stride'], false))
+    expect(controls().queryByLabelText('Stride')).toBeNull()
+})
+
+test('a selected node shows all its params with pins; Show pinned goes back', async () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().setExposed('swirly', ['core.stride'], false)
+    render(<StudioScreen initialSelectedNode="core" />)
+    expect(controls().getByText('Swirly Rings')).toBeInTheDocument()
+    const pin = controls().getByRole('button', { name: 'Pin Stride' })
+    expect(pin).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(pin)
+    expect(controls().getByRole('button', { name: 'Pin Stride' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useStudio.getState().graphs.swirly.exposed).toContain('core.stride')
+
+    await userEvent.click(controls().getByRole('button', { name: 'Show pinned' }))
+    expect(controls().getByLabelText('Stride')).toBeInTheDocument()
+    expect(controls().queryByRole('button', { name: 'Pin Stride' })).toBeNull()
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+test('a selected node that is removed gives back the pinned params', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen initialSelectedNode="place" />)
+    expect(controls().getByRole('button', { name: 'Show pinned' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().removeElements('swirly', ['place'], []))
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+    expect(controls().getByLabelText('Stride')).toBeInTheDocument()
+})
+
+test('a template change gives back the pinned params', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen initialSelectedNode="core" />)
+    expect(controls().getByRole('button', { name: 'Show pinned' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().setTemplate('grid'))
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+test('closing the node editor gives back the pinned params', () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().setEditorOpen(true)
+    render(<StudioScreen initialSelectedNode="core" />)
+    expect(controls().getByRole('button', { name: 'Show pinned' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().setEditorOpen(false))
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+test('a selected node without params says so', () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().addNode('swirly', 'merge', { x: 0, y: 0 })
+    render(<StudioScreen initialSelectedNode="n1" />)
+    expect(controls().getByText('Merge')).toBeInTheDocument()
+    expect(controls().getByText('This node has no parameters.')).toBeInTheDocument()
+})
+
+test('the reset button says Reset to template once the structure differs from the template', () => {
+    useStudio.getState().setTemplate('swirly')
+    render(<StudioScreen />)
+    expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
+
+    act(() => useStudio.getState().addNode('swirly', 'merge', { x: 0, y: 0 }))
+    expect(controls().getByRole('button', { name: 'Reset to template' })).toBeInTheDocument()
+})
+
+test('a user template that the templates store does not have yet renders', () => {
+    const id = 'user:00000000-0000-4000-8000-000000000001'
+    useStudio.getState().selectTemplate({ id, name: 'Mine', graph: getTemplate('swirly')!.graph })
+    expect(() => render(<StudioScreen />)).not.toThrow()
+    expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
 })

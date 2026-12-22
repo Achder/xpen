@@ -1,6 +1,8 @@
-import { isMulti, penListParam } from '../border'
+import { penListParam } from '../border'
 import { polylineLength } from '@xpen/vector/geometry'
-import { defineTool, type ParamValues } from '../define'
+import type { ParamValues } from '../define'
+import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
+import { shapeGeometry } from '../nodes/ramp-colours'
 import { simplex3 } from '../noise'
 import {
     DRAFT_RES,
@@ -8,11 +10,10 @@ import {
     MIN_PIECE_MM,
     occludeGeometry,
     packParts,
-    unpackParts,
+    unpackPieces,
     type OccludeShape,
     type PackedParts,
 } from '../occlude'
-import { spreadPens } from '../pens'
 
 const ribbon = 'Ribbon'
 const swirl = 'Swirl'
@@ -20,7 +21,8 @@ const courses = 'Courses'
 const offset = 'Offset'
 const color = 'Color'
 
-const params = {
+/** The params of the Ribbon tool, in panel order: the template takes their order, defaults, resets and hints. */
+export const ribbonSheet = {
     width: {
         kind: 'number',
         label: 'Ribbon Width',
@@ -228,7 +230,28 @@ const params = {
     pens: penListParam('The pens, spread evenly from the oldest course to the newest.'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the ribbon bands: the keys of the sheet that shape the lines, with the same specs. */
+const bandsParams = {
+    width: ribbonSheet.width,
+    ribbons: ribbonSheet.ribbons,
+    seed: ribbonSheet.seed,
+    size: ribbonSheet.size,
+    curl: ribbonSheet.curl,
+    lean: ribbonSheet.lean,
+    variation: ribbonSheet.variation,
+    sides: ribbonSheet.sides,
+    generations: ribbonSheet.generations,
+    step: ribbonSheet.step,
+    front: ribbonSheet.front,
+    grow: ribbonSheet.grow,
+    shift: ribbonSheet.shift,
+    shiftAngle: ribbonSheet.shiftAngle,
+    shiftEase: ribbonSheet.shiftEase,
+    wobble: ribbonSheet.wobble,
+    wobbleBends: ribbonSheet.wobbleBends,
+}
+
+type P = ParamValues<typeof bandsParams>
 
 interface Data {
     /** The visible lines; the part index is the course (0 is the oldest, `count - 1` the newest). */
@@ -859,11 +882,14 @@ function prepareRibbon(p: P, frame: { w: number; h: number }): Data {
     return { lines: packParts(visible.filter((l) => polylineLength(l.points) >= MIN_PIECE_MM)), count }
 }
 
-export const ribbonTool = defineTool<typeof params, Data>({
-    // the id stays 'river' (the tool's earlier name), so saved documents still open
-    id: 'river',
-    name: 'Ribbon',
-    params,
+/** Stacked courses of swirling ribbons as their visible lines; the part of a line is its course, oldest first. */
+export const ribbonBandsNode = defineNode({
+    type: 'ribbon-bands',
+    name: 'Ribbon Bands',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: bandsParams,
     // many stacked courses, then hidden-line removal: off the main thread
     worker: true,
     prepareDeps: [
@@ -887,19 +913,64 @@ export const ribbonTool = defineTool<typeof params, Data>({
     ],
     prepareUsesFrame: true,
 
-    prepare(p, { frame }) {
-        return prepareRibbon(p, frame)
+    prepare: (p, { frame }) => prepareRibbon(p, frame),
+
+    // the lines are unpacked at the first read
+    lineArt(_p, _ctx, _inputs, data): ShapeLines {
+        const { count, lines: packed } = data
+        let lines: ShapeLines['lines'] | undefined
+        return {
+            count,
+            get lines() {
+                return (lines ??= unpackPieces(packed))
+            },
+            hides: false,
+            cut: true,
+            prepared: true,
+        }
     },
 
-    color(target, p, { frame }, data) {
+    // one shape for each run of lines of one course, in drawing order; the stroke width of a colour node is in mm
+    paints(_p, _ctx, _inputs, data) {
+        const { count } = data
+        const lines = unpackPieces(data.lines)
+        const shapes: ShapePaints['shapes'] = []
+        for (let start = 0, end = 0; start < lines.length; start = end) {
+            const { part } = lines[start]
+            while (end < lines.length && lines[end].part === part) end++
+            const run = lines.slice(start, end)
+            shapes.push({
+                t: part / Math.max(1, count - 1),
+                paint(target, _fill, { stroke, strokeOpacity, strokeWidth }) {
+                    const style = strokeOpacity < 1 ? { stroke, strokeWidth, strokeOpacity } : { stroke, strokeWidth }
+                    for (const l of run) target.path([l.points], false, style)
+                },
+            })
+        }
+        return { strokeUnit: 1, shapes }
+    },
+})
+
+/**
+ * Draws a plain background, then the lines of the shapes in one color, with no fill. A source that ignores
+ * `fillOpacity` (Fabric Sheet) gets the background color, so its faces hide and the lines show.
+ */
+export const ribbonColoursNode = defineNode({
+    type: 'ribbon-colours',
+    name: 'Ribbon Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        background: ribbonSheet.background,
+        lineColor: ribbonSheet.lineColor,
+        strokeWidth: ribbonSheet.strokeWidth,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, { frame }, inputs) {
+        const v = inputs.shapes
         target.rect(0, 0, frame.w, frame.h, { fill: p.background })
-        const lines = unpackParts(data.lines, new Array<number>(data.count).fill(1))
-        const style = { stroke: p.lineColor, strokeWidth: p.strokeWidth }
-        for (const l of lines) target.path([l.points], false, style)
-    },
-
-    lineArt(p, _ctx, data) {
-        const pens = isMulti(p) ? spreadPens(p.pens, data.count) : new Array<number>(data.count).fill(1)
-        return unpackParts(data.lines, pens)
+        const stroke = { stroke: p.lineColor, strokeOpacity: 1, strokeWidth: p.strokeWidth * v.strokeUnit }
+        for (const s of v.shapes) s.paint(target, { fill: p.background, fillOpacity: 0 }, stroke)
     },
 })

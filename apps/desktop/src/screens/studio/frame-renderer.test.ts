@@ -104,6 +104,14 @@ test('line art with geometry sends the geometry once and no data; color sends th
     await fourth
 })
 
+test('every frame carries the structure of the tool', async () => {
+    const { renderer, workers } = setup()
+    const first = renderer.render(art(), view)
+    expect(workers[0].renders[0].structure).toEqual(gridTool.structure)
+    workers[0].frame()
+    await first
+})
+
 test('every frame carries the pens and the paper color', async () => {
     const { renderer, workers } = setup()
     const first = renderer.render(art(), view)

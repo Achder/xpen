@@ -44,6 +44,17 @@ export function settingsStorage(): StateStorage {
     }
 }
 
+/** settingsStorage that reads `oldName` when `name` holds nothing. Writes go to `name` only, so an older build keeps its own data under `oldName`. */
+export function settingsStorageFrom(oldName: string): StateStorage {
+    const storage = settingsStorage()
+    return {
+        ...storage,
+        async getItem(name) {
+            return (await storage.getItem(name)) ?? storage.getItem(oldName)
+        },
+    }
+}
+
 const SERVER_URL_KEY = 'xpen-server-url'
 
 /** The print server address chosen in the app, or null for "this Mac". Never throws. */

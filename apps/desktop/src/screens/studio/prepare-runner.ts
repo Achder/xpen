@@ -1,4 +1,4 @@
-import { draftPrepare, prepareKey, type ParamValue, type tools } from '@xpen/tools'
+import { draftPrepare, prepareKey, type GraphStructure, type ParamValue, type tools } from '@xpen/tools'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { Size } from '@xpen/vector/types'
 import { errorMessage } from '../../lib/errors'
@@ -23,7 +23,8 @@ export class SupersededError extends Error {
 
 export interface PrepareRequest {
     id: number
-    toolId: string
+    /** The graph of the tool: the worker builds the tool from it. */
+    structure: GraphStructure
     params: Record<string, ParamValue>
     frame: Size
     /** Run a fast, coarser prepare (see `draftPrepare`). */
@@ -167,7 +168,9 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         draft: boolean
     ): Promise<Prepared> {
         if (!tool.prepare) return { data: undefined, coarse: false }
-        if (!tool.worker || !createWorker) {
+        const { structure } = tool
+        // A tool without a graph structure cannot be rebuilt by a worker.
+        if (!tool.worker || !createWorker || !structure) {
             const prepare = tool.prepare
             const { value, coarse } = draft
                 ? draftPrepare(() => prepare(params, { frame }))
@@ -178,7 +181,7 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         const key = prepareKey(tool, params, frame)
         const result = new Promise<Prepared>((resolve, reject) => {
             lane.waiting?.reject(new SupersededError())
-            lane.waiting = { request: { id: nextId++, toolId: tool.id, params, frame, draft }, key, resolve, reject }
+            lane.waiting = { request: { id: nextId++, structure, params, frame, draft }, key, resolve, reject }
             // A full prepare for other inputs is stale: stop it rather than wait for it. A warm-up in flight is not
             // stopped: the full request waits for it.
             if (lane === refine && lane.inFlight && !lane.inFlight.warmUp && lane.inFlight.key !== key) {
@@ -193,7 +196,7 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         // the new refine worker runs its full prepare cold.
         if (draft && !refine.warmed.has(tool.id) && !refine.inFlight && !refine.waiting) {
             refine.waiting = {
-                request: { id: nextId++, toolId: tool.id, params, frame, draft },
+                request: { id: nextId++, structure, params, frame, draft },
                 key,
                 warmUp: true,
                 // Its result and any failure are dropped.

@@ -2,8 +2,11 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
-import { tools } from '../registry'
-import { squaddleTool } from './squaddle'
+import { ringsChain } from '../graph/splits'
+import { unpackPieces, type PackedParts } from '../occlude'
+import { squaddleTool, tools } from '../registry'
+import { sharedSpecMismatches } from '../test-variants'
+import { squaddleShapesNode, squaddleSheet } from './squaddle'
 
 type Params = Parameters<typeof squaddleTool.lineArt>[0]
 
@@ -13,6 +16,9 @@ function defaults(over: Partial<Params> = {}): Params {
 }
 
 const frame = { w: 100, h: 150 }
+
+/** The prepared data of the Hidden Lines node of the Squaddle template. */
+const hidden = (data: unknown) => (data as Record<string, unknown>)['core-hidden']
 
 describe('squaddleTool', () => {
     it('is registered right after swirly', () => {
@@ -64,8 +70,8 @@ describe('squaddleTool', () => {
         expect(ellipses[0].args.slice(2, 4)).toEqual([0, 0])
         ;[50, 75, 20, 30, 0].forEach((v, i) => expect(ellipses[2].args[i] as number).toBeCloseTo(v, 9))
 
-        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd], 'hwb')
-        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd], 'hwb')
+        const fillRamp = colorRamp([p.fillStart, p.fillMid, p.fillEnd] as string[], 'hwb')
+        const strokeRamp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd] as string[], 'hwb')
         expect(ellipses[0].style).toEqual({
             fill: fillRamp(0),
             fillOpacity: 1,
@@ -99,7 +105,16 @@ describe('squaddleTool', () => {
         const plain = squaddleTool.lineArt(p, { frame }, null)
         expect(length(filled)).toBeGreaterThan(0)
         expect(length(filled)).toBeLessThan(length(plain) * 0.8)
-        expect(await squaddleTool.prepare!(defaults({ fill: false }), { frame })).toBeNull()
+    })
+
+    it('without Fill the prepared data holds all lines, which draw as the line art with no data', async () => {
+        const p = defaults({ fill: false })
+        const data = await squaddleTool.prepare!(p, { frame })
+        const plain = squaddleTool.lineArt(p, { frame }, null)
+        const lines = hidden(data) as { lines: PackedParts; count: number }
+        expect(lines.count).toBe(3)
+        expect(unpackPieces(lines.lines).map((l) => l.points)).toEqual(plain.map((l) => l.points))
+        expect(squaddleTool.lineArt(p, { frame }, data)).toEqual(plain)
     })
 
     it('multi pens: the first half of the rings is pen 2, the second half pen 5', async () => {
@@ -111,5 +126,41 @@ describe('squaddleTool', () => {
             expect(pens).toEqual(fill ? [...pens].sort().reverse() : [...pens].sort())
             expect(new Set(pens)).toEqual(new Set([2, 5]))
         }
+    })
+})
+
+describe('squaddleShapesNode and squaddleSheet', () => {
+    const shapeKeys = [
+        'shapes',
+        'rotation',
+        'fill',
+        'xStride',
+        'yStride',
+        'xAmplitude',
+        'yAmplitude',
+        'xWobbleFreq',
+        'yWobbleFreq',
+        'xWobblePhase',
+        'yWobblePhase',
+        'radiusX',
+        'radiusY',
+        'radiusWobble',
+        'radiusFreq',
+    ]
+
+    it('the shapes node has the 15 shape keys of the sheet, with the same spec objects', () => {
+        expect(Object.keys(squaddleShapesNode.params)).toEqual(shapeKeys)
+        for (const key of shapeKeys) {
+            expect(squaddleShapesNode.params[key as keyof typeof squaddleShapesNode.params]).toBe(
+                squaddleSheet[key as keyof typeof squaddleSheet]
+            )
+        }
+    })
+
+    it('a shared node of the chain has the spec of the sheet, except default, reset and hint', () => {
+        expect(sharedSpecMismatches(squaddleSheet, ringsChain('squaddle-shapes'))).toEqual({
+            checked: 14,
+            mismatches: [],
+        })
     })
 })

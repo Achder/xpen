@@ -1,8 +1,14 @@
+import type { Style, VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
+import type { ParamSchema, ParamValue, Tool } from '../define'
+import { compileGraph } from '../graph/compile'
+import { ribbonChain } from '../graph/splits'
+import type { ShapeLines } from '../graph/types'
 import { defaultParams } from '../params'
 import { ribbonTool } from '../registry'
+import { sharedSpecMismatches } from '../test-variants'
 import { simplex3 } from '../noise'
-import { centerlines, noiseTrack, offsetPath } from './ribbon'
+import { centerlines, noiseTrack, offsetPath, ribbonBandsNode, ribbonColoursNode, ribbonSheet } from './ribbon'
 
 const frame = { w: 180, h: 267 }
 const ctx = { frame }
@@ -13,8 +19,8 @@ function params(over: Record<string, unknown> = {}) {
 }
 function run(over: Record<string, unknown> = {}) {
     const p = params(over)
-    const data = ribbonTool.prepare!(p, ctx) as Data
-    return { data, lines: ribbonTool.lineArt(p, ctx, data) }
+    const data = ribbonTool.prepare!(p, ctx) as { core: Data }
+    return { data: data.core, lines: ribbonTool.lineArt(p, ctx, data) }
 }
 const length = (xs: number[], ys: number[]) => {
     let s = 0
@@ -290,5 +296,148 @@ describe('ribbon', () => {
         const first = run(few).lines
         expect(run(few).lines).toEqual(first)
         expect(run({ ...few, seed: 0.77 }).lines).not.toEqual(first)
+    })
+})
+
+describe('the Ribbon chain', () => {
+    const keys = Object.keys(ribbonSheet)
+    const sourceKeys = keys.slice(0, 17)
+    const colourKeys = ['background', 'lineColor', 'strokeWidth']
+
+    it('Ribbon Bands has the 17 keys of the sheet up to the wobble, Ribbon Colours the 3 colour keys, same specs', () => {
+        expect(sourceKeys[0]).toBe('width')
+        expect(sourceKeys[16]).toBe('wobbleBends')
+        expect(Object.keys(ribbonBandsNode.params)).toEqual(sourceKeys)
+        expect(Object.keys(ribbonColoursNode.params)).toEqual(colourKeys)
+        expect(keys).toEqual([...sourceKeys, ...colourKeys, 'pens'])
+        const sheet = ribbonSheet as ParamSchema
+        for (const [key, spec] of Object.entries(ribbonBandsNode.params)) expect(spec).toBe(sheet[key])
+        for (const [key, spec] of Object.entries(ribbonColoursNode.params)) expect(spec).toBe(sheet[key])
+    })
+
+    it('the nodes after the source have the specs of the sheet, except the hint of the pens', () => {
+        expect(sharedSpecMismatches(ribbonSheet, ribbonChain)).toEqual({ checked: 4, mismatches: [] })
+    })
+
+    it('runs in the worker and keeps only the lines and the course count of Ribbon Bands', () => {
+        expect(ribbonTool.worker).toBe(true)
+        const data = ribbonTool.prepare!(params({ generations: 3 }), ctx) as Record<string, object>
+        expect(Object.keys(data)).toEqual(['core'])
+        expect(Object.keys(data.core)).toEqual(['lines', 'count'])
+    })
+
+    it('without prepared data the line art and the colour throw', () => {
+        const target = new Proxy({} as VectorTarget, { get: () => () => {} })
+        expect(() => ribbonTool.lineArt(params(), ctx, undefined)).toThrow()
+        expect(() => ribbonTool.color!(target, params(), ctx, undefined)).toThrow()
+    })
+
+    it('gives lines that are pieces and do not hide, each on the course of its part', () => {
+        const p = params({ generations: 5 })
+        const data = ribbonBandsNode.prepare!(p, ctx, {})
+        const v = ribbonBandsNode.lineArt(p, ctx, {}, data as never) as ShapeLines
+        expect(v).toMatchObject({ count: 5, hides: false, cut: true, prepared: true })
+        expect(v.shapeCount).toBeUndefined()
+        expect(v.fills).toBeUndefined()
+        expect(v.lines.length).toBeGreaterThan(0)
+        expect(v.lines.every((l) => Number.isInteger(l.part) && l.part >= 0 && l.part < 5)).toBe(true)
+        // one unpack behind the getter
+        expect(v.lines).toBe(v.lines)
+    })
+})
+
+describe('the Ribbon nodes in odd graphs', () => {
+    const size = { w: 100, h: 150 }
+    const sized = { frame: size }
+    const few = { generations: 10 }
+    /** The line art in both pen modes and the colour calls of a tool; each must run. */
+    async function run(tool: Tool<any, any>, over: Record<string, ParamValue> = {}) {
+        const arts: { pen: number; points: number[] }[][] = []
+        for (const penMode of ['single', 'multi']) {
+            const p = { ...defaultParams(tool.params), penMode, pens: [1, 2], ...over }
+            arts.push(tool.lineArt(p, sized, await tool.prepare?.(p, sized)))
+        }
+        for (const l of arts.flat()) expect(l.points.every(Number.isFinite)).toBe(true)
+        const p = { ...defaultParams(tool.params), ...over }
+        const calls: { kind: string; style: Style }[] = []
+        const target = new Proxy({} as VectorTarget, {
+            get:
+                (_, kind: string) =>
+                (...args: unknown[]) =>
+                    void calls.push({ kind, style: args.at(-1) as Style }),
+        })
+        tool.color!(target, p, sized, await tool.prepare?.(p, sized))
+        return { arts, pens: arts.map((a) => new Set(a.map((l) => l.pen))), calls }
+    }
+    /** Nodes (id = type) wired in a line, in order, then Position, Border and Plot. */
+    function chain(...types: string[]) {
+        const all = [...types, 'position', 'border', 'plot']
+        return compileGraph({
+            nodes: all.map((t) => ({ id: t, type: t })),
+            wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: i + 1 < types.length ? 'shapes' : 'art' })),
+        })
+    }
+
+    it('Review Focus 3: runs Ribbon Bands straight into Ribbon Colours: every line on pen 1', async () => {
+        const { arts, pens, calls } = await run(chain('ribbon-bands', 'ribbon-colours'), few)
+        const template = await run(ribbonTool, few)
+        expect(arts.map((a) => a.length)).toEqual(template.arts.map((a) => a.length))
+        expect(pens).toEqual([new Set([1]), new Set([1])])
+        expect(calls).toEqual(template.calls)
+    })
+
+    it('Review Focus 3: Hidden Lines after Ribbon Bands changes nothing', async () => {
+        const tool = chain('ribbon-bands', 'hidden-lines', 'spread-pens', 'ribbon-colours')
+        const got = await run(tool, few)
+        const want = await run(ribbonTool, few)
+        expect(got.arts).toEqual(want.arts)
+        expect(got.calls).toEqual(want.calls)
+    })
+
+    it('Review Focus 3: runs with Join Lines after Spread Pens', async () => {
+        const tool = chain('ribbon-bands', 'spread-pens', 'join-lines', 'ribbon-colours')
+        const { arts, calls } = await run(tool, few)
+        expect(arts[0].length).toBeGreaterThan(0)
+        expect(calls[0].kind).toBe('rect')
+        expect(calls.length).toBeGreaterThan(1)
+    })
+
+    it('Review Focus 4: Ramp Colours gives each course a colour, see-through', async () => {
+        const tool = chain('ribbon-bands', 'spread-pens', 'ramp-colours')
+        const p = defaultParams(tool.params)
+        expect(p.strokeAlpha).toBeLessThan(1)
+        const { calls } = await run(tool, few)
+        expect(new Set(calls.map((c) => c.style.stroke)).size).toBeGreaterThan(1)
+        for (const { kind, style } of calls) {
+            expect(kind).toBe('path')
+            expect(Object.keys(style)).toEqual(['stroke', 'strokeWidth', 'strokeOpacity'])
+            expect(style.strokeOpacity).toBe(p.strokeAlpha)
+        }
+    })
+
+    it('fills the faces of Fabric Sheet with the background colour, so they hide and the lines show', async () => {
+        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'ribbon-colours')
+        const { calls } = await run(tool, { rows: 8, background: '#123456', lineColor: '#abcdef' })
+        const faces = calls.filter((c) => c.kind === 'path' && c.style.fill !== undefined)
+        expect(faces.length).toBeGreaterThan(0)
+        expect(new Set(faces.map((c) => c.style.fill))).toEqual(new Set(['#123456']))
+        expect(calls.some((c) => c.style.fill === '#abcdef')).toBe(false)
+    })
+
+    it('Review Focus 4: runs Wave Rows into Ribbon Colours', async () => {
+        const tool = chain('wave-rows', 'fill-below', 'hidden-lines', 'spread-pens', 'ribbon-colours')
+        const { arts, calls } = await run(tool)
+        for (const art of arts) expect(art.length).toBeGreaterThan(0)
+        expect(calls[0].kind).toBe('rect')
+        expect(calls.length).toBeGreaterThan(1)
+    })
+
+    it('Review Focus 5: two courses, one ribbon and six ribbons draw in both modes', async () => {
+        for (const over of [{ generations: 2 }, { ...few, ribbons: 1 }, { ...few, ribbons: 6 }]) {
+            const { arts, calls } = await run(ribbonTool, over)
+            for (const art of arts) expect(art.length).toBeGreaterThan(0)
+            expect(calls[0].kind).toBe('rect')
+            expect(calls).toHaveLength(arts[0].length + 1)
+        }
     })
 })
