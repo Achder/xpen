@@ -39,7 +39,10 @@ export interface ShapeLines {
     hides: boolean
     /** The pen of each part (Spread Pens); absent: pen 1. */
     pens?: number[]
-    /** The outlines that shape i hides with (nonzero rule), index = shape. Absent: the lines of the shape. */
+    /**
+     * The outlines that shape i hides with (nonzero rule), index = shape. Absent: the lines of the shape. With `hides`
+     * false they are only the areas of the shape, which Hatch fills.
+     */
     fills?: number[][][]
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean

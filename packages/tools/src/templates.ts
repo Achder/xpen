@@ -57,9 +57,15 @@ export function coreTemplate(id: string, name: string, coreType: string, positio
  * A built-in template whose core is a chain: `<chain>` → place → border → plot, with the sheet of the old tool. A sheet
  * key belongs to the first chain node that has it; that node takes the sheet default, is exposed with it, and the sheet
  * gives the param order and its resets and hints, and its `visibleWhen` where the node has none. Chain params that the
- * sheet does not have are not exposed.
+ * sheet does not have are not exposed. `position: false`: no `place` node, for a source that places its art itself.
  */
-export function splitTemplate(id: string, name: string, chain: readonly SplitStep[], sheet: ParamSchema): Template {
+export function splitTemplate(
+    id: string,
+    name: string,
+    chain: readonly SplitStep[],
+    sheet: ParamSchema,
+    options: { position?: boolean } = {}
+): Template {
     const ids = chain.map((step, i) => (i === 0 ? 'core' : `core-${step.suffix}`))
     const typeOf = new Map<string, string>(chain.map((step, i) => [ids[i], step.type]))
     typeOf.set('place', 'position').set('plot', 'plot').set('border', 'border')
@@ -70,9 +76,10 @@ export function splitTemplate(id: string, name: string, chain: readonly SplitSte
         if (at === undefined) throw new Error(`No node of the ${name} chain has the param ${key}`)
         owner.set(key, at)
     }
-    const wired = [...ids, 'place', 'border', 'plot']
+    const placed = options.position === false ? ids : [...ids, 'place']
+    const wired = [...placed, 'border', 'plot']
     const sheetValues = defaultParams(sheet)
-    const nodes = [...ids, 'place', 'plot', 'border'].map((nodeId) => {
+    const nodes = [...placed, 'plot', 'border'].map((nodeId) => {
         const params = defaultParams(schemaOf(nodeId))
         for (const key of Object.keys(params)) if (owner.get(key) === nodeId) params[key] = sheetValues[key]
         return { id: nodeId, type: typeOf.get(nodeId)!, x: 220 * wired.indexOf(nodeId), y: 0, params }

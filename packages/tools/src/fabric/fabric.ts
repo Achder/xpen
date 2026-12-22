@@ -629,9 +629,9 @@ const { visibleWhen: _rowRule, ...rowPen } = fabricSheet.rowPen
 const { visibleWhen: _columnRule, ...columnPen } = fabricSheet.columnPen
 
 /** Gives the rows and the columns a pen each. */
-export const fabricPensNode = kindPensNode('fabric-pens', 'Row and Column Pens', 'rowPen', 'columnPen', {
-    first: rowPen,
-    second: columnPen,
+export const fabricPensNode = kindPensNode('fabric-pens', 'Row and Column Pens', ['rowPen', 'columnPen'], {
+    rowPen,
+    columnPen,
 })
 
 /** Paints the strips in a ramp of three colours over their light, and their lines in one colour. */

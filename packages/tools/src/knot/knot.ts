@@ -784,10 +784,7 @@ const { visibleWhen: _ringRule, ...ringPen } = knotSheet.ringPen
 const { visibleWhen: _lengthRule, ...lengthPen } = knotSheet.lengthPen
 
 /** Gives the ring edges and the lengthwise edges a pen each. */
-export const knotPensNode = kindPensNode('knot-pens', 'Knot Pens', 'ringPen', 'lengthPen', {
-    first: ringPen,
-    second: lengthPen,
-})
+export const knotPensNode = kindPensNode('knot-pens', 'Knot Pens', ['ringPen', 'lengthPen'], { ringPen, lengthPen })
 
 /** Draws the background, then paints the faces in a ramp of three colours over their light, far faces fading into it. */
 export const knotColoursNode = defineNode({

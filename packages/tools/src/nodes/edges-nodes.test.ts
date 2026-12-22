@@ -114,16 +114,16 @@ describe('join edges', () => {
 
 describe('pens by line kind', () => {
     const specs = {
-        first: { kind: 'pen', label: 'A Pen', hint: 'A.', section: 'Pens', default: 1 },
-        second: { kind: 'pen', label: 'B Pen', hint: 'B.', section: 'Pens', default: 1 },
+        aPen: { kind: 'pen', label: 'A Pen', hint: 'A.', section: 'Pens', default: 1 },
+        bPen: { kind: 'pen', label: 'B Pen', hint: 'B.', section: 'Pens', default: 1 },
     } as const
-    const node = kindPensNode('test-pens', 'Test Pens', 'aPen', 'bPen', specs)
+    const node = kindPensNode('test-pens', 'Test Pens', ['aPen', 'bPen'], specs)
     const run = (p: Record<string, ParamValue>, v: ShapeLines) => node.lineArt(p, ctx, { shapes: v }, undefined)
 
     it('has the two pen params under its keys, as given', () => {
         expect(Object.keys(node.params)).toEqual(['aPen', 'bPen'])
-        expect(node.params.aPen).toBe(specs.first)
-        expect(node.params.bPen).toBe(specs.second)
+        expect(node.params.aPen).toBe(specs.aPen)
+        expect(node.params.bPen).toBe(specs.bPen)
         expect(node).toMatchObject({ type: 'test-pens', name: 'Test Pens', category: 'modify', output: 'shapes' })
     })
 
@@ -143,16 +143,29 @@ describe('pens by line kind', () => {
         expect(run({ penMode: 'multi', aPen: 2, bPen: 3 }, v).pens).toEqual([2, 3, 2, 3, 2])
         expect(run({ penMode: 'single', aPen: 2, bPen: 3 }, v).pens).toEqual([1, 1, 1, 1, 1])
     })
+
+    it('goes through three keys in turn', () => {
+        const cPen = { kind: 'pen', label: 'C Pen', hint: 'C.', section: 'Pens', default: 1 } as const
+        const three = kindPensNode('test-pens', 'Test Pens', ['aPen', 'bPen', 'cPen'], { ...specs, cPen })
+        const pens = (penMode: string) =>
+            three.lineArt({ penMode, aPen: 2, bPen: 3, cPen: 4 }, ctx, { shapes: shapes({ count: 5 }) }, undefined).pens
+        expect(pens('multi')).toEqual([2, 3, 4, 2, 3])
+        expect(pens('single')).toEqual([1, 1, 1, 1, 1])
+    })
+
+    it('gives a pen for each key also when the source has fewer parts', () => {
+        expect(run({ penMode: 'multi', aPen: 2, bPen: 3 }, shapes({ count: 1 })).pens).toEqual([2, 3])
+    })
 })
 
 describe('whole lines', () => {
     it('stay whole through a kind pens node and Spread Pens', () => {
         const specs = {
-            first: { kind: 'pen', label: 'A Pen', hint: 'A.', section: 'Pens', default: 1 },
-            second: { kind: 'pen', label: 'B Pen', hint: 'B.', section: 'Pens', default: 1 },
+            aPen: { kind: 'pen', label: 'A Pen', hint: 'A.', section: 'Pens', default: 1 },
+            bPen: { kind: 'pen', label: 'B Pen', hint: 'B.', section: 'Pens', default: 1 },
         } as const
         const v = shapes({ lines: PIECES, whole: true })
-        const kind = kindPensNode('test-pens', 'Test Pens', 'aPen', 'bPen', specs)
+        const kind = kindPensNode('test-pens', 'Test Pens', ['aPen', 'bPen'], specs)
         const p = { penMode: 'multi', aPen: 2, bPen: 3 }
         expect(kind.lineArt(p, ctx, { shapes: v }, undefined)).toMatchObject({ whole: true })
         const spread = spreadPensNode.lineArt(

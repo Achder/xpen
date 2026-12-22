@@ -9,6 +9,7 @@ import { orbColoursNode, orbSlicesNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
 import { connectRowsNode } from '../nodes/connect-rows'
 import { fillBelowNode } from '../nodes/fill-below'
+import { hatchNode } from '../nodes/hatch'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
 import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
@@ -59,6 +60,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         joinLinesNode,
         joinEdgesNode,
         plainBackgroundNode,
+        hatchNode,
         ...coreNodes,
         swirlyRingsNode,
         squaddleShapesNode,

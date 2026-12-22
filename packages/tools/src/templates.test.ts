@@ -2,9 +2,9 @@ import { describe, expect, test } from 'vitest'
 import type { ParamSchema } from './define'
 import { compileGraph } from './graph/compile'
 import { sanitizeGraph, structureOf } from './graph/graph'
-import { getNodeType } from './graph/nodes'
+import { getNodeType, nodeTypes } from './graph/nodes'
 import { getTemplate, splitTemplate, templates } from './templates'
-import type { CompiledTool, GraphStructure, Wire } from './graph/types'
+import { defineNode, type CompiledTool, type GraphStructure, type Wire } from './graph/types'
 import { getTool, gridTool, toolFor } from './registry'
 import { hiddenParams } from './test-variants'
 import type { SplitStep } from './graph/splits'
@@ -153,5 +153,57 @@ describe('a visibleWhen of a sheet', () => {
         } finally {
             t.specs![ref] = before
         }
+    })
+})
+
+describe('splitTemplate and Position', () => {
+    const chain: SplitStep[] = [{ suffix: '', type: 'test-art', input: '' }]
+    const node = defineNode({
+        type: 'test-art',
+        name: 'Test Art',
+        category: 'source',
+        inputs: [],
+        output: 'art',
+        params: { size: { kind: 'number', label: 'Size', hint: 'Size.', min: 0, max: 9, step: 1, default: 1 } },
+        lineArt: () => [],
+    })
+    const graph = (options?: { position?: boolean }) => {
+        nodeTypes.set(node.type, node)
+        try {
+            return splitTemplate('t', 'T', chain, node.params, options).graph
+        } finally {
+            nodeTypes.delete(node.type)
+        }
+    }
+    const wires = (ids: string[]) => ids.slice(1).map((to, i) => ({ from: ids[i], to, input: 'art' }))
+
+    test('position: false gives core, border and plot only', () => {
+        const g = graph({ position: false })
+        expect(g.nodes.map((n) => [n.id, n.x])).toEqual([
+            ['core', 0],
+            ['plot', 440],
+            ['border', 220],
+        ])
+        expect(g.wires).toEqual(wires(['core', 'border', 'plot']))
+        expect(g.exposed).toContain('core.size')
+        expect(g.exposed.filter((ref) => ref.startsWith('place.'))).toEqual([])
+    })
+
+    test('without the option the Position node is there', () => {
+        const g = graph()
+        expect(g.nodes.map((n) => n.id)).toEqual(['core', 'place', 'plot', 'border'])
+        expect(g.wires).toEqual(wires(['core', 'place', 'border', 'plot']))
+        expect(graph({})).toEqual(g)
+    })
+
+    test.each([
+        ['swirly', ['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg']],
+        ['river', ['core', 'core-pens', 'core-colours']],
+    ])('%s keeps its nodes and wires', (id, ids) => {
+        const g = getTemplate(id)!.graph
+        expect(g.nodes.map((n) => n.id)).toEqual([...ids, 'place', 'plot', 'border'])
+        expect(g.wires.map((w) => [w.from, w.to])).toEqual(
+            wires([...ids, 'place', 'border', 'plot']).map((w) => [w.from, w.to])
+        )
     })
 })
