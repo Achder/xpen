@@ -10,7 +10,7 @@ import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
 import { orbSheet } from '../orb/orb'
 import { ribbonSheet } from '../ribbon/ribbon'
-import { coreTemplate, getTemplate, splitTemplate } from '../templates'
+import { getTemplate, splitTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
 import { textSheet } from '../text/text'
 import { twistSheet } from '../twist/twist'
@@ -358,7 +358,7 @@ describe('splitTemplate', () => {
         expect(() => splitTemplate('t', 'T', testChain, { ...sheet, nope: own.width })).toThrow(/nope/)
     })
     it('is what the old template graph of the core type expands to', () => {
-        const old = coreTemplate('t', 'T', source.type, true).graph
+        const old = splitTemplate('t', 'T', [{ suffix: '', type: source.type, input: '' }], source.params).graph
         const got = sanitizeGraph(expandSplits(old, new Map([[source.type, testChain]])))!
         const want = splitTemplate('t', 'T', testChain, own).graph
         expect(structureKey(structureOf(got))).toBe(structureKey(structureOf(want)))

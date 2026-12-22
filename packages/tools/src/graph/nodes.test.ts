@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { defineTool } from '../define'
 import { defaultParams } from '../params'
 import { compileGraph } from './compile'
-import { coreNode } from './core'
 import { getNodeType, nodeTypes } from './nodes'
-import { chainTool } from './test-nodes'
+import { chainTool, coreNode } from './test-nodes'
 
 const frame = { w: 100, h: 50 }
 const lineTool = (id: string, points: number[]) =>

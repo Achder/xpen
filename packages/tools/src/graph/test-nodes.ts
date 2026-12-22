@@ -4,9 +4,8 @@ import type { Tool } from '../define'
 import { isDraft } from '../draft'
 import { defaultParams } from '../params'
 import { compileGraph } from './compile'
-import { coreNode } from './core'
 import { getNodeType } from './nodes'
-import { defineNode, type CompiledTool, type Graph, type NodeLookup } from './types'
+import { defineNode, type CompiledTool, type Graph, type NodeLookup, type NodeType } from './types'
 
 const num = (label: string, d = 0) =>
     ({ kind: 'number', label, min: -100, max: 100, step: 1, default: d, hint: label }) as const
@@ -205,6 +204,30 @@ export function graphOf(nodes: [string, string][], wires: [string, string, strin
         nodes: nodes.map(([id, type]) => ({ id, type, x: 0, y: 0, params: defaultParams(testTypes(type)!.params) })),
         wires: wires.map(([from, to, input]) => ({ from, to, input })),
         exposed: [],
+    }
+}
+
+/** An existing tool as one source node: it draws what the tool draws, with the same values, frame and data. */
+export function coreNode(tool: Tool<any, any>): NodeType<any, any> {
+    const { lineArt, color } = tool
+    return {
+        type: tool.id,
+        name: tool.name,
+        category: 'source',
+        inputs: [],
+        output: 'art',
+        params: tool.params,
+        worker: tool.worker,
+        prepareDeps: tool.prepareDeps,
+        prepareUsesFrame: tool.prepareUsesFrame,
+        clipToFrame: tool.clipToFrame,
+        gpuPreview: tool.gpuPreview,
+        prepare: tool.prepare,
+        canvas: tool.canvas,
+        messages: tool.messages,
+        dynamicOptions: tool.dynamicOptions,
+        lineArt: (p, ctx, _inputs, data) => lineArt(p, ctx, data),
+        color: color && ((target, p, ctx, _inputs, data) => color(target, p, ctx, data)),
     }
 }
 

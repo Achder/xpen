@@ -19,6 +19,7 @@ import {
 } from './graph/splits'
 import type { SpecOverride, Template } from './graph/types'
 import { gridSheet } from './grid/grid'
+import { importSheet } from './import/tool'
 import { knotSheet } from './knot/knot'
 import { orbSheet } from './orb/orb'
 import { defaultParams } from './params'
@@ -29,33 +30,6 @@ import { textSheet } from './text/text'
 import { twistSheet } from './twist/twist'
 import { wavesSheet } from './waves/waves'
 import { wordySheet } from './wordy/wordy'
-
-/**
- * A built-in tool as a graph: the core node, its Position (unless the core places its art itself), the border and the
- * plot, each with its default values and every param exposed.
- */
-export function coreTemplate(id: string, name: string, coreType: string, position: boolean): Template {
-    const types: Record<string, string> = { core: coreType, place: 'position', plot: 'plot', border: 'border' }
-    const chain = position ? ['core', 'place', 'border', 'plot'] : ['core', 'border', 'plot']
-    const ids = position ? ['core', 'place', 'plot', 'border'] : ['core', 'plot', 'border']
-    const nodes = ids.map((nodeId) => ({
-        id: nodeId,
-        type: types[nodeId],
-        x: 220 * chain.indexOf(nodeId),
-        y: 0,
-        params: defaultParams(getNodeType(types[nodeId])!.params),
-    }))
-    return {
-        id,
-        name,
-        graph: {
-            version: 1,
-            nodes,
-            wires: chain.slice(1).map((to, i) => ({ from: chain[i], to, input: 'art' })),
-            exposed: nodes.flatMap((n) => Object.keys(n.params).map((key) => `${n.id}.${key}`)),
-        },
-    }
-}
 
 /**
  * A built-in template whose core is a chain: `<chain>` → place → border → plot, with the sheet of the old tool. A sheet
@@ -135,7 +109,7 @@ export const templates: Template[] = [
     splitTemplate('twist', 'Twist', twistChain, twistSheet),
     // the id stays 'river' (the tool's earlier name), so saved documents, presets and graphs open
     splitTemplate('river', 'Ribbon', ribbonChain, ribbonSheet),
-    coreTemplate('import', 'Import', 'import', true),
+    splitTemplate('import', 'Import', [{ suffix: '', type: 'import', input: '' }], importSheet),
 ]
 
 export function getTemplate(id: string): Template | undefined {

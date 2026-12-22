@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { geometryBounds } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
+import { sanitizeGraph, structureOf, withoutFiles } from '../graph/graph'
+import { getNodeType } from '../graph/nodes'
+import { valuesOf } from '../graph/values'
 import { defaultParams } from '../params'
-import { getTool } from '../registry'
-import { importTool } from './tool'
+import { getTool, gridTool, toolFor } from '../registry'
+import { getTemplate } from '../templates'
+import { importNode } from './tool'
 
-type P = Parameters<NonNullable<typeof importTool.prepare>>[0]
+type P = Parameters<NonNullable<typeof importNode.prepare>>[0]
 
 const frame = { w: 180, h: 267 }
 const ctx = { frame }
@@ -17,23 +21,23 @@ const twoLayers =
     '<line x1="0" y1="0" x2="0" y2="10" stroke="#f00"/><line x1="0" y1="5" x2="10" y2="5" stroke="#f00"/></svg>'
 
 async function run(over: Record<string, unknown>) {
-    const p = { ...defaultParams(importTool.params), ...over } as P
-    const data = await importTool.prepare!(p, ctx)
+    const p = { ...defaultParams(importNode.params), ...over } as P
+    const data = await importNode.prepare!(p, ctx, {})
     return {
         data,
-        lineArt: importTool.lineArt(p, ctx, data),
-        messages: importTool.messages!(p, data),
-        options: importTool.dynamicOptions!(data),
+        lineArt: importNode.lineArt(p, ctx, {}, data),
+        messages: importNode.messages!(p, data),
+        options: importNode.dynamicOptions!(data),
     }
 }
 
-describe('importTool', () => {
+describe('importNode', () => {
     it('is registered after grid', () => {
-        expect(getTool('import')?.id).toBe(importTool.id)
+        expect(getTool('import')?.id).toBe(importNode.type)
     })
 
     it('opts out of frame clipping so an oversized import is never cut silently', () => {
-        expect(importTool.clipToFrame).toBe(false)
+        expect(importNode.clipToFrame).toBe(false)
     })
 
     it('asks for a file when there is none', async () => {
@@ -192,4 +196,82 @@ it('keeps hatch spacing and direction when the position node scales and turns th
     expect(ys.length).toBeGreaterThan(100)
     for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeCloseTo(1)
     for (const { points } of geometry) expect(points[1]).toBeCloseTo(points[3])
+})
+
+describe('the Import node in graphs', () => {
+    it('has the template Import → Position → Border → Plot with every param exposed', () => {
+        const node = (id: string, type: string, x: number) => ({
+            id,
+            type,
+            x,
+            y: 0,
+            params: defaultParams(getNodeType(type)!.params),
+        })
+        const nodes = [
+            node('core', 'import', 0),
+            node('place', 'position', 220),
+            node('plot', 'plot', 660),
+            node('border', 'border', 440),
+        ]
+        expect(getTemplate('import')!.graph).toStrictEqual({
+            version: 1,
+            nodes,
+            wires: [
+                { from: 'core', to: 'place', input: 'art' },
+                { from: 'place', to: 'border', input: 'art' },
+                { from: 'border', to: 'plot', input: 'art' },
+            ],
+            exposed: nodes.flatMap((n) => Object.keys(n.params).map((key) => `${n.id}.${key}`)),
+        })
+    })
+
+    it('draws with Grid through Merge, without colour mode and on the main thread', async () => {
+        const grid = getTemplate('grid')!.graph
+        const last = grid.wires.find((w) => w.to === 'place')!
+        const defaults = (type: string) => defaultParams(getNodeType(type)!.params)
+        const graph = {
+            ...grid,
+            nodes: [
+                ...grid.nodes,
+                {
+                    id: 'n1',
+                    type: 'import',
+                    x: 0,
+                    y: 0,
+                    params: { ...defaults('import'), file: { name: 'sq.svg', text: square } },
+                },
+                { id: 'n2', type: 'merge', x: 0, y: 0, params: {} },
+            ],
+            wires: [
+                ...grid.wires.filter((w) => w !== last),
+                { from: last.from, to: 'n2', input: 'back' },
+                { from: 'n1', to: 'n2', input: 'front' },
+                { from: 'n2', to: 'place', input: 'art' },
+            ],
+        }
+        const tool = toolFor(structureOf(graph))
+        expect(tool.color).toBeUndefined()
+        expect(tool.worker).toBe(false)
+        const p = valuesOf(graph)
+        const lines = tool.lineArt(p, ctx, await tool.prepare!(p, ctx))
+        const gridValues = defaultParams(gridTool.params)
+        const gridLines = gridTool.lineArt(gridValues, ctx, await gridTool.prepare?.(gridValues, ctx))
+        expect(gridLines.length).toBeGreaterThan(0)
+        expect(lines.slice(0, gridLines.length)).toEqual(gridLines)
+        expect(lines).toHaveLength(gridLines.length + 1)
+    })
+
+    it('loads a stored graph with its values and without a file', () => {
+        const template = getTemplate('import')!.graph
+        const used = {
+            ...template,
+            nodes: template.nodes.map((n) =>
+                n.id === 'core'
+                    ? { ...n, params: { ...n.params, fit: 'actual', file: { name: 'sq.svg', text: square } } }
+                    : n
+            ),
+        }
+        const loaded = sanitizeGraph(JSON.parse(JSON.stringify(withoutFiles(used))))!
+        expect(loaded.nodes.find((n) => n.type === 'import')!.params).toMatchObject({ fit: 'actual', file: null })
+    })
 })

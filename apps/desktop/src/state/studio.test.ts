@@ -1,18 +1,18 @@
 import {
-    coreNode,
-    coreTemplate,
     defaultParams,
-    defineTool,
+    defineNode,
     getTemplate,
     gridTool,
     importTool,
     modesOf,
     nodeTypes,
+    splitTemplate,
     squaddleTool,
     swirlyTool,
     templates,
     toolOf,
     valuesOf,
+    type AnyNodeType,
     type Graph,
     type Template,
 } from '@xpen/tools'
@@ -71,19 +71,25 @@ function presetGraph(id: string, core: Record<string, unknown>): unknown {
     const g = getTemplate(id)!.graph
     return { ...g, nodes: g.nodes.map((n) => (n.id === 'core' ? { ...n, params: core } : n)) }
 }
-/** Registers a tool as a node type and a template while `run` runs. */
-async function withTemplate(tool: Parameters<typeof coreNode>[0], run: () => void | Promise<void>) {
-    nodeTypes.set(tool.id, coreNode(tool))
-    templates.push(coreTemplate(tool.id, tool.name, tool.id, true))
+/** A source node with the params of a made-up tool, which draws nothing. */
+const fakeSource = <const S extends Parameters<typeof defineNode>[0]['params']>(
+    type: string,
+    name: string,
+    params: S
+) => defineNode({ type, name, category: 'source', inputs: [], output: 'art', params, lineArt: () => [] })
+/** Registers a node type and a template of it while `run` runs. */
+async function withTemplate(tool: AnyNodeType, run: () => void | Promise<void>) {
+    nodeTypes.set(tool.type, tool)
+    templates.push(splitTemplate(tool.type, tool.name, [{ suffix: '', type: tool.type, input: '' }], tool.params))
     try {
         resetStudioStore()
         await run()
     } finally {
         templates.splice(
-            templates.findIndex((t) => t.id === tool.id),
+            templates.findIndex((t) => t.id === tool.type),
             1
         )
-        nodeTypes.delete(tool.id)
+        nodeTypes.delete(tool.type)
         resetStudioStore()
     }
 }
@@ -266,11 +272,9 @@ test('a file param is never written to storage', async () => {
 })
 
 test('an image param is stored in memory but persisted as null', async () => {
-    const fake = defineTool({
-        id: 'imgtool',
-        name: 'Img',
-        params: { img: { kind: 'image', label: 'Image' }, n: { kind: 'seed', label: 'S', default: 0.5 } },
-        lineArt: () => [],
+    const fake = fakeSource('imgtool', 'Img', {
+        img: { kind: 'image', label: 'Image' },
+        n: { kind: 'seed', label: 'S', default: 0.5 },
     })
     await withTemplate(fake, async () => {
         const image = { id: 'i', name: 'secret.png', width: 1, height: 1, pixels: new Uint8ClampedArray(4) }
@@ -289,15 +293,10 @@ test('an image param is stored in memory but persisted as null', async () => {
 })
 
 // a tool with an image param, registered only for the tests that need one
-const photoTool = defineTool({
-    id: 'photo',
-    name: 'Photo',
-    params: {
-        image: { kind: 'image', label: 'Image' },
-        brightness: { kind: 'number', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 0.5 },
-        gamma: { kind: 'number', label: 'Gamma', min: 0.1, max: 4, step: 0.01, default: 1 },
-    },
-    lineArt: () => [],
+const photoTool = fakeSource('photo', 'Photo', {
+    image: { kind: 'image', label: 'Image' },
+    brightness: { kind: 'number', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 0.5 },
+    gamma: { kind: 'number', label: 'Gamma', min: 0.1, max: 4, step: 0.01, default: 1 },
 })
 
 function withPhotoTool(run: () => void) {

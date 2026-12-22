@@ -3,7 +3,7 @@ import { cityColoursNode, cityMapNode, cityPensNode } from '../city/city'
 import { displaceColoursNode, displacedRowsNode } from '../displace/displace'
 import { fabricColoursNode, fabricPensNode, fabricSheetNode } from '../fabric/fabric'
 import { gridColoursNode, warpedGridNode } from '../grid/grid'
-import { importTool } from '../import/tool'
+import { importNode } from '../import/tool'
 import { knotColoursNode, knotPensNode, knotTubeNode } from '../knot/knot'
 import { orbColoursNode, orbSlicesNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
@@ -24,7 +24,6 @@ import { textBlocksNode, textColoursNode, textPensNode } from '../text/text'
 import { twistColoursNode, twistStackNode } from '../twist/twist'
 import { waveColoursNode, waveRowsNode } from '../waves/waves'
 import { wordyCopiesNode } from '../wordy/wordy'
-import { coreNode } from './core'
 import { defineNode, type AnyNodeType, type NodeLookup } from './types'
 
 /** Draws the back art, then the front art over it. */
@@ -40,9 +39,6 @@ export const mergeNode = defineNode({
     params: {},
     lineArt: (_p, _ctx, inputs) => [...inputs.back, ...inputs.front],
 })
-
-/** The studio tools as source nodes: the node type is the tool id. */
-const coreNodes = [importTool].map(coreNode)
 
 /** Every node type, by its permanent `type` name. */
 export const nodeTypes = new Map<string, AnyNodeType>(
@@ -61,7 +57,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         joinEdgesNode,
         plainBackgroundNode,
         hatchNode,
-        ...coreNodes,
+        importNode,
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,

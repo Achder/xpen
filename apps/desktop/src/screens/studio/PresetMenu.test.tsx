@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { coreNode, coreTemplate, defineTool, nodeTypes, templates, valuesOf, type Graph } from '@xpen/tools'
+import { defineNode, nodeTypes, splitTemplate, templates, valuesOf, type Graph } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { resetPresetsStore, usePresets } from '../../state/presets'
 import { currentGraph, resetStudioStore, useStudio } from '../../state/studio'
@@ -97,14 +97,17 @@ test('a saved preset holds no file: not in the preset, not in storage', async ()
 })
 
 test('a saved preset holds no image: not in the preset, not in storage', async () => {
-    const fake = defineTool({
-        id: 'photo',
+    const fake = defineNode({
+        type: 'photo',
         name: 'Photo',
+        category: 'source',
+        inputs: [],
+        output: 'art',
         params: { image: { kind: 'image', label: 'Image' }, n: { kind: 'seed', label: 'S', default: 0.5 } },
         lineArt: () => [],
     })
-    nodeTypes.set(fake.id, coreNode(fake))
-    templates.push(coreTemplate(fake.id, fake.name, fake.id, true))
+    nodeTypes.set(fake.type, fake)
+    templates.push(splitTemplate(fake.type, fake.name, [{ suffix: '', type: fake.type, input: '' }], fake.params))
     try {
         resetStudioStore()
         const image = { id: 'i', name: 'secret.png', width: 1, height: 1, pixels: new Uint8ClampedArray(4) }
@@ -119,10 +122,10 @@ test('a saved preset holds no image: not in the preset, not in storage', async (
         expect(localStorage.getItem('xpen-presets-2')).not.toContain('secret')
     } finally {
         templates.splice(
-            templates.findIndex((t) => t.id === fake.id),
+            templates.findIndex((t) => t.id === fake.type),
             1
         )
-        nodeTypes.delete(fake.id)
+        nodeTypes.delete(fake.type)
         resetStudioStore()
     }
 })
