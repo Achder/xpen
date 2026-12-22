@@ -43,10 +43,13 @@ export interface CityIo {
     terrain(x: number, y: number): Promise<Float32Array>
 }
 
-const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
+const TILE_ORIGIN = 'https://tiles.openfreemap.org'
+const TILEJSON_URL = `${TILE_ORIGIN}/planet`
 const PHOTON_URL = 'https://photon.komoot.io/api'
 const TERRAIN_URL = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${DATA_ZOOM}`
 export const TERRAIN_SIZE = 256
+// A request that never answers would block the worker, and with it the previews of all tools.
+const TIMEOUT_MS = 30_000
 
 /** Terrarium: height m = R * 256 + G + B / 256 - 32768. */
 export function decodeTerrarium(rgba: Uint8ClampedArray): Float32Array {
@@ -130,21 +133,25 @@ async function ok(res: Response): Promise<Response> {
 export function makeCityIo(
     fetchFn: typeof fetch = (...a) => fetch(...a),
     delayMs = 600,
-    decodePng: (blob: Blob) => Promise<Uint8ClampedArray> = decodePngDefault
+    decodePng: (blob: Blob) => Promise<Uint8ClampedArray> = decodePngDefault,
+    timeoutMs = TIMEOUT_MS
 ): CityIo {
     const geocodes = new Map<string, Promise<{ lon: number; lat: number } | null>>()
     const tiles = new Map<string, Promise<CityTile>>()
     const heights = new Map<string, Promise<Float32Array>>()
     let template: Promise<string> | null = null
+    const get = (url: string) => fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) }).then(ok)
 
     const getTemplate = () => {
         if (!template) {
-            const p = fetchFn(TILEJSON_URL)
-                .then(ok)
+            const p = get(TILEJSON_URL)
                 .then((r) => r.json())
-                .then((j: { tiles?: string[] }) => {
+                .then((j: { tiles?: unknown[] }) => {
                     const t = j.tiles?.[0]
-                    if (!t) throw new Error('TileJSON has no tiles')
+                    // the slash keeps out look-alike hosts such as `tiles.openfreemap.org.example`
+                    if (typeof t !== 'string' || !t.startsWith(`${TILE_ORIGIN}/`)) {
+                        throw new Error('Unexpected tile address')
+                    }
                     return t
                 })
             template = p
@@ -160,10 +167,13 @@ export function makeCityIo(
             const q = address.trim().toLowerCase()
             return memo(geocodes, q, async () => {
                 if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs))
-                const res = await ok(await fetchFn(`${PHOTON_URL}?q=${encodeURIComponent(address.trim())}&limit=1`))
-                const json = (await res.json()) as { features?: { geometry?: { coordinates?: number[] } }[] }
-                const c = json.features?.[0]?.geometry?.coordinates
-                return c && c.length >= 2 ? { lon: c[0]!, lat: c[1]! } : null
+                const res = await get(`${PHOTON_URL}?q=${encodeURIComponent(address.trim())}&limit=1`)
+                const json = (await res.json()) as { features?: { geometry?: { coordinates?: unknown[] } }[] }
+                const [lon, lat] = json.features?.[0]?.geometry?.coordinates ?? []
+                // the map ends at 85.05 degrees; a bad answer must not reach the tile loop
+                const usable =
+                    typeof lon === 'number' && typeof lat === 'number' && Math.abs(lon) <= 180 && Math.abs(lat) <= 85.05
+                return usable ? { lon, lat } : null
             })
         },
         tile(x, y) {
@@ -172,14 +182,14 @@ export function makeCityIo(
                     .replace('{z}', String(DATA_ZOOM))
                     .replace('{x}', String(x))
                     .replace('{y}', String(y))
-                const res = await ok(await fetchFn(url))
+                const res = await get(url)
                 const buf = await res.arrayBuffer()
                 return { buildings: decodeBuildings(buf, x, y), streets: decodeStreets(buf, x, y) }
             })
         },
         terrain(x, y) {
             return memo(heights, `${x}/${y}`, async () => {
-                const res = await ok(await fetchFn(`${TERRAIN_URL}/${x}/${y}.png`))
+                const res = await get(`${TERRAIN_URL}/${x}/${y}.png`)
                 return decodeTerrarium(await decodePng(await res.blob()))
             })
         },
