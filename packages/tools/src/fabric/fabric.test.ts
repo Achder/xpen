@@ -258,12 +258,17 @@ describe('the Fabric chain', () => {
         for (const fill of [true, false]) {
             const p = defaults({ fill, rows: 60, lines: 'both' })
             const spy = vi.spyOn(fabricSheetNode, 'lineArt')
-            const data = await prepare(p)
-            expect(spy).toHaveBeenCalledTimes(1)
-            expect(fabricTool.lineArt(p, { frame }, data).length).toBeGreaterThan(0)
-            expect(fabricTool.lineArt({ ...p, penMode: 'multi', rowPen: 2 }, { frame }, data).length).toBeGreaterThan(0)
-            expect(spy).toHaveBeenCalledTimes(1)
-            spy.mockRestore()
+            try {
+                const data = await prepare(p)
+                expect(spy).toHaveBeenCalledTimes(1)
+                expect(fabricTool.lineArt(p, { frame }, data).length).toBeGreaterThan(0)
+                expect(
+                    fabricTool.lineArt({ ...p, penMode: 'multi', rowPen: 2 }, { frame }, data).length
+                ).toBeGreaterThan(0)
+                expect(spy).toHaveBeenCalledTimes(1)
+            } finally {
+                spy.mockRestore()
+            }
         }
     })
 

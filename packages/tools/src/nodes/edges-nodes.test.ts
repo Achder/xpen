@@ -1,3 +1,4 @@
+import { packGeometry } from '@xpen/vector/packed'
 import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import type { ParamValue } from '../define'
@@ -127,6 +128,45 @@ describe('pens by line kind', () => {
         expect(out).toEqual({ ...v, pens: [2, 3] })
         expect(out.lines).toBe(v.lines)
     })
+
+    it('gives every part a pen: the even parts the first, the odd the second; pen 1 in single mode', () => {
+        const v = shapes({ count: 5, lines: PIECES })
+        expect(run({ penMode: 'multi', aPen: 2, bPen: 3 }, v).pens).toEqual([2, 3, 2, 3, 2])
+        expect(run({ penMode: 'single', aPen: 2, bPen: 3 }, v).pens).toEqual([1, 1, 1, 1, 1])
+    })
+})
+
+describe('pens by line kind in a graph', () => {
+    const keys: Record<string, [string, string]> = {
+        'knot-pens': ['ringPen', 'lengthPen'],
+        'fabric-pens': ['rowPen', 'columnPen'],
+    }
+    for (const pensType of ['knot-pens', 'fabric-pens']) {
+        it(`gives every line of Twist Stack an integer pen after ${pensType} in multi mode`, async () => {
+            for (const types of [
+                ['twist-stack', pensType, 'twist-colours', 'plot'],
+                ['twist-stack', 'hidden-lines', pensType, 'join-edges', 'twist-colours', 'plot'],
+            ]) {
+                const tool = compileGraph(
+                    {
+                        nodes: types.map((t) => ({ id: t, type: t })),
+                        wires: types
+                            .slice(1)
+                            .map((to, i) => ({ from: types[i], to, input: getNodeType(to)!.inputs[0].key })),
+                    },
+                    getNodeType
+                )
+                const [first, second] = keys[pensType]
+                const p = { ...defaultParams(tool.params), penMode: 'multi', [first]: 2, [second]: 3 }
+                const data = await tool.prepare?.(p, ctx)
+                const art = tool.lineArt(p, ctx, data)
+                expect(art.length).toBeGreaterThan(0)
+                expect(art.every((l) => Number.isInteger(l.pen))).toBe(true)
+                expect(new Set(art.map((l) => l.pen))).toEqual(new Set([2, 3]))
+                expect(() => packGeometry(art)).not.toThrow()
+            }
+        })
+    }
 })
 
 describe('join edges in a graph', () => {

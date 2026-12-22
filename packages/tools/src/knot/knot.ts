@@ -816,6 +816,9 @@ export const knotColoursNode = defineNode({
         const fogColor = colorRamp([p.bgStart], p.colorSpace)(0)
         const strokeColor = colorRamp([p.strokeColor], p.colorSpace)(0)
         const strokeWidth = p.strokeWidth * v.strokeUnit
+        // the stroke colour is faded only when a stroke is drawn: with none, a paint draws no stroke (Knot Tube) or its
+        // shape has no depth and so no fog
+        const drawStroke = p.strokeAlpha > 0 && strokeWidth > 0
 
         target.rect(0, 0, frame.w, frame.h, {
             fill: linearGradient(frame, p.bgAngle, [p.bgStart, p.bgEnd], 10),
@@ -837,7 +840,11 @@ export const knotColoursNode = defineNode({
             s.paint(
                 target,
                 { fill, fillOpacity: 1 },
-                { stroke: mixHex(strokeColor, fogColor, fog), strokeOpacity: p.strokeAlpha, strokeWidth },
+                {
+                    stroke: drawStroke ? mixHex(strokeColor, fogColor, fog) : strokeColor,
+                    strokeOpacity: p.strokeAlpha,
+                    strokeWidth,
+                },
                 shade
             )
         }

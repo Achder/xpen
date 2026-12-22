@@ -195,8 +195,11 @@ export const fabricSheet = {
     ...colorParams('oklch'),
 } as const
 
-/** The params of the sheet: the shape, flow and line keys of the sheet and the light, with the same specs. */
-const sheetParams = {
+/**
+ * The params of Fabric Sheet (the cloth): the shape, flow and line keys and the light of the param sheet `fabricSheet`,
+ * with the same specs.
+ */
+const clothParams = {
     fill: fabricSheet.fill,
     folds: fabricSheet.folds,
     foldScale: fabricSheet.foldScale,
@@ -218,7 +221,7 @@ const sheetParams = {
     gloss: fabricSheet.gloss,
 }
 
-type P = ParamValues<typeof sheetParams>
+type P = ParamValues<typeof clothParams>
 
 /** The sheet as a grid of screen points, with the strips to paint far → near. */
 interface Data {
@@ -530,7 +533,7 @@ export const fabricSheetNode = defineNode({
     category: 'source',
     inputs: [],
     output: 'shapes',
-    params: sheetParams,
+    params: clothParams,
     canvas: (_p, frame) => [
         { kind: 'drag', label: 'Tilt the cloth', y: { key: 'tilt', per: 160 / frame.h } },
         // Folds run both ways: 180° is a full turn of their direction.

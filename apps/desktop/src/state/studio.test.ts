@@ -893,7 +893,7 @@ test('a stored Twist graph of one core node loads as the 8 nodes of the template
     storeOld('twist', oldCoreGraph('twist', core, OLD_TWIST_PINNED))
     await useStudio.persist.rehydrate()
     const g = graph('twist')
-    expect(g.nodes.map((n) => n.id).sort()).toEqual(SPLIT_IDS.sort())
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS].sort())
     expect(typesOf('twist')).toMatchObject({
         core: 'twist-stack',
         'core-hidden': 'hidden-lines',
@@ -928,7 +928,7 @@ test('a stored Orb graph of one core node loads as the 8 nodes of the template, 
     storeOld('orb', oldCoreGraph('orb', core, OLD_ORB_PINNED))
     await useStudio.persist.rehydrate()
     const g = graph('orb')
-    expect(g.nodes.map((n) => n.id).sort()).toEqual(SPLIT_IDS.sort())
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS].sort())
     expect(typesOf('orb')).toMatchObject({
         core: 'orb-slices',
         'core-hidden': 'hidden-lines',
