@@ -436,7 +436,9 @@ describe('cityTool', () => {
             { text: 'Address not found: Marienplatz, München', tone: 'error' },
         ])
         expect(m({ kind: 'tooLarge' })).toEqual([{ text: 'View too large, zoom in.', tone: 'error' }])
-        expect(m({ kind: 'error', message: 'offline' })).toEqual([{ text: 'Network error: offline', tone: 'error' }])
+        expect(m({ kind: 'error', message: 'offline' })).toEqual([
+            { text: 'Network error: offline', tone: 'error', retry: true },
+        ])
         expect(m({ kind: 'ok', buildings: 0 })).toEqual([credit])
         expect(m({ kind: 'ok', buildings: 3 })).toEqual([credit])
     })

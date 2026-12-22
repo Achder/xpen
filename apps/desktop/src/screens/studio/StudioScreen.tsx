@@ -392,7 +392,16 @@ export function StudioScreen({
                                     {m}
                                 </p>
                             ) : (
-                                <ErrorNote key={i}>{m.text}</ErrorNote>
+                                <ErrorNote key={i}>
+                                    {m.text}
+                                    {m.retry && (
+                                        <div className="mt-1.5">
+                                            <Button size="sm" onClick={output.retry}>
+                                                Try again
+                                            </Button>
+                                        </div>
+                                    )}
+                                </ErrorNote>
                             )
                         )}
                     </div>

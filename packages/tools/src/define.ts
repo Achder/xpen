@@ -246,8 +246,11 @@ type ValueOf<P extends ParamSpec> = P extends { kind: 'number' | 'seed' }
 
 export type ParamValues<S extends ParamSchema> = { [K in keyof S]: ValueOf<S[K]> }
 
-/** A message under the tool's controls: plain text is a hint; `tone: 'error'` is a problem to fix (e.g. an unreadable file). */
-export type ToolMessage = string | { text: string; tone: 'error' }
+/**
+ * A message under the tool's controls: plain text is a hint; `tone: 'error'` is a problem to fix (e.g. an unreadable
+ * file). `retry`: preparing the same params again may fix it (a failed load), so the app offers that.
+ */
+export type ToolMessage = string | { text: string; tone: 'error'; retry?: true }
 
 export interface ToolContext {
     frame: Size

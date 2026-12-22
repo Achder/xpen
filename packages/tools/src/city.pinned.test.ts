@@ -150,9 +150,9 @@ const PINNED: Record<string, string> = {
         '["Map data \u00a9 OpenStreetMap contributors (openstreetmap.org/copyright), \u00a9 OpenMapTiles, OpenFreeMap. Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map."]',
     'city messages not found': '[{"text":"Address not found: Nowhere 1","tone":"error"}]',
     'city messages too large': '[{"text":"View too large, zoom in.","tone":"error"}]',
-    'city messages geocode fails': '[{"text":"Network error: The network is down","tone":"error"}]',
-    'city messages tiles fail': '[{"text":"Network error: HTTP 503","tone":"error"}]',
-    'city messages terrain fails': '[{"text":"Network error: HTTP 404","tone":"error"}]',
+    'city messages geocode fails': '[{"text":"Network error: The network is down","tone":"error","retry":true}]',
+    'city messages tiles fail': '[{"text":"Network error: HTTP 503","tone":"error","retry":true}]',
+    'city messages terrain fails': '[{"text":"Network error: HTTP 404","tone":"error","retry":true}]',
     'city messages terrain fails no contours':
         '["Map data \u00a9 OpenStreetMap contributors (openstreetmap.org/copyright), \u00a9 OpenMapTiles, OpenFreeMap. Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map."]',
     'city draft four pens coarse': 'false',

@@ -682,7 +682,7 @@ export const cityMapNode = defineNode({
             case 'tooLarge':
                 return [{ text: 'View too large, zoom in.', tone: 'error' }]
             case 'error':
-                return [{ text: `Network error: ${status.message}`, tone: 'error' }]
+                return [{ text: `Network error: ${status.message}`, tone: 'error', retry: true }]
             case 'ok':
                 return [
                     'Map data © OpenStreetMap contributors (openstreetmap.org/copyright), © OpenMapTiles, OpenFreeMap. ' +

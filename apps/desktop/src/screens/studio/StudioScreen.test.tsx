@@ -273,3 +273,20 @@ test('a user template that the templates store does not have yet renders', () =>
     expect(() => render(<StudioScreen />)).not.toThrow()
     expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
 })
+
+test('Try again on a load error prepares again and shows the new result', async () => {
+    let loads = 0
+    const prepare = gridTool.prepare!
+    vi.spyOn(gridTool, 'prepare').mockImplementation((p, ctx) => {
+        loads++
+        return prepare(p, ctx)
+    })
+    vi.spyOn(gridTool, 'messages').mockImplementation(() =>
+        loads < 2 ? [{ text: 'Network error: offline', tone: 'error', retry: true }] : ['Map loaded.']
+    )
+    render(<StudioScreen />)
+
+    await userEvent.click(await controls().findByRole('button', { name: 'Try again' }))
+    expect(await controls().findByText('Map loaded.')).toBeInTheDocument()
+    expect(controls().queryByText('Network error: offline')).toBeNull()
+})
