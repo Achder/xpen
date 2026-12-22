@@ -20,7 +20,7 @@ import { positionNode } from '../placement'
 import { ribbonBandsNode, ribbonColoursNode } from '../ribbon/ribbon'
 import { squaddleShapesNode } from '../squaddle/squaddle'
 import { swirlyRingsNode } from '../swirly/swirly'
-import { textTool } from '../text/text'
+import { textBlocksNode, textColoursNode, textPensNode } from '../text/text'
 import { twistColoursNode, twistStackNode } from '../twist/twist'
 import { waveColoursNode, waveRowsNode } from '../waves/waves'
 import { wordyCopiesNode } from '../wordy/wordy'
@@ -42,7 +42,7 @@ export const mergeNode = defineNode({
 })
 
 /** The studio tools as source nodes: the node type is the tool id. */
-const coreNodes = [textTool, cityTool, importTool].map(coreNode)
+const coreNodes = [cityTool, importTool].map(coreNode)
 
 /** Every node type, by its permanent `type` name. */
 export const nodeTypes = new Map<string, AnyNodeType>(
@@ -83,6 +83,9 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         gridColoursNode,
         ribbonBandsNode,
         ribbonColoursNode,
+        textBlocksNode,
+        textPensNode,
+        textColoursNode,
     ].map((t): [string, AnyNodeType] => [t.type, t])
 )
 

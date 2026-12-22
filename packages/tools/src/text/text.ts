@@ -1,11 +1,13 @@
-import { defineTool, type ParamValue, type ParamValues, type ToolMessage } from '../define'
-import { ellipseOutline } from '../ellipse'
 import { isMulti } from '../border'
+import type { ParamValue, ParamValues, ToolMessage } from '../define'
+import { ellipseOutline } from '../ellipse'
+import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
+import { kindPensNode } from '../nodes/kind-pens'
+import { shapeGeometry } from '../nodes/ramp-colours'
 import { occlude } from '../occlude'
 import { OUTLINE_FONTS, getFont } from '../wordy/fonts'
 import { HERSHEY_FONTS, hersheyBaseline, hersheySkipped, hersheyText } from '../wordy/hershey'
 import { glyphOutlines, middleBaseline, missingChars, textWidth } from '../wordy/outline'
-import { hatch } from './hatch'
 import { makeWarp, warpLines } from './warp'
 
 const heading = 'Heading'
@@ -20,7 +22,8 @@ const FONTS = [...OUTLINE_FONTS.map(({ value, label }) => ({ value, label })), .
 const isHershey = (font: string) => HERSHEY_FONTS.some((f) => f.value === font)
 const outlineHeading = (p: Record<string, ParamValue>) => !isHershey(p.headingFont as string)
 
-const params = {
+/** The params of the Text tool, in panel order: the template takes their order, defaults, resets, hints and rules. */
+export const textSheet = {
     heading: {
         kind: 'text',
         label: 'Heading',
@@ -474,16 +477,44 @@ const params = {
     },
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the text blocks: the keys of the sheet that shape the lines, with the same specs. */
+const blocksParams = {
+    heading: textSheet.heading,
+    headingFont: textSheet.headingFont,
+    headingSize: textSheet.headingSize,
+    letterSpacing: textSheet.letterSpacing,
+    headingLeading: textSheet.headingLeading,
+    shadow: textSheet.shadow,
+    shadowAngle: textSheet.shadowAngle,
+    width: textSheet.width,
+    skew: textSheet.skew,
+    taper: textSheet.taper,
+    waveAmplitude: textSheet.waveAmplitude,
+    waveLength: textSheet.waveLength,
+    bend: textSheet.bend,
+    rotation: textSheet.rotation,
+    body: textSheet.body,
+    bodyFont: textSheet.bodyFont,
+    bodySize: textSheet.bodySize,
+    bodyLeading: textSheet.bodyLeading,
+    bodyWidth: textSheet.bodyWidth,
+    align: textSheet.align,
+    headingPosition: textSheet.headingPosition,
+    bodyPosition: textSheet.bodyPosition,
+    underline: textSheet.underline,
+    frame: textSheet.frame,
+    framePadding: textSheet.framePadding,
+    divider: textSheet.divider,
+    dividerGap: textSheet.dividerGap,
+}
+
+type P = ParamValues<typeof blocksParams>
 
 /** Everything the line art and the color preview draw, in frame mm. */
 interface Data {
     /** Heading glyphs: closed contours for an outline font, strokes for a Hershey font. */
     heading: number[][]
     headingClosed: boolean
-    /** The line art draws the heading glyphs (not for Hatch Only). */
-    headingOutline: boolean
-    hatch: number[][]
     /** Shadow lines not hidden by the heading. */
     shadow: number[][]
     /** Whole shadow contours, for the color preview. */
@@ -712,27 +743,17 @@ export function layoutText(p: P, frame: { w: number; h: number }): Data {
         bodyLines = bodyLines.concat(setLine(p.bodyFont, row, alignedCenter(p.align, bx, width), cy, p.bodySize).lines)
     })
 
-    let hatchLines: Lines = []
     let shadow: Lines = []
     let shadowFill: Lines = []
-    if (!hersheyHeading && glyphs.length > 0) {
-        if (p.headingStyle !== 'outline') {
-            hatchLines = hatch(glyphs, p.hatchSpacing, p.hatchAngle)
-            if (p.headingStyle === 'cross')
-                hatchLines = hatchLines.concat(hatch(glyphs, p.hatchSpacing, p.hatchAngle + 90))
-        }
-        if (p.shadow > 0) {
-            const rad = (p.shadowAngle * Math.PI) / 180
-            shadowFill = shift(glyphs, p.shadow * Math.cos(rad), p.shadow * Math.sin(rad))
-            shadow = occlude([{ lines: shadowFill }, { lines: [], fill: glyphs }], frame)
-        }
+    if (!hersheyHeading && glyphs.length > 0 && p.shadow > 0) {
+        const rad = (p.shadowAngle * Math.PI) / 180
+        shadowFill = shift(glyphs, p.shadow * Math.cos(rad), p.shadow * Math.sin(rad))
+        shadow = occlude([{ lines: shadowFill }, { lines: [], fill: glyphs }], frame)
     }
 
     return {
         heading: glyphs,
         headingClosed: !hersheyHeading,
-        headingOutline: hersheyHeading || p.headingStyle !== 'hatchOnly',
-        hatch: hatchLines,
         shadow,
         shadowFill,
         body: bodyLines,
@@ -742,10 +763,17 @@ export function layoutText(p: P, frame: { w: number; h: number }): Data {
     }
 }
 
-export const textTool = defineTool<typeof params, Data>({
-    id: 'text',
+/**
+ * A heading (warped, with its shadow and decoration) and a wrapped body text, placed on the sheet. Parts and shapes:
+ * 0 heading, 1 shadow, 2 body, 3 decoration.
+ */
+export const textBlocksNode = defineNode({
+    type: 'text-blocks',
     name: 'Text',
-    params,
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: blocksParams,
     // The heading turns and grows about its position (its dot on the sheet).
     canvas: (p, frame) => {
         const center = { x: p.headingPosition.x * frame.w, y: p.headingPosition.y * frame.h }
@@ -764,9 +792,6 @@ export const textTool = defineTool<typeof params, Data>({
         'headingSize',
         'letterSpacing',
         'headingLeading',
-        'headingStyle',
-        'hatchSpacing',
-        'hatchAngle',
         'shadow',
         'shadowAngle',
         'width',
@@ -792,35 +817,51 @@ export const textTool = defineTool<typeof params, Data>({
     ],
     prepareUsesFrame: true,
 
-    prepare(p, { frame }) {
-        return layoutText(p, frame)
-    },
+    prepare: (p, { frame }) => layoutText(p, frame),
 
-    color(target, p, { frame }, d) {
-        const stroke = (lines: Lines, color: string) => {
-            if (lines.length > 0) target.path(lines, false, { stroke: color, strokeWidth: p.strokeWidth })
+    // the lines are listed at the first read
+    lineArt(_p, _ctx, _inputs, data): ShapeLines {
+        const { heading, headingClosed, shadow, body, decoration } = data
+        let lines: ShapeLines['lines'] | undefined
+        const build = () =>
+            [heading, shadow, body, decoration].flatMap((ls, part) =>
+                ls.filter((points) => points.length >= 2).map((points) => ({ part, points }))
+            )
+        return {
+            count: 4,
+            get lines() {
+                return (lines ??= build())
+            },
+            hides: false,
+            // Hatch fills the heading only: with no area it must not take the closed lines of the other parts
+            fills: headingClosed ? [heading] : [],
+            prepared: true,
         }
-        target.rect(0, 0, frame.w, frame.h, { fill: p.background })
-        if (d.shadowFill.length > 0) target.path(d.shadowFill, true, { fill: p.shadowColor })
-        // the color preview fills the heading, also when the plot hatches it
-        if (!d.headingClosed) stroke(d.heading, p.headingColor)
-        else if (d.heading.length > 0) target.path(d.heading, true, { fill: p.headingColor })
-        if (d.bodyClosed) {
-            if (d.body.length > 0) target.path(d.body, true, { fill: p.bodyColor })
-        } else stroke(d.body, p.bodyColor)
-        stroke(d.decoration, p.decorationColor)
     },
 
-    lineArt(p, _ctx, d) {
-        const part = (lines: number[][], pen: number) =>
-            lines.filter((points) => points.length >= 2).map((points) => ({ pen, points }))
-        return [
-            ...part(d.headingOutline ? d.heading : [], p.headingPen),
-            ...part(d.hatch, p.hatchPen),
-            ...part(d.shadow, p.shadowPen),
-            ...part(d.body, p.bodyPen),
-            ...part(d.decoration, p.decorationPen),
-        ]
+    // the whole shadow lies behind the heading; the stroke width of a colour node is in mm
+    paints(_p, _ctx, _inputs, data): ShapePaints {
+        const { shadowFill, heading, headingClosed, body, bodyClosed, decoration } = data
+        const shape = (t: number, lines: Lines, closed: boolean): ShapePaints['shapes'][number] => ({
+            t,
+            paint(target, { fill, fillOpacity }, { stroke, strokeOpacity, strokeWidth }) {
+                if (lines.length === 0) return
+                if (closed) target.path(lines, true, fillOpacity < 1 ? { fill, fillOpacity } : { fill })
+                else {
+                    const style = strokeOpacity < 1 ? { stroke, strokeWidth, strokeOpacity } : { stroke, strokeWidth }
+                    target.path(lines, false, style)
+                }
+            },
+        })
+        return {
+            strokeUnit: 1,
+            shapes: [
+                shape(0, shadowFill, true),
+                shape(1 / 3, heading, headingClosed),
+                shape(2 / 3, body, bodyClosed),
+                shape(1, decoration, false),
+            ],
+        }
     },
 
     messages(p, d) {
@@ -838,5 +879,49 @@ export const textTool = defineTool<typeof params, Data>({
         if (d?.overflow)
             out.push('Part of the text is outside the frame and is not plotted. Drag it in or make it smaller.')
         return out
+    },
+})
+
+// the sheet carries the rules: they read the font, the style and the shadow, which are params of other nodes
+const { visibleWhen: _headingRule, ...headingPen } = textSheet.headingPen
+const { visibleWhen: _hatchRule, ...hatchPen } = textSheet.hatchPen
+const { visibleWhen: _shadowRule, ...shadowPen } = textSheet.shadowPen
+const { visibleWhen: _bodyRule, ...bodyPen } = textSheet.bodyPen
+const { visibleWhen: _decorationRule, ...decorationPen } = textSheet.decorationPen
+
+/** Gives each part of Text a pen, in part order; the hatch is the part that Hatch adds after them. */
+export const textPensNode = kindPensNode(
+    'text-pens',
+    'Text Pens',
+    ['headingPen', 'shadowPen', 'bodyPen', 'decorationPen', 'hatchPen'],
+    { headingPen, hatchPen, shadowPen, bodyPen, decorationPen }
+)
+
+/** Draws a plain background, then each part of Text in its own color, as fill and as stroke. */
+export const textColoursNode = defineNode({
+    type: 'text-colours',
+    name: 'Text Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        background: textSheet.background,
+        headingColor: textSheet.headingColor,
+        shadowColor: textSheet.shadowColor,
+        bodyColor: textSheet.bodyColor,
+        decorationColor: textSheet.decorationColor,
+        strokeWidth: textSheet.strokeWidth,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, { frame }, inputs) {
+        const v = inputs.shapes
+        target.rect(0, 0, frame.w, frame.h, { fill: p.background })
+        // the paint order of Text
+        const colors = [p.shadowColor, p.headingColor, p.bodyColor, p.decorationColor]
+        const strokeWidth = p.strokeWidth * v.strokeUnit
+        for (const s of v.shapes) {
+            const color = colors[Math.round(s.t * 3)]
+            s.paint(target, { fill: color, fillOpacity: 1 }, { stroke: color, strokeOpacity: 1, strokeWidth })
+        }
     },
 })

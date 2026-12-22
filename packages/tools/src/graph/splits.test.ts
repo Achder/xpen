@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
 import { fabricSheet } from '../fabric/fabric'
@@ -11,12 +11,13 @@ import { orbSheet } from '../orb/orb'
 import { ribbonSheet } from '../ribbon/ribbon'
 import { coreTemplate, getTemplate, splitTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
+import { textSheet } from '../text/text'
 import { twistSheet } from '../twist/twist'
 import { wavesSheet } from '../waves/waves'
 import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
-import { getNodeType } from './nodes'
+import { getNodeType, nodeTypes } from './nodes'
 import { missingNodeTypes } from './panel'
 import { coreSplits, expandSplits, ringsChain, type SplitStep } from './splits'
 import { graphOf, testTypes } from './test-nodes'
@@ -260,19 +261,37 @@ describe('missingNodeTypes', () => {
 })
 
 describe('splitTemplate', () => {
-    const text = getNodeType('text')!.params as ParamSchema
+    /** A one-node core, registered only for these tests. */
+    const source = defineNode({
+        type: 'test-core',
+        name: 'Test Core',
+        category: 'source',
+        inputs: [],
+        output: 'art',
+        params: {
+            title: { kind: 'text', label: 'Title', default: 'Title', maxLength: 20, hint: 'Title' },
+            width: { kind: 'number', label: 'Width', min: 0, max: 5, step: 1, default: 1, reset: 1, hint: 'Width' },
+            skew: { kind: 'number', label: 'Skew', min: -9, max: 9, step: 1, default: 0, reset: 0, hint: 'Skew' },
+            background: { kind: 'color', label: 'Background', only: 'color', default: '#f4efe4', hint: 'Paper' },
+        },
+        lineArt: () => [],
+        color: () => {},
+    })
+    beforeAll(() => void nodeTypes.set(source.type, source))
+    afterAll(() => void nodeTypes.delete(source.type))
+    const own = source.params as ParamSchema
     const background = getNodeType('plain-background')!.params as ParamSchema
-    const textChain: SplitStep[] = [
-        { suffix: '', type: 'text', input: '' },
+    const testChain: SplitStep[] = [
+        { suffix: '', type: source.type, input: '' },
         { suffix: 'bg', type: 'plain-background', input: 'art' },
     ]
-    /** Text's own order is width, skew, …, background. Plain Background has it too: Text, first in the chain, owns it. */
+    /** The source's own order is title, width, skew, background. Plain Background has it too: the source, first, owns it. */
     const sheet: ParamSchema = {
-        background: { ...text.background, default: '#123456', hint: 'Sheet end' } as ParamSchema[string],
-        width: { ...text.width, default: 2, reset: 3, hint: 'Sheet width' } as ParamSchema[string],
-        skew: text.skew,
+        background: { ...own.background, default: '#123456', hint: 'Sheet end' } as ParamSchema[string],
+        width: { ...own.width, default: 2, reset: 3, hint: 'Sheet width' } as ParamSchema[string],
+        skew: own.skew,
     }
-    const t = () => splitTemplate('t', 'T', textChain, sheet)
+    const t = () => splitTemplate('t', 'T', testChain, sheet)
     /** Compiled as the registry compiles a built-in template. */
     const compiled = (template: Template) => {
         const specs: Record<string, SpecOverride> = {}
@@ -289,7 +308,7 @@ describe('splitTemplate', () => {
     it('is the chain then place, border and plot, with the values of the sheet on the nodes that own its keys', () => {
         const { graph } = t()
         expect(graph.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual([
-            ['core', 'text', 0, 0],
+            ['core', source.type, 0, 0],
             ['core-bg', 'plain-background', 220, 0],
             ['place', 'position', 440, 0],
             ['plot', 'plot', 880, 0],
@@ -301,7 +320,7 @@ describe('splitTemplate', () => {
             wire('place', 'border', 'art'),
             wire('border', 'plot', 'art'),
         ])
-        expect(graph.nodes[0].params).toEqual({ ...defaultParams(text), background: '#123456', width: 2 })
+        expect(graph.nodes[0].params).toEqual({ ...defaultParams(own), background: '#123456', width: 2 })
         expect(graph.nodes[1].params.background).toBe((background.background as { default: string }).default)
         expect(sanitizeGraph(graph)).toEqual(graph)
     })
@@ -317,7 +336,7 @@ describe('splitTemplate', () => {
     })
     it('orders the params as the sheet and takes its resets and hints, not its defaults', () => {
         expect(t().order).toEqual(['core.background', 'core.width', 'core.skew'])
-        const skew = text.skew as { reset?: number; hint?: string }
+        const skew = own.skew as { reset?: number; hint?: string }
         expect(t().specs).toStrictEqual({
             'core.background': { hint: 'Sheet end' },
             'core.width': { reset: 3, hint: 'Sheet width' },
@@ -329,18 +348,18 @@ describe('splitTemplate', () => {
         expect(Object.keys(tool.params).slice(0, 3)).toEqual(['background', 'width', 'skew'])
         expect(tool.params.background).toMatchObject({ default: '#123456', hint: 'Sheet end' })
         expect(tool.params.width).toMatchObject({ default: 2, reset: 3, hint: 'Sheet width' })
-        expect(tool.params.skew).toEqual(text.skew)
+        expect(tool.params.skew).toEqual(own.skew)
         expect(tool.params['core-bg.background']).toMatchObject({
             default: (background.background as { default: string }).default,
         })
     })
     it('throws when a sheet key has no node in the chain', () => {
-        expect(() => splitTemplate('t', 'T', textChain, { ...sheet, nope: text.width })).toThrow(/nope/)
+        expect(() => splitTemplate('t', 'T', testChain, { ...sheet, nope: own.width })).toThrow(/nope/)
     })
     it('is what the old template graph of the core type expands to', () => {
-        const old = coreTemplate('t', 'T', 'text', true).graph
-        const got = sanitizeGraph(expandSplits(old, new Map([['text', textChain]])))!
-        const want = splitTemplate('t', 'T', textChain, text).graph
+        const old = coreTemplate('t', 'T', source.type, true).graph
+        const got = sanitizeGraph(expandSplits(old, new Map([[source.type, testChain]])))!
+        const want = splitTemplate('t', 'T', testChain, own).graph
         expect(structureKey(structureOf(got))).toBe(structureKey(structureOf(want)))
         expect(got.wires).toEqual(want.wires)
         expect(got.exposed).toEqual(want.exposed)
@@ -363,10 +382,12 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['fabric', fabricSheet, []],
         ['grid', gridSheet, []],
         ['river', ribbonSheet, []],
+        ['text', textSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
         'core-fill',
+        'core-hatch',
         'core-hidden',
         'core-pens',
         'core-connect',
@@ -374,18 +395,29 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         'core-colours',
         'core-bg',
     ])
-    /** The old 4-node graph of a built-in tool: `core` with the values of `core`, pinning what the template pins. */
+    /** The tools whose old graph has no Position. */
+    const unplaced = new Set(['text'])
+    /**
+     * The old graph of a built-in tool (core, Position, Border, Plot): `core` with the values of `core`, pinning what
+     * the template pins.
+     */
     function oldGraph(id: string, core: Record<string, unknown>) {
         const defaults = (type: string) => defaultParams(getNodeType(type)!.params)
+        const placed = !unplaced.has(id)
+        const x = placed ? 440 : 220
         return {
             version: 1,
             nodes: [
                 { id: 'core', type: id, x: 0, y: 0, params: core },
-                { id: 'place', type: 'position', x: 220, y: 0, params: defaults('position') },
-                { id: 'plot', type: 'plot', x: 660, y: 0, params: defaults('plot') },
-                { id: 'border', type: 'border', x: 440, y: 0, params: defaults('border') },
+                ...(placed ? [{ id: 'place', type: 'position', x: 220, y: 0, params: defaults('position') }] : []),
+                { id: 'plot', type: 'plot', x: x + 220, y: 0, params: defaults('plot') },
+                { id: 'border', type: 'border', x, y: 0, params: defaults('border') },
             ],
-            wires: [wire('core', 'place', 'art'), wire('place', 'border', 'art'), wire('border', 'plot', 'art')],
+            wires: [
+                ...(placed ? [wire('core', 'place', 'art'), wire('place', 'border', 'art')] : []),
+                ...(placed ? [] : [wire('core', 'border', 'art')]),
+                wire('border', 'plot', 'art'),
+            ],
             // the old core node had every key the chain nodes of the template pin
             exposed: getTemplate(id)!.graph.exposed.map((ref) => {
                 const [node, key] = ref.split('.')
@@ -605,5 +637,36 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('river')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 5], penMode: 'multi' })
+    })
+
+    it('Review Focus 1: loads a Text graph with cross hatch, a shadow, five pens and two pins removed', () => {
+        const template = getTemplate('text')!
+        const pens = { headingPen: 2, hatchPen: 3, shadowPen: 4, bodyPen: 5, decorationPen: 6 }
+        const colours = { background: '#123456', headingColor: '#654321', strokeWidth: 0.5 }
+        const changed = { heading: 'Hi\nyou', shadow: 3, headingStyle: 'cross', hatchSpacing: 1.2, ...pens, ...colours }
+        const old = oldGraph('text', { ...defaultParams(textSheet), ...changed })
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.hatchAngle' && ref !== 'core.bodyPen')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ heading: 'Hi\nyou', shadow: 3 })
+        expect(params('core-hatch')).toEqual({ headingStyle: 'cross', hatchSpacing: 1.2, hatchAngle: 45 })
+        expect(params('core-pens')).toEqual(pens)
+        expect(params('core-colours')).toMatchObject(colours)
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual([
+            ['core', 'text-blocks'],
+            ['core-hatch', 'hatch'],
+            ['core-pens', 'text-pens'],
+            ['core-colours', 'text-colours'],
+            ['plot', 'plot'],
+            ['border', 'border'],
+        ])
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core-hatch.hatchAngle', 'core-pens.bodyPen']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('text')
+        expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, penMode: 'multi' })
     })
 })

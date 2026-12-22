@@ -118,6 +118,17 @@ export const ribbonChain: readonly SplitStep[] = [
     { suffix: 'colours', type: 'ribbon-colours', input: 'shapes' },
 ]
 
+/**
+ * Text: heading, shadow, body and decoration → `hatch` (hatch) → `pens` (text-pens) → `colours` (text-colours), which
+ * draws the background itself: one plain colour.
+ */
+export const textChain: readonly SplitStep[] = [
+    { suffix: '', type: 'text-blocks', input: '' },
+    { suffix: 'hatch', type: 'hatch', input: 'shapes' },
+    { suffix: 'pens', type: 'text-pens', input: 'shapes' },
+    { suffix: 'colours', type: 'text-colours', input: 'shapes' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -131,6 +142,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['fabric', fabricChain],
     ['grid', gridChain],
     ['river', ribbonChain],
+    ['text', textChain],
 ])
 
 /** The room between two nodes of a chain. */

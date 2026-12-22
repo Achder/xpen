@@ -10,6 +10,7 @@ import {
     orbChain,
     ribbonChain,
     ringsChain,
+    textChain,
     twistChain,
     wavesChain,
     type SplitStep,
@@ -22,6 +23,7 @@ import { defaultParams } from './params'
 import { ribbonSheet } from './ribbon/ribbon'
 import { squaddleSheet } from './squaddle/squaddle'
 import { swirlySheet } from './swirly/swirly'
+import { textSheet } from './text/text'
 import { twistSheet } from './twist/twist'
 import { wavesSheet } from './waves/waves'
 import { wordySheet } from './wordy/wordy'
@@ -121,7 +123,7 @@ export const templates: Template[] = [
     splitTemplate('swirly', 'Swirly', ringsChain('swirly-rings'), swirlySheet),
     splitTemplate('squaddle', 'Squaddle', ringsChain('squaddle-shapes'), squaddleSheet),
     splitTemplate('wordy', 'Wordy', ringsChain('wordy-copies'), wordySheet),
-    coreTemplate('text', 'Text', 'text', false),
+    splitTemplate('text', 'Text', textChain, textSheet, { position: false }),
     splitTemplate('waves', 'Waves', wavesChain, wavesSheet),
     splitTemplate('knot', 'Knot', knotChain, knotSheet),
     splitTemplate('displace', 'Displace', displaceChain, displaceSheet),
