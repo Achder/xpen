@@ -354,3 +354,97 @@ export const OLD_RIBBON_CORE = {
 
 export const OLD_GRID_PINNED = Object.keys(OLD_GRID_CORE).filter((key) => key !== 'gridAngle')
 export const OLD_RIBBON_PINNED = Object.keys(OLD_RIBBON_CORE).filter((key) => key !== 'strokeWidth')
+
+/** The same for Text and City, which placed their art themselves: `core → border → plot`, with no `place` node. */
+export function oldUnplacedGraph(coreType: string, core: Record<string, unknown>, pinned: readonly string[]) {
+    const old = oldCoreGraph(coreType, core, pinned)
+    return {
+        ...old,
+        nodes: old.nodes.filter((n) => n.id !== 'place').map((n) => ({ ...n, x: n.id === 'core' ? 0 : n.x - 220 })),
+        wires: [
+            { from: 'core', to: 'border', input: 'art' },
+            { from: 'border', to: 'plot', input: 'art' },
+        ],
+        exposed: old.exposed.filter((pin) => !pin.startsWith('place.')),
+    }
+}
+
+/** Every param of the old Text node, the same way. */
+export const OLD_TEXT_CORE = {
+    heading: 'Plotted',
+    headingFont: 'abril-fatface',
+    headingSize: 40,
+    letterSpacing: 0,
+    headingLeading: 1,
+    headingStyle: 'outline',
+    hatchSpacing: 0.8,
+    hatchAngle: 45,
+    shadow: 0,
+    shadowAngle: 45,
+    width: 1,
+    skew: 0,
+    taper: 0,
+    waveAmplitude: 0,
+    waveLength: 80,
+    bend: 0,
+    rotation: 0,
+    body: 'Drawn line by line with a pen on paper. Each letter is a single stroke, so small text stays crisp.\n\nPress Enter for a new paragraph.',
+    bodyFont: 'futural',
+    bodySize: 5,
+    bodyLeading: 1.5,
+    bodyWidth: 0.75,
+    align: 'center',
+    headingPosition: { x: 0.5, y: 0.3 },
+    bodyPosition: { x: 0.5, y: 0.5 },
+    underline: 'none',
+    frame: 'none',
+    framePadding: 5,
+    divider: 'diamond',
+    dividerGap: 10,
+    background: '#f4efe4',
+    headingColor: '#1d2a5b',
+    shadowColor: '#e0643c',
+    bodyColor: '#2b2b2b',
+    decorationColor: '#e0643c',
+    strokeWidth: 0.35,
+    headingPen: 1,
+    hatchPen: 1,
+    shadowPen: 1,
+    bodyPen: 1,
+    decorationPen: 1,
+}
+
+/** Every param of the old City node, the same way. */
+export const OLD_CITY_CORE = {
+    address: '',
+    zoom: 16,
+    panX: 0,
+    panY: 0,
+    rotation: 0,
+    showBuildings: true,
+    showStreets: true,
+    streetClasses: ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'],
+    streetWidth: 1,
+    hatch: true,
+    hatchSpacing: 0.8,
+    hatchAngle: 45,
+    showContours: true,
+    interval: 2,
+    smoothing: 1,
+    hideUnderBuildings: true,
+    background: '#0d0b14',
+    buildingColor: '#f2ede4',
+    contourColor: '#ff7a45',
+    streetColor: '#8fa3b8',
+    strokeAlpha: 1,
+    strokeWidth: 0.2,
+    contourPen: 1,
+    streetPen: 1,
+    streetHatchPen: 1,
+    buildingPen: 1,
+    colorSpace: 'oklch',
+}
+
+/** Each leaves out one pin that stays on `core` and one that moves to a pens node. */
+export const OLD_TEXT_PINNED = Object.keys(OLD_TEXT_CORE).filter((key) => key !== 'bodyLeading' && key !== 'bodyPen')
+export const OLD_CITY_PINNED = Object.keys(OLD_CITY_CORE).filter((key) => key !== 'zoom' && key !== 'buildingPen')

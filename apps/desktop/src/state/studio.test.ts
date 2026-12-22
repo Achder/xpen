@@ -27,6 +27,8 @@ import {
     useStudio,
 } from './studio'
 import {
+    OLD_CITY_CORE,
+    OLD_CITY_PINNED,
     OLD_DISPLACE_CORE,
     OLD_DISPLACE_PINNED,
     OLD_FABRIC_CORE,
@@ -40,11 +42,14 @@ import {
     OLD_RIBBON_CORE,
     OLD_RIBBON_PINNED,
     OLD_SWIRLY_PINNED,
+    OLD_TEXT_CORE,
+    OLD_TEXT_PINNED,
     OLD_TWIST_CORE,
     OLD_TWIST_PINNED,
     OLD_WAVES_CORE,
     OLD_WAVES_PINNED,
     oldCoreGraph,
+    oldUnplacedGraph,
 } from './old-graph.fixture'
 import { resetTemplatesStore, useTemplates } from './templates'
 
@@ -1186,4 +1191,102 @@ test('the stored state of a user who never left the Grid template loads as the G
     expect(structure(g)).toEqual(structure(template))
     expect(toolOf(g).id).toBe('grid')
     expect((await drawn('grid')).length).toBeGreaterThan(0)
+})
+
+/** The template's pins without the two that the stored graph does not have, sorted. */
+const pinsWithout = (id: string, removed: readonly string[]) =>
+    getTemplate(id)!
+        .graph.exposed.filter((pin) => !removed.includes(pin))
+        .sort()
+
+test('a stored Text graph of one core node loads as the 6 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_TEXT_CORE,
+        heading: 'Hi\nyou',
+        rotation: 30,
+        bodyLeading: 2,
+        headingStyle: 'cross',
+        hatchSpacing: 1.2,
+        shadow: 3,
+        headingPen: 2,
+        hatchPen: 3,
+        shadowPen: 4,
+        bodyPen: 5,
+        decorationPen: 6,
+        headingColor: '#654321',
+        background: '#123456',
+    }
+    storeOld('text', multiPens(oldUnplacedGraph('text', core, OLD_TEXT_PINNED)))
+    await useStudio.persist.rehydrate()
+    const g = graph('text')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hatch', 'core-pens', 'core-colours', 'border', 'plot'].sort()
+    )
+    expect(typesOf('text')).toMatchObject({
+        core: 'text-blocks',
+        'core-hatch': 'hatch',
+        'core-pens': 'text-pens',
+        'core-colours': 'text-colours',
+    })
+    expect(paramsOf('text', 'core')).toMatchObject({ heading: 'Hi\nyou', rotation: 30, shadow: 3, bodyLeading: 2 })
+    expect(paramsOf('text', 'core-hatch')).toEqual({ headingStyle: 'cross', hatchSpacing: 1.2, hatchAngle: 45 })
+    expect(paramsOf('text', 'core-pens')).toEqual({
+        headingPen: 2,
+        hatchPen: 3,
+        shadowPen: 4,
+        bodyPen: 5,
+        decorationPen: 6,
+    })
+    expect(paramsOf('text', 'core-colours')).toMatchObject({ headingColor: '#654321', background: '#123456' })
+    expect(values('text')).toMatchObject(core)
+    expect(g.wires).toEqual(getTemplate('text')!.graph.wires)
+    // bodyLeading and bodyPen are not pinned: the values are kept, the pins stay removed
+    expect([...g.exposed].sort()).toEqual(pinsWithout('text', ['core.bodyLeading', 'core-pens.bodyPen']))
+    expect(toolOf(g).id).toBe('text')
+    const lines = await drawn('text')
+    expect(lines.length).toBeGreaterThan(0)
+    expect([...new Set(lines.map((l) => l.pen))].sort()).toEqual([2, 3, 4, 5, 6])
+})
+
+// no `prepare` here: it loads the map from the network
+test('a stored City graph of one core node loads as the 6 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_CITY_CORE,
+        address: 'Main Street 1',
+        zoom: 17.5,
+        rotation: 30,
+        streetClasses: ['path', 'rail'],
+        contourPen: 2,
+        streetPen: 3,
+        streetHatchPen: 4,
+        buildingPen: 5,
+        streetColor: '#654321',
+        background: '#abcdef',
+    }
+    storeOld('city', multiPens(oldUnplacedGraph('city', core, OLD_CITY_PINNED)))
+    await useStudio.persist.rehydrate()
+    const g = graph('city')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-pens', 'core-colours', 'core-bg', 'border', 'plot'].sort()
+    )
+    expect(typesOf('city')).toMatchObject({
+        core: 'city-map',
+        'core-pens': 'city-pens',
+        'core-colours': 'city-colours',
+        'core-bg': 'plain-background',
+    })
+    expect(paramsOf('city', 'core')).toMatchObject({
+        address: 'Main Street 1',
+        zoom: 17.5,
+        rotation: 30,
+        streetClasses: ['path', 'rail'],
+    })
+    expect(paramsOf('city', 'core-pens')).toEqual({ contourPen: 2, streetPen: 3, streetHatchPen: 4, buildingPen: 5 })
+    expect(paramsOf('city', 'core-colours')).toMatchObject({ streetColor: '#654321' })
+    expect(paramsOf('city', 'core-bg')).toEqual({ background: '#abcdef' })
+    expect(values('city')).toMatchObject(core)
+    expect(g.wires).toEqual(getTemplate('city')!.graph.wires)
+    // zoom and buildingPen are not pinned: the values are kept, the pins stay removed
+    expect([...g.exposed].sort()).toEqual(pinsWithout('city', ['core.zoom', 'core-pens.buildingPen']))
+    expect(toolOf(g).id).toBe('city')
 })

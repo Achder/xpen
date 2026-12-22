@@ -1,6 +1,8 @@
 import { getTemplate, withValue } from '@xpen/tools'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
+    OLD_CITY_CORE,
+    OLD_CITY_PINNED,
     OLD_DISPLACE_CORE,
     OLD_DISPLACE_PINNED,
     OLD_FABRIC_CORE,
@@ -11,6 +13,7 @@ import {
     OLD_KNOT_PINNED,
     OLD_SWIRLY_PINNED,
     oldCoreGraph,
+    oldUnplacedGraph,
 } from './old-graph.fixture'
 import {
     allTemplates,
@@ -191,15 +194,20 @@ test('a stored user template with an old Displace core and a Merge node loads; t
 })
 
 /** Stores a user template of one old core node whose art goes into a Merge node, and returns it as loaded. */
-async function loadWithMerge(coreType: string, core: Record<string, unknown>, pinned: readonly string[]) {
-    const old = oldCoreGraph(coreType, core, pinned)
+async function loadWithMerge(
+    coreType: string,
+    core: Record<string, unknown>,
+    pinned: readonly string[],
+    build: typeof oldUnplacedGraph = oldCoreGraph
+) {
+    const old = build(coreType, core, pinned)
     const graph = {
         ...old,
         nodes: [...old.nodes, { id: 'n1', type: 'merge', x: 100, y: 100, params: {} }],
         wires: [
             { from: 'core', to: 'n1', input: 'back' },
             { from: 'core', to: 'n1', input: 'front' },
-            { from: 'n1', to: 'place', input: 'art' },
+            { from: 'n1', to: old.wires[0].to, input: 'art' },
             ...old.wires.slice(1),
         ],
     }
@@ -278,4 +286,26 @@ test('a stored user template with an old Grid core and a Merge node loads; the M
         ['core-colours', 'front'],
     ])
     expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden'])
+})
+
+test('a stored user template with an old City core and a Merge node loads; the Merge wires come from core-bg', async () => {
+    const core = { ...OLD_CITY_CORE, address: 'Main Street 1', buildingPen: 5 }
+    const t = await loadWithMerge('city', core, OLD_CITY_PINNED, oldUnplacedGraph)
+    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-pens', 'core-colours', 'core-bg', 'n1', 'border', 'plot'].sort()
+    )
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('city-map')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.params.address).toBe('Main Street 1')
+    expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.buildingPen).toBe(5)
+    expect(
+        t.graph.wires
+            .filter((w) => w.to === 'n1')
+            .map((w) => [w.from, w.input])
+            .sort()
+    ).toEqual([
+        ['core-bg', 'back'],
+        ['core-bg', 'front'],
+    ])
+    expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-pens'])
+    expect(t.graph.wires.filter((w) => w.from === 'n1').map((w) => w.to)).toEqual(['border'])
 })

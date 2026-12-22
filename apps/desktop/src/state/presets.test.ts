@@ -6,9 +6,12 @@ import {
     OLD_RIBBON_CORE,
     OLD_RIBBON_PINNED,
     OLD_SWIRLY_PINNED,
+    OLD_TEXT_CORE,
+    OLD_TEXT_PINNED,
     OLD_WAVES_CORE,
     OLD_WAVES_PINNED,
     oldCoreGraph,
+    oldUnplacedGraph,
 } from './old-graph.fixture'
 import { presetName, resetPresetsStore, usePresets } from './presets'
 import { useStudio } from './studio'
@@ -225,4 +228,23 @@ test('a stored preset of the old Ribbon core applies to the working graph with i
     expect(g.exposed).toContain('core-pens.pens')
     expect(g.exposed).toContain('core-colours.lineColor')
     expect(g.exposed).not.toContain('core-colours.strokeWidth')
+})
+
+test('a stored preset of the old Text core applies to the working graph with its values', async () => {
+    const core = { ...OLD_TEXT_CORE, heading: 'Hi', headingStyle: 'cross', shadow: 3, bodyPen: 5, bodyLeading: 2 }
+    const preset = { name: 'Old', graph: oldUnplacedGraph('text', core, OLD_TEXT_PINNED), savedAt: 'x' }
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { text: [preset] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    const stored = usePresets.getState().presets.text[0]
+    expect(useStudio.getState().applyPreset('text', stored.graph)).toEqual({ applied: true })
+    const g = useStudio.getState().graphs.text
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hatch', 'core-pens', 'core-colours', 'border', 'plot'].sort()
+    )
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('text-blocks')
+    expect(valuesOf(g)).toMatchObject(core)
+    expect(g.exposed).toContain('core-hatch.headingStyle')
+    expect(g.exposed).toContain('core-pens.headingPen')
+    expect(g.exposed).not.toContain('core-pens.bodyPen')
+    expect(g.exposed).not.toContain('core.bodyLeading')
 })
