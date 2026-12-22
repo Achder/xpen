@@ -416,8 +416,9 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
                 { id: 'border', type: 'border', x, y: 0, params: defaults('border') },
             ],
             wires: [
-                ...(placed ? [wire('core', 'place', 'art'), wire('place', 'border', 'art')] : []),
-                ...(placed ? [] : [wire('core', 'border', 'art')]),
+                ...(placed
+                    ? [wire('core', 'place', 'art'), wire('place', 'border', 'art')]
+                    : [wire('core', 'border', 'art')]),
                 wire('border', 'plot', 'art'),
             ],
             // the old core node had every key the chain nodes of the template pin

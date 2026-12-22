@@ -259,6 +259,12 @@ describe('the Import node in graphs', () => {
         expect(gridLines.length).toBeGreaterThan(0)
         expect(lines.slice(0, gridLines.length)).toEqual(gridLines)
         expect(lines).toHaveLength(gridLines.length + 1)
+        // the 100 × 100 mm square, fitted to the 180 mm width of the frame and centred in its height of 267 mm
+        const b = geometryBounds(lines.slice(gridLines.length))!
+        expect(b.x).toBeCloseTo(0)
+        expect(b.x + b.w).toBeCloseTo(180)
+        expect(b.y).toBeCloseTo(43.5)
+        expect(b.y + b.h).toBeCloseTo(223.5)
     })
 
     it('loads a stored graph with its values and without a file', () => {

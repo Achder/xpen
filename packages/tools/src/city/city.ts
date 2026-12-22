@@ -723,7 +723,7 @@ export const cityColoursNode = defineNode({
         if (!(p.strokeAlpha > 0 && strokeWidth > 0)) return
         const colors = [p.contourColor, p.streetColor, p.buildingColor]
         for (const s of v.shapes) {
-            const color = one(colors[Math.round(s.t * 2)])
+            const color = one(colors[Math.min(2, Math.max(0, Math.round(s.t * 2))) || 0])
             const stroke = { stroke: color, strokeOpacity: p.strokeAlpha, strokeWidth }
             s.paint(target, { fill: color, fillOpacity: 0 }, stroke)
         }

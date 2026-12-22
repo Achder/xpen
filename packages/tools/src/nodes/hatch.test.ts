@@ -217,4 +217,15 @@ describe('hatch node', () => {
         const v: ShapeLines = { count: 1, lines: [{ part: 0, points: big }], hides: false }
         expect(() => prepare(v, params())).toThrow(RangeError)
     })
+
+    it('limits the hatch lines of all shapes together', () => {
+        // 30,000 rows in each square, far below the limit of one shape
+        const squares = (n: number): ShapeLines => ({
+            count: n,
+            lines: Array.from({ length: n }, (_, part) => ({ part, points: square(0, 0, 30_000) })),
+            hides: false,
+        })
+        expect(prepare(squares(33), params())!.counts.reduce((a, b) => a + b)).toBe(990_000)
+        expect(() => prepare(squares(34), params())).toThrow(/^Hatch is too large or detailed\./)
+    })
 })

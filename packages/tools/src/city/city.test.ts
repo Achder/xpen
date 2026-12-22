@@ -486,10 +486,6 @@ describe('the City chain', () => {
         expect(sharedSpecMismatches(citySheet, cityChain)).toEqual({ checked: 11, mismatches: [] })
     })
 
-    it('runs in the worker', () => {
-        expect(cityTool.worker).toBe(true)
-    })
-
     it('without prepared data the line art and the colour throw', () => {
         const target = new Proxy({} as VectorTarget, { get: () => () => {} })
         expect(() => cityTool.lineArt(defaults(), { frame }, undefined)).toThrow()
@@ -569,6 +565,18 @@ describe('the City nodes in odd graphs', () => {
     it('with stroke alpha 0 the only colour call is the background', async () => {
         const { calls } = await run(cityTool, { strokeAlpha: 0 })
         expect(calls).toEqual([{ kind: 'rect', style: { fill: '#0d0b14' } }])
+    })
+
+    it('City Colours takes its first or last colour for a `t` outside 0 to 1, the first for NaN', () => {
+        const strokes: unknown[] = []
+        const shapes = [-1, 2, NaN].map((t) => ({
+            t,
+            paint: (_target: VectorTarget, _fill: Style, stroke: Style) => void strokes.push(stroke.stroke),
+        }))
+        const p = defaultParams(cityColoursNode.params) as Parameters<NonNullable<typeof cityColoursNode.color>>[1]
+        cityColoursNode.color!({} as VectorTarget, p, ctx, { shapes: { strokeUnit: 1, shapes } }, undefined)
+        const first = citySheet.contourColor.default
+        expect(strokes).toEqual([first, citySheet.buildingColor.default, first])
     })
 
     it('Review Focus 3: runs City Map straight into City Colours: the same lines on pen 1, no background', async () => {

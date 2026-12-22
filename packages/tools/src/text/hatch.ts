@@ -1,3 +1,5 @@
+export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.'
+
 /**
  * Parallel hatch lines inside closed contours (nonzero or evenodd rule), `spacing` mm apart at `angleDeg` (0 = horizontal,
  * clockwise with y down). Rows run on a fixed grid, so the hatch does not move when the shape moves along the
@@ -40,7 +42,7 @@ export function hatch(
         ((vMax - vMin) / spacing) * edges.length > 40_000_000 ||
         Math.max(Math.abs(vMin), Math.abs(vMax)) * Number.EPSILON >= spacing
     )
-        throw new RangeError('Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.')
+        throw new RangeError(TOO_LARGE)
     // half a step off the grid, so rows rarely pass exactly through a vertex
     for (let v = (Math.floor(vMin / spacing) + 0.5) * spacing; v < vMax; v += spacing, row++) {
         hits.length = 0

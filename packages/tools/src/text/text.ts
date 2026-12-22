@@ -449,7 +449,8 @@ export const textSheet = {
         hint: 'The pen that draws the hatch inside the letters.',
         section: 'Pens',
         default: 1,
-        visibleWhen: (p: Record<string, ParamValue>) => isMulti(p) && outlineHeading(p) && p.headingStyle !== 'outline',
+        visibleWhen: (p: Record<string, ParamValue>) =>
+            isMulti(p) && outlineHeading(p) && p.headingStyle !== undefined && p.headingStyle !== 'outline',
     },
     shadowPen: {
         kind: 'pen',

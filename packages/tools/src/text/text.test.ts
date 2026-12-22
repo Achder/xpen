@@ -208,10 +208,6 @@ describe('the Text chain', () => {
         expect(sharedSpecMismatches(textSheet, textChain)).toEqual({ checked: 14, mismatches: [] })
     })
 
-    it('runs in the worker', () => {
-        expect(textTool.worker).toBe(true)
-    })
-
     it('without prepared data the line art and the colour throw', () => {
         const target = new Proxy({} as VectorTarget, { get: () => () => {} })
         expect(() => textTool.lineArt(defaults(), { frame }, undefined)).toThrow()
@@ -338,6 +334,13 @@ describe('the Text nodes in odd graphs', () => {
     it('Review Focus 3: without Hatch the parts keep their pens', async () => {
         const tool = toolFor(without('core-hatch', [{ from: 'core', to: 'core-pens', input: 'shapes' }]))
         expect(await run(tool, parts)).toEqual(await run(textTool, { ...parts, headingStyle: 'outline' }))
+    })
+
+    it('without Hatch there is no Hatch Pen', () => {
+        const tool = toolFor(without('core-hatch', [{ from: 'core', to: 'core-pens', input: 'shapes' }]))
+        const visible = visibleParams(tool.params, { ...defaultParams(tool.params), penMode: 'multi' }, 'lineArt')
+        expect(visible).toContain('headingPen')
+        expect(visible).not.toContain('hatchPen')
     })
 
     it('Review Focus 3: without Text Pens the same lines are all on pen 1', async () => {

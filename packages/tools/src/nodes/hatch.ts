@@ -1,9 +1,11 @@
 import { defineNode, type ShapeLines } from '../graph/types'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
-import { hatch } from '../text/hatch'
+import { hatch, TOO_LARGE } from '../text/hatch'
 import { linesByShape } from './shape-lines'
 
 const section = 'Style'
+/** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
+const MAX_LINES = 1_000_000
 
 /**
  * The hatch lines of all shapes, in shape order. `counts`: how many of them each shape has, -1 for a shape with no
@@ -100,6 +102,7 @@ export const hatchNode = defineNode({
             for (const l of hatch(area, p.hatchSpacing, p.hatchAngle)) lines.push(l)
             if (p.headingStyle === 'cross')
                 for (const l of hatch(area, p.hatchSpacing, p.hatchAngle + 90)) lines.push(l)
+            if (lines.length > MAX_LINES) throw new RangeError(TOO_LARGE)
             return lines.length - before
         })
         return counts.some((n) => n >= 0) ? { lines: packLines(lines), counts: Int32Array.from(counts) } : null
@@ -112,6 +115,7 @@ export const hatchNode = defineNode({
         // Lines takes the hatch as one more shape, in front of all.
         const named = v.hides || v.shapeCount !== undefined
         let lines: ShapeLines['lines'] | undefined
+        let fills: ShapeLines['fills']
         const build = () => {
             const out: ShapeLines['lines'] = []
             const add = (part: number, points: number[], shape: number) =>
@@ -135,9 +139,10 @@ export const hatchNode = defineNode({
             hides: v.hides,
             // a shape that hides with its lines still hides with those alone, not with its hatch
             get fills() {
-                return v.fills ?? (v.hides ? linesByShape(v) : undefined)
+                return v.fills ?? (v.hides ? (fills ??= linesByShape(v)) : undefined)
             },
-            // the hatch is on pen 1 until a pens node after this one picks another
+            // pen 1, so that no line is without a pen; a pens node with more pens than `count` gives the hatch the
+            // next pen of its list
             pens: v.pens && [...v.pens, 1],
             cut: v.cut,
         }
