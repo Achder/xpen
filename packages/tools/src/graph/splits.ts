@@ -129,6 +129,14 @@ export const textChain: readonly SplitStep[] = [
     { suffix: 'colours', type: 'text-colours', input: 'shapes' },
 ]
 
+/** City: the map → `pens` (city-pens) → `colours` (city-colours) → `bg` (plain-background). */
+export const cityChain: readonly SplitStep[] = [
+    { suffix: '', type: 'city-map', input: '' },
+    { suffix: 'pens', type: 'city-pens', input: 'shapes' },
+    { suffix: 'colours', type: 'city-colours', input: 'shapes' },
+    { suffix: 'bg', type: 'plain-background', input: 'art' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -143,6 +151,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['grid', gridChain],
     ['river', ribbonChain],
     ['text', textChain],
+    ['city', cityChain],
 ])
 
 /** The room between two nodes of a chain. */

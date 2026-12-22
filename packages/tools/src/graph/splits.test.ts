@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { citySheet } from '../city/city'
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
 import { fabricSheet } from '../fabric/fabric'
@@ -383,6 +384,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['grid', gridSheet, []],
         ['river', ribbonSheet, []],
         ['text', textSheet, []],
+        ['city', citySheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -396,7 +398,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         'core-bg',
     ])
     /** The tools whose old graph has no Position. */
-    const unplaced = new Set(['text'])
+    const unplaced = new Set(['text', 'city'])
     /**
      * The old graph of a built-in tool (core, Position, Border, Plot): `core` with the values of `core`, pinning what
      * the template pins.
@@ -667,6 +669,38 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         const unpinned = ['core-hatch.hatchAngle', 'core-pens.bodyPen']
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('text')
+        expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, penMode: 'multi' })
+    })
+
+    it('Review Focus 1: loads a City graph with an address, a rotation, four pens and two pins removed', () => {
+        const template = getTemplate('city')!
+        const pens = { contourPen: 2, streetPen: 3, streetHatchPen: 4, buildingPen: 5 }
+        const colours = { contourColor: '#123456', streetColor: '#654321', strokeWidth: 0.5 }
+        const view = { address: 'Main Street 1', rotation: 30, streetClasses: ['path', 'rail'] }
+        const changed = { ...view, ...pens, ...colours, background: '#abcdef' }
+        const old = oldGraph('city', { ...defaultParams(citySheet), ...changed })
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.zoom' && ref !== 'core.buildingPen')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject(view)
+        expect(params('core-pens')).toEqual(pens)
+        expect(params('core-colours')).toMatchObject(colours)
+        expect(params('core-bg')).toEqual({ background: '#abcdef' })
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual([
+            ['core', 'city-map'],
+            ['core-pens', 'city-pens'],
+            ['core-colours', 'city-colours'],
+            ['core-bg', 'plain-background'],
+            ['plot', 'plot'],
+            ['border', 'border'],
+        ])
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.zoom', 'core-pens.buildingPen']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('city')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, penMode: 'multi' })
     })
 })

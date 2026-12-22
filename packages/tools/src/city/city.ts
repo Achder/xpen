@@ -1,8 +1,10 @@
-import type { Geometry } from '@xpen/vector/geometry'
 import type { Size } from '@xpen/vector/types'
 import { colorParams, colorRamp } from '../color/mix'
-import { defineTool, type NumberSpec, type ParamValue, type ParamValues, type ToolMessage } from '../define'
+import type { NumberSpec, ParamValue, ParamValues, ToolMessage } from '../define'
 import { isMulti } from '../border'
+import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
+import { kindPensNode } from '../nodes/kind-pens'
+import { shapeGeometry } from '../nodes/ramp-colours'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
 import { contours, cutByMask, smooth, type Field } from './contours'
 import { makeView, MAX_TILES, metersPerWorld, tilesFor, viewToWorld, worldToView, type View } from './geo'
@@ -29,7 +31,8 @@ const toggle = (label: string, section: string, def: boolean) =>
 const color = (label: string, def: string) =>
     ({ kind: 'color', label, section: colors, only: 'color', default: def }) as const
 
-const params = {
+/** The params of the City tool, in panel order: the template takes their order, defaults, resets, hints and rules. */
+export const citySheet = {
     address: {
         kind: 'text',
         label: 'Address',
@@ -150,7 +153,27 @@ const params = {
     ...colorParams('oklch'),
 } as const
 
-type P = ParamValues<typeof params>
+/** The params of the map: the keys of the sheet that shape the lines, with the same specs. */
+const mapParams = {
+    address: citySheet.address,
+    zoom: citySheet.zoom,
+    panX: citySheet.panX,
+    panY: citySheet.panY,
+    rotation: citySheet.rotation,
+    showBuildings: citySheet.showBuildings,
+    showStreets: citySheet.showStreets,
+    streetClasses: citySheet.streetClasses,
+    streetWidth: citySheet.streetWidth,
+    hatch: citySheet.hatch,
+    hatchSpacing: citySheet.hatchSpacing,
+    hatchAngle: citySheet.hatchAngle,
+    showContours: citySheet.showContours,
+    interval: citySheet.interval,
+    smoothing: citySheet.smoothing,
+    hideUnderBuildings: citySheet.hideUnderBuildings,
+}
+
+type P = ParamValues<typeof mapParams>
 
 export type Status =
     | { kind: 'empty' }
@@ -577,12 +600,19 @@ export async function prepareCity(p: P, frame: Size, io: CityIo): Promise<Data> 
     }
 }
 
-export const cityTool = defineTool<typeof params, Data>({
-    id: 'city',
-    name: 'City',
-    params,
+/**
+ * The map at an address: contours, street outlines, the fill lines of the streets and building outlines. Parts:
+ * 0 contours, 1 street outlines, 2 street hatch, 3 buildings.
+ */
+export const cityMapNode = defineNode({
+    type: 'city-map',
+    name: 'City Map',
+    category: 'source',
+    inputs: [],
+    output: 'shapes',
+    params: mapParams,
     // Dragging the map moves the view the other way; pan y grows upward on the page.
-    canvas: (p, _frame, data) => [
+    canvas: (p, _frame, data: Data | undefined) => [
         ...(data && data.mmPerMeter > 0
             ? [
                   {
@@ -601,35 +631,44 @@ export const cityTool = defineTool<typeof params, Data>({
     prepareDeps: PREPARE_DEPS,
     prepareUsesFrame: true,
 
-    prepare(p, { frame }) {
-        return prepareCity(p, frame, cityIo)
+    prepare: (p, { frame }) => prepareCity(p, frame, cityIo),
+
+    // the lines are unpacked at the first read
+    lineArt(_p, _ctx, _inputs, data): ShapeLines {
+        const { contours, streets, streetHatch, outlines } = data
+        let lines: ShapeLines['lines'] | undefined
+        const build = () =>
+            [contours, streets, streetHatch, outlines].flatMap((packed, part) =>
+                unpackLines(packed).map(({ points }) => ({ part, points }))
+            )
+        return {
+            count: 4,
+            get lines() {
+                return (lines ??= build())
+            },
+            hides: false,
+            prepared: true,
+        }
     },
 
-    color(target, p, { frame }, data) {
-        const one = (c: string) => colorRamp([c], p.colorSpace)(0)
-        const strokeWidth = p.strokeWidth * (frame.w / 100)
-        target.rect(0, 0, frame.w, frame.h, { fill: one(p.background) })
-        if (!(p.strokeAlpha > 0 && strokeWidth > 0)) return
-        const draw = (packed: PackedLines[], stroke: string) => {
-            const lines = packed.flatMap((part) => unpackLines(part).map((l) => l.points))
-            if (lines.length === 0) return
-            target.path(lines, false, { stroke, strokeOpacity: p.strokeAlpha, strokeWidth })
+    // one shape for each color, the streets with their fill lines; each layer is unpacked when it is painted
+    paints(_p, { frame }, _inputs, data): ShapePaints {
+        const { contours, streets, streetHatch, outlines } = data
+        const shape = (t: number, layers: PackedLines[]): ShapePaints['shapes'][number] => ({
+            t,
+            paint(target, _fill, { stroke, strokeOpacity, strokeWidth }) {
+                const lines = layers.flatMap((part) => unpackLines(part).map((l) => l.points))
+                if (lines.length === 0) return
+                target.path(lines, false, { stroke, strokeOpacity, strokeWidth })
+            },
+        })
+        return {
+            strokeUnit: frame.w / 100,
+            shapes: [shape(0, [contours]), shape(0.5, [streets, streetHatch]), shape(1, [outlines])],
         }
-        draw([data.contours], one(p.contourColor))
-        draw([data.streets, data.streetHatch], one(p.streetColor))
-        draw([data.outlines], one(p.buildingColor))
     },
 
     dynamicOptions: () => ({ streetClasses: STREET_CLASSES }),
-
-    lineArt(p, _ctx, data) {
-        return [
-            ...unpackLines(data.contours, p.contourPen),
-            ...unpackLines(data.streets, p.streetPen),
-            ...unpackLines(data.streetHatch, p.streetHatchPen),
-            ...unpackLines(data.outlines, p.buildingPen),
-        ] satisfies Geometry
-    },
 
     messages(_p, { status }) {
         switch (status.kind) {
@@ -643,6 +682,50 @@ export const cityTool = defineTool<typeof params, Data>({
                 return [{ text: `Network error: ${status.message}`, tone: 'error' }]
             case 'ok':
                 return ['© OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles'] satisfies ToolMessage[]
+        }
+    },
+})
+
+// the sheet carries the rules: they read the layer switches, which are params of the map
+const { visibleWhen: _contourRule, ...contourPen } = citySheet.contourPen
+const { visibleWhen: _streetRule, ...streetPen } = citySheet.streetPen
+const { visibleWhen: _hatchRule, ...streetHatchPen } = citySheet.streetHatchPen
+const { visibleWhen: _buildingRule, ...buildingPen } = citySheet.buildingPen
+
+/** Gives each layer of the map a pen, in part order. */
+export const cityPensNode = kindPensNode(
+    'city-pens',
+    'City Pens',
+    ['contourPen', 'streetPen', 'streetHatchPen', 'buildingPen'],
+    { contourPen, streetPen, streetHatchPen, buildingPen }
+)
+
+/** Draws the lines of each layer of the map in its own color, with no fill and no background. */
+export const cityColoursNode = defineNode({
+    type: 'city-colours',
+    name: 'City Colours',
+    category: 'modify',
+    inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
+    output: 'art',
+    params: {
+        buildingColor: citySheet.buildingColor,
+        contourColor: citySheet.contourColor,
+        streetColor: citySheet.streetColor,
+        strokeAlpha: citySheet.strokeAlpha,
+        strokeWidth: citySheet.strokeWidth,
+        colorSpace: citySheet.colorSpace,
+    },
+    lineArt: (_p, _ctx, inputs) => shapeGeometry(inputs.shapes),
+    color(target, p, _ctx, inputs) {
+        const v = inputs.shapes
+        const one = (c: string) => colorRamp([c], p.colorSpace)(0)
+        const strokeWidth = p.strokeWidth * v.strokeUnit
+        if (!(p.strokeAlpha > 0 && strokeWidth > 0)) return
+        const colors = [p.contourColor, p.streetColor, p.buildingColor]
+        for (const s of v.shapes) {
+            const color = one(colors[Math.round(s.t * 2)])
+            const stroke = { stroke: color, strokeOpacity: p.strokeAlpha, strokeWidth }
+            s.paint(target, { fill: color, fillOpacity: 0 }, stroke)
         }
     },
 })

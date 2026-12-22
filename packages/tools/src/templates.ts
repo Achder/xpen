@@ -1,8 +1,10 @@
+import { citySheet } from './city/city'
 import type { ParamSchema } from './define'
 import { displaceSheet } from './displace/displace'
 import { fabricSheet } from './fabric/fabric'
 import { getNodeType } from './graph/nodes'
 import {
+    cityChain,
     displaceChain,
     fabricChain,
     gridChain,
@@ -127,7 +129,7 @@ export const templates: Template[] = [
     splitTemplate('waves', 'Waves', wavesChain, wavesSheet),
     splitTemplate('knot', 'Knot', knotChain, knotSheet),
     splitTemplate('displace', 'Displace', displaceChain, displaceSheet),
-    coreTemplate('city', 'City', 'city', false),
+    splitTemplate('city', 'City', cityChain, citySheet, { position: false }),
     splitTemplate('fabric', 'Fabric', fabricChain, fabricSheet),
     splitTemplate('orb', 'Orb', orbChain, orbSheet),
     splitTemplate('twist', 'Twist', twistChain, twistSheet),
