@@ -629,7 +629,7 @@ const { visibleWhen: _rowRule, ...rowPen } = fabricSheet.rowPen
 const { visibleWhen: _columnRule, ...columnPen } = fabricSheet.columnPen
 
 /** Gives the rows and the columns a pen each. */
-export const fabricPensNode = kindPensNode('fabric-pens', 'Fabric Pens', 'rowPen', 'columnPen', {
+export const fabricPensNode = kindPensNode('fabric-pens', 'Row and Column Pens', 'rowPen', 'columnPen', {
     first: rowPen,
     second: columnPen,
 })

@@ -1,5 +1,5 @@
 import type { Geometry, Rect } from '@xpen/vector/geometry'
-import type { Size, VectorTarget } from '@xpen/vector/types'
+import type { Paint, Size, VectorTarget } from '@xpen/vector/types'
 import type {
     CanvasGesture,
     ParamSchema,
@@ -43,6 +43,8 @@ export interface ShapeLines {
     fills?: number[][][]
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean
+    /** True when the lines are whole lines that must stay as they are: a join node passes them. */
+    whole?: boolean
     /**
      * True when the lines come from the prepared data of the source: they can be unpacked at the first read. A node
      * that changes the lines at a cost must drop the flag.
@@ -54,7 +56,7 @@ export interface FillStyle {
     fillOpacity: number
 }
 export interface StrokeStyle {
-    stroke: string
+    stroke: Paint
     strokeOpacity: number
     strokeWidth: number
 }

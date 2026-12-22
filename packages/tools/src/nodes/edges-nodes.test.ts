@@ -7,9 +7,11 @@ import { getNodeType } from '../graph/nodes'
 import type { ShapeLines } from '../graph/types'
 import { joinByPen, packParts, unpackParts } from '../occlude'
 import { defaultParams } from '../params'
+import { hiddenLinesNode } from './hidden-lines'
 import { joinEdgesNode } from './join-edges'
 import { kindPensNode } from './kind-pens'
 import { shapeGeometry } from './ramp-colours'
+import { spreadPensNode } from './spread-pens'
 
 const frame = { w: 100, h: 50 }
 const ctx = { frame }
@@ -61,6 +63,13 @@ describe('join edges', () => {
         const out = join(shapes({ lines: PIECES }))
         expect(out.lines).toHaveLength(1)
         expect(out.lines[0].part).toBe(0)
+    })
+
+    it('passes whole lines as they are, also two of one pen that share an end point', () => {
+        const lines = PIECES.slice(0, 2)
+        const v = shapes({ lines, pens: [1, 1], whole: true })
+        expect(join(v)).toBe(v)
+        expect(join({ ...v, whole: undefined }).lines).toHaveLength(1)
     })
 
     it('drops the shape marks of the lines it replaces', () => {
@@ -133,6 +142,40 @@ describe('pens by line kind', () => {
         const v = shapes({ count: 5, lines: PIECES })
         expect(run({ penMode: 'multi', aPen: 2, bPen: 3 }, v).pens).toEqual([2, 3, 2, 3, 2])
         expect(run({ penMode: 'single', aPen: 2, bPen: 3 }, v).pens).toEqual([1, 1, 1, 1, 1])
+    })
+})
+
+describe('whole lines', () => {
+    it('stay whole through a kind pens node and Spread Pens', () => {
+        const specs = {
+            first: { kind: 'pen', label: 'A Pen', hint: 'A.', section: 'Pens', default: 1 },
+            second: { kind: 'pen', label: 'B Pen', hint: 'B.', section: 'Pens', default: 1 },
+        } as const
+        const v = shapes({ lines: PIECES, whole: true })
+        const kind = kindPensNode('test-pens', 'Test Pens', 'aPen', 'bPen', specs)
+        const p = { penMode: 'multi', aPen: 2, bPen: 3 }
+        expect(kind.lineArt(p, ctx, { shapes: v }, undefined)).toMatchObject({ whole: true })
+        const spread = spreadPensNode.lineArt(
+            { penMode: 'multi', pens: [2, 3] } as never,
+            ctx,
+            { shapes: v },
+            null as never
+        )
+        expect(spread).toMatchObject({ whole: true })
+    })
+
+    it('are no longer marked in the result of Hidden Lines from its data', () => {
+        const v = shapes({ lines: PIECES, hides: true, whole: true })
+        const data = hiddenLinesNode.prepare!({} as never, ctx, { shapes: v })
+        expect(data).not.toBeNull()
+        const out = hiddenLinesNode.lineArt({} as never, ctx, { shapes: v }, data as never)
+        expect(out).not.toHaveProperty('whole')
+    })
+})
+
+describe('the row and column pens', () => {
+    it('have the name of what they give, under their type', () => {
+        expect(getNodeType('fabric-pens')!.name).toBe('Row and Column Pens')
     })
 })
 

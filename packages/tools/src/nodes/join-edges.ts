@@ -11,8 +11,8 @@ export const joinEdgesNode = defineNode({
     params: {},
     lineArt: (_p, _ctx, inputs) => {
         const v = inputs.shapes
-        // shapes that still hide go on to Hidden Lines as they are
-        if (v.hides) return v
+        // shapes that still hide go on to Hidden Lines as they are; whole lines are never joined
+        if (v.hides || v.whole) return v
         // a joined line takes the part of the first line on its pen, so it keeps that pen
         const partOf = new Map<number, number>()
         const geometry = v.lines.map((l) => {
