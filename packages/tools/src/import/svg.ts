@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 // The only file in @xpen/tools that may touch a browser API (DOMParser).
+import { geometryBounds } from '@xpen/vector/geometry'
 import { SVGPathData, type SVGCommand } from 'svg-pathdata'
 import { dedupePoints, ImportError, LayerCollector, NO_SHAPES_WARNING, type ImportedDrawing } from './drawing'
 import { applyMatrix, multiply, parseNumbers, parseTransform, type Matrix } from './transform'
@@ -10,6 +11,8 @@ const NO_STROKE = 'No stroke'
 
 // Maximum distance between a flattened polyline and its curve, in output mm.
 const FLATNESS_MM = 0.05
+// mm, the long side of A3: the largest sheet; a drawing fitted to it keeps the 0.05 mm tolerance
+const FIT_SIZE = 420
 const MAX_SUBDIVISION_DEPTH = 16
 // Points of one file; a detailed 10 MB SVG has about 1.3 million.
 const MAX_POINTS = 2_000_000
@@ -238,11 +241,11 @@ function spendPoint(budget: Budget): void {
 }
 
 // Appends the cubic's points after its start (already in `out`). Coordinates are mm. The curve lies in the hull of
-// its control points, so once both inner control points are within FLATNESS_MM of the chord, so is the curve.
-function flattenCubic(c: number[], out: number[], depth: number, budget: Budget): void {
+// its control points, so once both inner control points are within `flatness` of the chord, so is the curve.
+function flattenCubic(c: number[], out: number[], depth: number, budget: Budget, flatness: number): void {
     const [x0, y0, x1, y1, x2, y2, x3, y3] = c
     const flat =
-        Math.max(distanceToSegment(x1, y1, x0, y0, x3, y3), distanceToSegment(x2, y2, x0, y0, x3, y3)) <= FLATNESS_MM
+        Math.max(distanceToSegment(x1, y1, x0, y0, x3, y3), distanceToSegment(x2, y2, x0, y0, x3, y3)) <= flatness
     if (flat || depth >= MAX_SUBDIVISION_DEPTH) {
         spendPoint(budget)
         out.push(x3, y3)
@@ -257,13 +260,13 @@ function flattenCubic(c: number[], out: number[], depth: number, budget: Budget)
     const ab = half(a, b)
     const bd = half(b, d)
     const mid = half(ab, bd)
-    flattenCubic([...p0, ...a, ...ab, ...mid], out, depth + 1, budget)
-    flattenCubic([...mid, ...bd, ...d, ...p3], out, depth + 1, budget)
+    flattenCubic([...p0, ...a, ...ab, ...mid], out, depth + 1, budget, flatness)
+    flattenCubic([...mid, ...bd, ...d, ...p3], out, depth + 1, budget, flatness)
 }
 
 // One polyline (mm) per subpath. Closed subpaths repeat their first point; a lone point is a dot.
 // Throws RangeError for a coordinate that is not finite or too far out.
-function flattenCommands(commands: SVGCommand[], m: Matrix, budget: Budget): number[][] {
+function flattenCommands(commands: SVGCommand[], m: Matrix, budget: Budget, flatness: number): number[][] {
     const out: number[][] = []
     let current: number[] | null = null
     let x = 0
@@ -303,7 +306,7 @@ function flattenCommands(commands: SVGCommand[], m: Matrix, budget: Budget): num
                 const control = [x, y, c.x1, c.y1, c.x2, c.y2, c.x, c.y]
                 const mm: number[] = []
                 for (let i = 0; i < 8; i += 2) mm.push(...toMm(control[i], control[i + 1]))
-                flattenCubic(mm, pts, 0, budget)
+                flattenCubic(mm, pts, 0, budget, flatness)
                 x = c.x
                 y = c.y
                 break
@@ -331,6 +334,8 @@ interface Context {
     // Nearest Inkscape layer group.
     layer: { key: string; name: string } | null
     budget: Budget
+    // Maximum distance between a flattened polyline and its curve, in drawing mm.
+    flatness: number
 }
 
 interface Counts {
@@ -385,7 +390,7 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
         try {
             const commands = shapeCommands(el)
             if (!commands) continue
-            contours = flattenCommands(commands, m, ctx.budget)
+            contours = flattenCommands(commands, m, ctx.budget, ctx.flatness)
         } catch (e) {
             if (e instanceof ImportError) throw e
             counts.badPath++
@@ -433,9 +438,8 @@ function parseDocument(text: string): Element {
     return root
 }
 
-// Parses SVG text into drawing-mm layers. Throws ImportError when the text is not a readable SVG document.
-export function parseSvg(text: string, includeFills = false): ImportedDrawing {
-    const root = parseDocument(text)
+// One walk over the document, with its own point budget, counts, warnings and layers.
+function readTree(root: Element, includeFills: boolean, flatness: number): ImportedDrawing {
     const warnings: string[] = []
     const style = inlineStyle(root)
     const ctx: Context = {
@@ -447,6 +451,7 @@ export function parseSvg(text: string, includeFills = false): ImportedDrawing {
         fillOpacity: property(root, style, 'fill-opacity') ?? '1',
         opacity: parseFloat(property(root, style, 'opacity') ?? '1'),
         budget: { points: MAX_POINTS },
+        flatness,
     }
     const counts: Counts = { text: 0, image: 0, use: 0, badPath: 0, nestedViewBox: false, inkscapeLayers: 0 }
     const layers = new LayerCollector()
@@ -467,4 +472,21 @@ export function parseSvg(text: string, includeFills = false): ImportedDrawing {
         warnings.push('This SVG contains clipping, masks or CSS stylesheets that the import does not apply.')
     if (result.length === 0) warnings.push(NO_SHAPES_WARNING)
     return { format: 'svg', layers: result, warnings }
+}
+
+// Parses SVG text into drawing-mm layers. Throws ImportError when the text is not a readable SVG document.
+export function parseSvg(text: string, includeFills = false): ImportedDrawing {
+    const root = parseDocument(text)
+    const first = readTree(root, includeFills, FLATNESS_MM)
+    const b = geometryBounds(first.layers.flatMap((l) => l.geometry))
+    const size = b ? Math.max(b.w, b.h) : 0
+    if (!(size > 0 && size < FIT_SIZE)) return first
+    // A small drawing may be scaled up, so flatten it again, finer by the largest such scale.
+    try {
+        return readTree(root, includeFills, (FLATNESS_MM * size) / FIT_SIZE)
+    } catch (e) {
+        // A file that opens at the plain tolerance must still open.
+        if (e instanceof ImportError && e.message === TOO_MANY_POINTS) return first
+        throw e
+    }
 }

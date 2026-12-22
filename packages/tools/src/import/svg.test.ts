@@ -369,7 +369,7 @@ describe('parseSvg limits', () => {
 
     it('refuses a file whose curves flatten into too many points', () => {
         const curve = '<path d="M0 0 C 0 100 100 100 100 0" stroke="#000"/>'
-        const bomb = mmDoc(`<g transform="scale(1e6)">${curve.repeat(100)}</g>`)
+        const bomb = mmDoc(`<g transform="scale(1e6)">${curve.repeat(60)}</g>`)
         expect(() => parseSvg(bomb)).toThrow(ImportError)
         expect(() => parseSvg(bomb)).toThrow(TOO_MANY_POINTS)
     })
@@ -452,5 +452,48 @@ describe('parseSvg limits', () => {
             expect(b.x).toBeGreaterThanOrEqual((63 + k) * 2 - 1e-9)
             expect(b.x + b.w).toBeLessThanOrEqual((63 + k) * 2 + 1 + 1e-9)
         })
+    })
+})
+
+describe('parseSvg curves of a small drawing', () => {
+    // The largest distance of the circle's polyline (points and segment middles) from the true circle, in mm.
+    function circleError(points: number[], cx: number, cy: number, r: number): number {
+        let worst = 0
+        for (let i = 0; i + 3 < points.length; i += 2) {
+            const mx = (points[i] + points[i + 2]) / 2
+            const my = (points[i + 1] + points[i + 3]) / 2
+            worst = Math.max(
+                worst,
+                Math.abs(Math.hypot(points[i] - cx, points[i + 1] - cy) - r),
+                Math.abs(Math.hypot(mx - cx, my - cy) - r)
+            )
+        }
+        return worst
+    }
+
+    it('keeps an icon circle within 0.05 mm when it is scaled up', () => {
+        const d = parseSvg(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" stroke="#000"/></svg>'
+        )
+        const r = (12 * 25.4) / 96
+        const error = circleError(d.layers[0].geometry[0].points, r, r, r)
+        // Fitted to 180 mm, and at Scale 1000 % (about 63.5 mm).
+        for (const scale of [180 / bounds(d).w, 10]) expect(error * scale).toBeLessThanOrEqual(0.05)
+    })
+
+    it('flattens a drawing larger than A3 at 0.05 mm, not coarser', () => {
+        const d = parseSvg(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1000mm" height="1000mm" viewBox="0 0 1000 1000"><circle cx="500" cy="500" r="500" stroke="#000"/></svg>'
+        )
+        const { points } = d.layers[0].geometry[0]
+        expect(points).toHaveLength(2 * 378)
+    })
+
+    it('keeps the first result when the finer curves would pass the point budget', () => {
+        // Each loop is within 0.05 mm of its chord, but the chords make the drawing only 1e-7 mm wide.
+        const curve = '<path d="M0 0 C 0.02 0.03 -0.02 0.03 1e-7 0" stroke="#000"/>'
+        const d = parseSvg(mmDoc(curve.repeat(60)))
+        expect(allGeometry(d).map((p) => p.points)).toEqual(Array(60).fill([0, 0, 1e-7, 0]))
+        expect(d.warnings).toEqual([])
     })
 })
