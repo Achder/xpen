@@ -31,10 +31,14 @@ import {
     OLD_DISPLACE_PINNED,
     OLD_FABRIC_CORE,
     OLD_FABRIC_PINNED,
+    OLD_GRID_CORE,
+    OLD_GRID_PINNED,
     OLD_KNOT_CORE,
     OLD_KNOT_PINNED,
     OLD_ORB_CORE,
     OLD_ORB_PINNED,
+    OLD_RIBBON_CORE,
+    OLD_RIBBON_PINNED,
     OLD_SWIRLY_PINNED,
     OLD_TWIST_CORE,
     OLD_TWIST_PINNED,
@@ -1051,4 +1055,136 @@ test('a stored Fabric graph of one core node loads as the 9 nodes of the templat
     expect(g.exposed).not.toContain('core.sheenColor')
     expect(g.exposed).not.toContain('core.columnPen')
     expect(toolOf(g).id).toBe('fabric')
+})
+
+/** The stored graph with the Plot node in multi pen mode. */
+function multiPens(old: ReturnType<typeof oldCoreGraph>) {
+    const nodes = old.nodes.map((n) => (n.id === 'plot' ? { ...n, params: { penMode: 'multi', pen: 1 } } : n))
+    return { ...old, nodes }
+}
+
+/** The line art of the working graph, drawn by its compiled tool from its prepared data. */
+async function drawn(id: string) {
+    const tool = toolOf(graph(id))
+    const ctx = { frame: { w: 200, h: 150 } }
+    const data = await tool.prepare!(values(id), ctx)
+    return tool.lineArt(values(id), ctx, data)
+}
+
+/** The wires and the sorted pins of a graph; `without` is a pin that the graph does not have. */
+const structure = (g: Graph, without?: string) => ({
+    wires: g.wires,
+    exposed: g.exposed.filter((pin) => pin !== without).sort(),
+})
+
+test('a stored Grid graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_GRID_CORE,
+        xShapes: 40,
+        time: 1.5,
+        fill: false,
+        yStrokeWidth: 0.2,
+        rowPen: 2,
+        columnPen: 3,
+        gridAngle: 45,
+        gridEnd: '#123456',
+        bgStart: '#222222',
+    }
+    storeOld('grid', multiPens(oldCoreGraph('grid', core, OLD_GRID_PINNED)))
+    await useStudio.persist.rehydrate()
+    const g = graph('grid')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'border', 'plot'].sort()
+    )
+    expect(typesOf('grid')).toMatchObject({
+        core: 'warped-grid',
+        'core-hidden': 'hidden-lines',
+        'core-pens': 'fabric-pens',
+        'core-join': 'join-edges',
+        'core-colours': 'grid-colours',
+    })
+    expect(paramsOf('grid', 'core')).toMatchObject({ xShapes: 40, time: 1.5, fill: false, yStrokeWidth: 0.2 })
+    expect(paramsOf('grid', 'core-hidden')).toEqual({})
+    expect(paramsOf('grid', 'core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
+    expect(paramsOf('grid', 'core-join')).toEqual({})
+    expect(paramsOf('grid', 'core-colours')).toMatchObject({ gridAngle: 45, gridEnd: '#123456', bgStart: '#222222' })
+    expect(values('grid')).toMatchObject(core)
+    for (const pin of [
+        'core.xShapes',
+        'core.fill',
+        'core.yStrokeWidth',
+        'core-pens.rowPen',
+        'core-pens.columnPen',
+        'core-colours.gridEnd',
+        'core-colours.bgStart',
+    ]) {
+        expect(g.exposed).toContain(pin)
+    }
+    // gridAngle is not pinned: the value is kept, the pin stays removed
+    expect(g.exposed).not.toContain('core-colours.gridAngle')
+    expect(structure(g)).toEqual(structure(getTemplate('grid')!.graph, 'core-colours.gridAngle'))
+    expect(toolOf(g).id).toBe('grid')
+    const lines = await drawn('grid')
+    expect([...new Set(lines.map((l) => l.pen))].sort()).toEqual([2, 3])
+})
+
+test('a stored Ribbon graph of one core node loads as the 6 nodes of the template, with its values', async () => {
+    const core = {
+        ...OLD_RIBBON_CORE,
+        generations: 12,
+        front: 'upper',
+        pens: [2, 5],
+        lineColor: '#123456',
+        background: '#222222',
+        strokeWidth: 0.4,
+    }
+    storeOld('river', multiPens(oldCoreGraph('river', core, OLD_RIBBON_PINNED)))
+    await useStudio.persist.rehydrate()
+    const g = graph('river')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
+    )
+    expect(typesOf('river')).toMatchObject({
+        core: 'ribbon-bands',
+        'core-pens': 'spread-pens',
+        'core-colours': 'ribbon-colours',
+    })
+    expect(paramsOf('river', 'core')).toMatchObject({ generations: 12, front: 'upper' })
+    expect(paramsOf('river', 'core-pens')).toEqual({ pens: [2, 5] })
+    expect(paramsOf('river', 'core-colours')).toMatchObject({
+        lineColor: '#123456',
+        background: '#222222',
+        strokeWidth: 0.4,
+    })
+    expect(values('river')).toMatchObject(core)
+    for (const pin of [
+        'core.generations',
+        'core.front',
+        'core-pens.pens',
+        'core-colours.lineColor',
+        'core-colours.background',
+    ]) {
+        expect(g.exposed).toContain(pin)
+    }
+    // strokeWidth is not pinned: the value is kept, the pin stays removed
+    expect(g.exposed).not.toContain('core-colours.strokeWidth')
+    expect(structure(g)).toEqual(structure(getTemplate('river')!.graph, 'core-colours.strokeWidth'))
+    expect(toolOf(g).id).toBe('river')
+    const lines = await drawn('river')
+    expect([...new Set(lines.map((l) => l.pen))].sort()).toEqual([2, 5])
+})
+
+test('the stored state of a user who never left the Grid template loads as the Grid template', async () => {
+    // one changed value shows that the stored graph is loaded, not the default of the store
+    const core = { ...OLD_GRID_CORE, seed: 0.1234 }
+    storeOld('grid', oldCoreGraph('grid', core, Object.keys(OLD_GRID_CORE)))
+    await useStudio.persist.rehydrate()
+    expect(useStudio.getState().templateId).toBe('grid')
+    const g = graph('grid')
+    const template = getTemplate('grid')!.graph
+    expect(values('grid')).toEqual({ ...valuesOf(template), seed: 0.1234 })
+    expect(g.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual(template.nodes.map((n) => [n.id, n.type, n.x, n.y]))
+    expect(structure(g)).toEqual(structure(template))
+    expect(toolOf(g).id).toBe('grid')
+    expect((await drawn('grid')).length).toBeGreaterThan(0)
 })

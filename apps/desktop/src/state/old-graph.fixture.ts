@@ -298,3 +298,59 @@ export const OLD_TWIST_PINNED = Object.keys(OLD_TWIST_CORE).filter((key) => key 
 export const OLD_ORB_PINNED = Object.keys(OLD_ORB_CORE).filter((key) => key !== 'strokeAlpha')
 export const OLD_KNOT_PINNED = Object.keys(OLD_KNOT_CORE).filter((key) => key !== 'gridStep')
 export const OLD_FABRIC_PINNED = Object.keys(OLD_FABRIC_CORE).filter((key) => key !== 'gloss')
+
+/** Every param of the old Grid node as the plan-5 build stored it: its defaults, written by hand. */
+export const OLD_GRID_CORE = {
+    noiseFreq: 0.78821,
+    time: 0.8924,
+    octaves: 13,
+    lacunarity: 2.231,
+    gain: 0.357,
+    seed: 0.4242,
+    xShapes: 135,
+    yShapes: 371,
+    xAmp: 0.848,
+    yAmp: 0.698,
+    xOffset: 0,
+    yOffset: 0,
+    scale: 0.59,
+    fill: true,
+    xStrokeWidth: 0.159,
+    yStrokeWidth: 0,
+    gridAngle: 271,
+    gridStart: '#a6ff00',
+    gridEnd: '#00ffe1',
+    bgAngle: 132,
+    bgStart: '#3d0000',
+    bgEnd: '#1b0029',
+    rowPen: 1,
+    columnPen: 1,
+}
+
+/** Every param of the old Ribbon node (type `river`), the same way. */
+export const OLD_RIBBON_CORE = {
+    width: 5,
+    ribbons: 2,
+    seed: 0.3141,
+    size: 200,
+    curl: 1.2,
+    lean: 0.5,
+    variation: 0.8,
+    sides: 0.5,
+    generations: 60,
+    step: 1,
+    front: 'lower',
+    grow: 0.5,
+    shift: 0,
+    shiftAngle: 90,
+    shiftEase: 0,
+    wobble: 0,
+    wobbleBends: 3,
+    background: '#f7eab8',
+    lineColor: '#222222',
+    strokeWidth: 0.15,
+    pens: [1, 2, 3, 4],
+}
+
+export const OLD_GRID_PINNED = Object.keys(OLD_GRID_CORE).filter((key) => key !== 'gridAngle')
+export const OLD_RIBBON_PINNED = Object.keys(OLD_RIBBON_CORE).filter((key) => key !== 'strokeWidth')

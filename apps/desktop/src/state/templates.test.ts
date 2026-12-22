@@ -5,6 +5,8 @@ import {
     OLD_DISPLACE_PINNED,
     OLD_FABRIC_CORE,
     OLD_FABRIC_PINNED,
+    OLD_GRID_CORE,
+    OLD_GRID_PINNED,
     OLD_KNOT_CORE,
     OLD_KNOT_PINNED,
     OLD_SWIRLY_PINNED,
@@ -246,6 +248,26 @@ test('a stored user template with an old Knot core and a Merge node loads; the M
     expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('knot-tube')
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.lines).toBe('grid')
     expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.ringPen).toBe(2)
+    expect(
+        t.graph.wires
+            .filter((w) => w.to === 'n1')
+            .map((w) => [w.from, w.input])
+            .sort()
+    ).toEqual([
+        ['core-colours', 'back'],
+        ['core-colours', 'front'],
+    ])
+    expect(t.graph.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden'])
+})
+
+test('a stored user template with an old Grid core and a Merge node loads; the Merge wires come from core-colours', async () => {
+    const t = await loadWithMerge('grid', { ...OLD_GRID_CORE, fill: false, columnPen: 3 }, OLD_GRID_PINNED)
+    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'n1', 'place', 'border', 'plot'].sort()
+    )
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('warped-grid')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.params.fill).toBe(false)
+    expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.columnPen).toBe(3)
     expect(
         t.graph.wires
             .filter((w) => w.to === 'n1')

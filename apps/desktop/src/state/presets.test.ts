@@ -3,6 +3,8 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import {
     OLD_KNOT_CORE,
     OLD_KNOT_PINNED,
+    OLD_RIBBON_CORE,
+    OLD_RIBBON_PINNED,
     OLD_SWIRLY_PINNED,
     OLD_WAVES_CORE,
     OLD_WAVES_PINNED,
@@ -205,4 +207,22 @@ test('a stored preset of the old Knot core applies to the working graph with its
     expect(g.exposed).toContain('core-pens.ringPen')
     expect(g.exposed).toContain('core-colours.fog')
     expect(g.exposed).not.toContain('core.gridStep')
+})
+
+test('a stored preset of the old Ribbon core applies to the working graph with its values', async () => {
+    const core = { ...OLD_RIBBON_CORE, front: 'upper', pens: [2, 5], lineColor: '#123456', strokeWidth: 0.4 }
+    const preset = { name: 'Old', graph: oldCoreGraph('river', core, OLD_RIBBON_PINNED), savedAt: 'x' }
+    localStorage.setItem('xpen-presets-2', JSON.stringify({ state: { presets: { river: [preset] } }, version: 2 }))
+    await usePresets.persist.rehydrate()
+    const stored = usePresets.getState().presets.river[0]
+    expect(useStudio.getState().applyPreset('river', stored.graph)).toEqual({ applied: true })
+    const g = useStudio.getState().graphs.river
+    expect(g.nodes.map((n) => n.id).sort()).toEqual(
+        ['core', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
+    )
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('ribbon-bands')
+    expect(valuesOf(g)).toMatchObject(core)
+    expect(g.exposed).toContain('core-pens.pens')
+    expect(g.exposed).toContain('core-colours.lineColor')
+    expect(g.exposed).not.toContain('core-colours.strokeWidth')
 })
