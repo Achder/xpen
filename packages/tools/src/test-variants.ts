@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Geometry } from '@xpen/vector/geometry'
 import type { VectorTarget } from '@xpen/vector/types'
+import { isMulti } from './border'
 import type { ParamSchema, ParamSpec, ParamValue, Tool } from './define'
 import { getNodeType } from './graph/nodes'
 import type { SplitStep } from './graph/splits'
@@ -123,8 +124,8 @@ const SHEET_ONLY = new Set(['default', 'reset', 'hint'])
 /**
  * For tests: does each param of a split sheet that the source node (the first step) lacks have the spec of the first
  * later chain node that has the key? Every field but `default`, `reset` and `hint` must be equal (`visibleWhen` by
- * identity). A `visibleWhen` on the sheet that the node lacks is allowed: the sheet can show a key by the flat values
- * of the tool, which the node cannot read. A mismatch is `<key>.<field>`, a key that no chain node has is `<key>`.
+ * identity). A `visibleWhen` on the sheet is allowed where the node has none or only the multi-pen rule: the sheet can
+ * show a key by the flat values of the tool, which the node cannot read. A mismatch is `<key>.<field>`, a key that no chain node has is `<key>`.
  * `checked`: the keys compared with a node.
  */
 export function sharedSpecMismatches(
@@ -145,7 +146,9 @@ export function sharedSpecMismatches(
         const own = params[key] as ParamSpec & Record<string, unknown>
         const want = spec as ParamSpec & Record<string, unknown>
         for (const field of new Set([...Object.keys(own), ...Object.keys(want)])) {
-            if (SHEET_ONLY.has(field) || (field === 'visibleWhen' && own.visibleWhen === undefined)) continue
+            // a sheet may be stricter than the multi-pen rule of a node
+            const sheetRule = own.visibleWhen === undefined || own.visibleWhen === isMulti
+            if (SHEET_ONLY.has(field) || (field === 'visibleWhen' && sheetRule)) continue
             if (!isDeepStrictEqual(own[field], want[field])) mismatches.push(`${key}.${field}`)
         }
         checked++

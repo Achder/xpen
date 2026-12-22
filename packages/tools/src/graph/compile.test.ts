@@ -335,6 +335,55 @@ describe('compileGraph hooks', () => {
     })
 })
 
+describe('compileGraph and a node with no input', () => {
+    const chain: [string, string][] = [
+        ['a', 'src'],
+        ['i', 'inset'],
+        ['k', 'inset'],
+        ['o', 'out'],
+    ]
+    const count = (g: Graph) => {
+        const tool = compile(g)
+        return (tool.messages?.(d(tool), undefined) ?? []).length
+    }
+
+    it('gives one message for a chain with its middle node removed', () => {
+        const broken = graphOf(
+            chain.filter(([id]) => id !== 'i'),
+            [['k', 'o', 'art']]
+        )
+        expect(count(broken)).toBe(1)
+    })
+
+    it('gives one message for an output with nothing wired', () => {
+        expect(count(ONLY_OUT)).toBe(1)
+    })
+
+    it('gives none for the same chain fully wired', () => {
+        const wired = graphOf(chain, [
+            ['a', 'i', 'art'],
+            ['i', 'k', 'art'],
+            ['k', 'o', 'art'],
+        ])
+        expect(count(wired)).toBe(0)
+    })
+
+    it('gives none for a node with one of its inputs wired', () => {
+        const half = graphOf(
+            [
+                ['a', 'src'],
+                ['j', 'join'],
+                ['o', 'out'],
+            ],
+            [
+                ['a', 'j', 'back'],
+                ['j', 'o', 'art'],
+            ]
+        )
+        expect(count(half)).toBe(0)
+    })
+})
+
 describe('compileGraph identity', () => {
     it('names the tool by its structure unless told otherwise', () => {
         const s = structureOf(S1)

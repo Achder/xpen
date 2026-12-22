@@ -1,7 +1,7 @@
 import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ParamSchema, ParamValue, Tool } from '../define'
+import type { ParamValue, Tool } from '../define'
 import { draftPrepare } from '../draft'
 import { compileGraph } from '../graph/compile'
 import { structureOf } from '../graph/graph'
@@ -187,8 +187,14 @@ describe('the Fabric chain', () => {
         const sheet = fabricSheet as Record<string, unknown>
         for (const [key, spec] of Object.entries(fabricSheetNode.params)) expect(spec).toBe(sheet[key])
         for (const [key, spec] of Object.entries(fabricColoursNode.params)) expect(spec).toBe(sheet[key])
-        // the pens have no rule of their own: the sheet's reads `lines` of the sheet node
-        for (const spec of Object.values(fabricPensNode.params as ParamSchema)) expect(spec.visibleWhen).toBeUndefined()
+        // the pens have the multi-pen rule of their own, so a graph with no sheet hides them in single mode
+        const bare = compileGraph(structureOf(getTemplate('fabric')!.graph))
+        const shown = (penMode: string) =>
+            visibleParams(bare.params, { ...defaultParams(bare.params), penMode }, 'lineArt')
+        for (const key of ['rowPen', 'columnPen']) {
+            expect(shown('single')).not.toContain(key)
+            expect(shown('multi')).toContain(key)
+        }
     })
 
     it('a shared node of the chain has the spec of the sheet, except default, reset, hint and the rule of the pens', () => {

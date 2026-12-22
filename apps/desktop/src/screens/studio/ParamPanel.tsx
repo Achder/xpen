@@ -280,7 +280,7 @@ export function ParamPanel({
                                     data-key={key}
                                     className={cn(
                                         // A grid of one: the control fills the row, so labels and tracks line up.
-                                        'grid min-w-0',
+                                        'grid min-w-0 grid-cols-1',
                                         item.wide && 'col-span-2',
                                         // A dial is short: it sits in the middle of a row of sliders.
                                         item.type === 'param' &&
@@ -293,7 +293,7 @@ export function ParamPanel({
                                 >
                                     {pins ? (
                                         <div className="flex items-start gap-1">
-                                            <div className="grid min-w-0 flex-1">{control}</div>
+                                            <div className="grid min-w-0 flex-1 grid-cols-1">{control}</div>
                                             <PinButton
                                                 label={itemLabel(item, schema, name)}
                                                 keys={itemKeys(item)}

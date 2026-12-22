@@ -154,6 +154,8 @@ export function compileGraph(
     const reached = order.map(node)
     const heavy = after.filter((id) => node(id).prepare)
     const sources = reached.filter((t) => t.inputs.length === 0)
+    /** The first reached node that has inputs and no wire on any of them: a gap in the chain. */
+    const open = order.find((id) => node(id).inputs.length > 0 && inputsOf.get(id)!.every((i) => i.from === undefined))
 
     /** The context of each reached node, for the frame of the output node: a node sets the context of its inputs. */
     function contextsOf(P: Values, frame: Size): Map<string, ToolContext> {
@@ -325,7 +327,8 @@ export function compileGraph(
     }
 
     function messages(P: Values, data: Data): ToolMessage[] {
-        return order.flatMap((id) => node(id).messages?.(local(P, id), dataOf(data, id)) ?? [])
+        const all = order.flatMap((id) => node(id).messages?.(local(P, id), dataOf(data, id)) ?? [])
+        return open === undefined ? all : [`${node(open).name} has no input. Connect a node to it.`, ...all]
     }
 
     function dynamicOptions(data: Data): NodeOptions {
@@ -366,7 +369,7 @@ export function compileGraph(
     // A source draws colour with `color` (output `art`) or `paints` (output `shapes`).
     if (sources.length > 0 && sources.every((t) => (t.output === 'shapes' ? t.paints : t.color))) tool.color = color
     if (nodes.some((t) => t.canvas)) tool.canvas = canvas
-    if (nodes.some((t) => t.messages)) tool.messages = messages
+    if (open !== undefined || nodes.some((t) => t.messages)) tool.messages = messages
     if (nodes.some((t) => t.dynamicOptions)) tool.dynamicOptions = dynamicOptions
     return tool
 }

@@ -117,7 +117,7 @@ describe('a visibleWhen of a sheet', () => {
         { suffix: 'bg', type: 'background', input: 'art' },
     ]
 
-    test('splitTemplate copies it for a key whose node has no rule, and not for a key whose node has one', () => {
+    test("splitTemplate copies it: the sheet's rule replaces the node's rule", () => {
         const rule = () => true
         const t = splitTemplate('t', 'T', chain, {
             fit: { ...core.fit, visibleWhen: rule } as ParamSchema[string],
@@ -127,8 +127,12 @@ describe('a visibleWhen of a sheet', () => {
         expect(core.fit.visibleWhen).toBeUndefined()
         expect(core.scalePct.visibleWhen).toBeDefined()
         expect(t.specs!['core.fit'].visibleWhen).toBe(rule)
-        expect(t.specs!['core.scalePct']).not.toHaveProperty('visibleWhen')
+        expect(t.specs!['core.scalePct'].visibleWhen).toBe(rule)
         expect(t.specs!['core.rotation']).not.toHaveProperty('visibleWhen')
+        // the node shows Scale % only with fit "scale"; the sheet's rule shows it always
+        const tool = compileGraph(structureOf(t.graph), getNodeType, { specs: t.specs })
+        const values = { ...defaultParams(tool.params), fit: 'contain' }
+        expect(visibleParams(tool.params, values, 'lineArt')).toContain('scalePct')
     })
 
     test.each(['swirly', 'squaddle', 'wordy'])('%s: no spec of the template has one', (id) => {
