@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, type RunnerTask } from 'vitest'
 import type { ImportFile, ParamValue } from './define'
 import { draftPrepare } from './draft'
 import { defaultParams, visibleParams } from './params'
@@ -255,6 +255,8 @@ const PINNED: Record<string, string> = {
     'import canvas position border 267x180':
         '[{"kind":"scale","label":"Drawing scale","key":"scalePct","center":{"x":143.5,"y":90}}]',
     'import specs': '573767b7c6247d92',
+    'import other spec fields': 'file.accept [".svg",".hpgl",".plt",".hpg"]',
+    'import fixed in copies': 'placeRotation placeScale placeX placeY',
     'import visible file none fillStyle off fit fit penMode single lineArt': '47c6bd50f9b4e21c',
     'import visible file none fillStyle off fit fit penMode single color': '47c6bd50f9b4e21c',
     'import visible file none fillStyle off fit fit penMode multi lineArt': '345be7f3c383b230',
@@ -502,6 +504,14 @@ const FILES: Record<string, ImportFile> = {
 }
 const { shapes, layers, px, pens } = FILES
 
+/** The spec fields that `specRow` holds, and `visibleWhen`, which the `visible` pins hold. */
+const IN_SPEC_ROW = new Set(
+    (
+        'kind label section default min max step reset only hint unit control visual tint pair options maxLength ' +
+        'visibleWhen'
+    ).split(' ')
+)
+
 const print = Boolean(process.env.PINNED_PRINT)
 const printed: Record<string, string> = {}
 
@@ -720,6 +730,16 @@ describe('import pinned', () => {
         check('import specs', sha(JSON.stringify(rows)))
     })
 
+    it('schema fields that specRow leaves out', () => {
+        const rows = Object.entries<object>(importTool.params).flatMap(([key, spec]) =>
+            Object.entries(spec)
+                .filter(([field, value]) => !IN_SPEC_ROW.has(field) && value !== undefined)
+                .map(([field, value]) => `${key}.${field} ${JSON.stringify(value)}`)
+        )
+        check('import other spec fields', rows.sort().join('; '))
+        check('import fixed in copies', [...(importTool.fixedInCopies ?? [])].sort().join(' '))
+    })
+
     it('file types', () => {
         expect(importTool.params.file).toMatchObject({ kind: 'file', accept: ['.svg', '.hpgl', '.plt', '.hpg'] })
     })
@@ -756,12 +776,19 @@ describe('import pinned', () => {
     })
 })
 
-it('has no pin without a case', () => {
+/** True when a filter (`-t`) left out a test; the timing block is always out in a normal run. */
+const filtered = (tasks: readonly RunnerTask[]): boolean =>
+    tasks.some((t) => (t.type === 'suite' ? filtered(t.tasks) : t.mode === 'skip' && t.name !== 'timing'))
+
+// After all cases, in any order: a pin without a case fails the file. Only a run of the whole file can tell.
+afterAll(({}, file) => {
     if (print) {
         console.log(JSON.stringify(printed, null, 4))
         console.log(JSON.stringify(Object.keys(importTool.params), null, 4))
         console.log(JSON.stringify([...(importTool.prepareDeps ?? [])].sort(), null, 4))
-    } else expect(Object.keys(printed).sort()).toEqual(Object.keys(PINNED).sort())
+    } else if (!filtered(file.tasks)) {
+        expect(Object.keys(printed).sort()).toEqual(Object.keys(PINNED).sort())
+    }
 })
 
 /** Medians of 5 runs at 180x267, after one run that does not count: `prepare` + `lineArt`. Prints, no assertion. */

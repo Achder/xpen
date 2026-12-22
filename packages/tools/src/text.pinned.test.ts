@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, type RunnerTask } from 'vitest'
 import type { VectorTarget } from '@xpen/vector/types'
 import type { ParamValue } from './define'
 import { draftPrepare } from './draft'
@@ -273,6 +273,8 @@ const PINNED: Record<string, string> = {
     'text draft hershey shadow lineArt': 'e2055dbacf638206',
     'text draft hershey shadow colour': '172c969a88a7ba09',
     'text specs': '5476e6e04c2fc694',
+    'text other spec fields': 'body.multiline true; heading.multiline true',
+    'text fixed in copies': '',
     'text visible penMode single headingFont abril-fatface headingStyle outline shadow 0 lineArt': 'e43a6481b6d87d40',
     'text visible penMode single headingFont abril-fatface headingStyle outline shadow 0 color': '770eb951f2cb4772',
     'text visible penMode single headingFont abril-fatface headingStyle outline shadow 2 lineArt': 'cf934d1cec9551a1',
@@ -476,6 +478,14 @@ const DEPS: string[] = [
     'waveLength',
     'width',
 ]
+
+/** The spec fields that `specRow` holds, and `visibleWhen`, which the `visible` pins hold. */
+const IN_SPEC_ROW = new Set(
+    (
+        'kind label section default min max step reset only hint unit control visual tint pair options maxLength ' +
+        'visibleWhen'
+    ).split(' ')
+)
 
 const print = Boolean(process.env.PINNED_PRINT)
 const printed: Record<string, string> = {}
@@ -770,6 +780,16 @@ describe('text pinned', () => {
         check('text specs', sha(JSON.stringify(rows)))
     })
 
+    it('schema fields that specRow leaves out', () => {
+        const rows = Object.entries<object>(textTool.params).flatMap(([key, spec]) =>
+            Object.entries(spec)
+                .filter(([field, value]) => !IN_SPEC_ROW.has(field) && value !== undefined)
+                .map(([field, value]) => `${key}.${field} ${JSON.stringify(value)}`)
+        )
+        check('text other spec fields', rows.sort().join('; '))
+        check('text fixed in copies', [...(textTool.fixedInCopies ?? [])].sort().join(' '))
+    })
+
     it.each(SHOWN.flatMap((c) => (['lineArt', 'color'] as const).map((mode) => ({ ...c, mode }))))(
         'visible: $name $mode',
         ({ name, over, mode }) => {
@@ -851,12 +871,19 @@ describe('text pinned', () => {
     })
 })
 
-it('has no pin without a case', () => {
+/** True when a filter (`-t`) left out a test; the timing block is always out in a normal run. */
+const filtered = (tasks: readonly RunnerTask[]): boolean =>
+    tasks.some((t) => (t.type === 'suite' ? filtered(t.tasks) : t.mode === 'skip' && t.name !== 'timing'))
+
+// After all cases, in any order: a pin without a case fails the file. Only a run of the whole file can tell.
+afterAll(({}, file) => {
     if (print) {
         console.log(JSON.stringify(printed, null, 4))
         console.log(JSON.stringify(Object.keys(textTool.params), null, 4))
         console.log(JSON.stringify([...(textTool.prepareDeps ?? [])].sort(), null, 4))
-    } else expect(Object.keys(printed).sort()).toEqual(Object.keys(PINNED).sort())
+    } else if (!filtered(file.tasks)) {
+        expect(Object.keys(printed).sort()).toEqual(Object.keys(PINNED).sort())
+    }
 })
 
 /**

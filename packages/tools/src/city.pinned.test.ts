@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi, type RunnerTask } from 'vitest'
 import type { VectorTarget } from '@xpen/vector/types'
 import { DATA_ZOOM, lonLatToWorld, metersPerWorld } from './city/geo'
 import { TERRAIN_SIZE, type Building, type CityIo, type CityTile, type Street } from './city/io'
@@ -156,6 +156,8 @@ const PINNED: Record<string, string> = {
     'city draft four pens lineArt': '70a664065a0806b6',
     'city draft four pens colour': '3e472c79d803938d',
     'city specs': '3611b169e38b94c0',
+    'city other spec fields': '',
+    'city fixed in copies': '',
     'city visible penMode single showStreets true hatch true showContours true showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch true showContours true showBuildings true color':
@@ -531,6 +533,14 @@ beforeEach(() => {
     Object.assign(asked, { addresses: [], tiles: 0, terrain: 0 })
 })
 
+/** The spec fields that `specRow` holds, and `visibleWhen`, which the `visible` pins hold. */
+const IN_SPEC_ROW = new Set(
+    (
+        'kind label section default min max step reset only hint unit control visual tint pair options maxLength ' +
+        'visibleWhen'
+    ).split(' ')
+)
+
 const print = Boolean(process.env.PINNED_PRINT)
 const printed: Record<string, string> = {}
 
@@ -686,6 +696,16 @@ describe('city pinned', () => {
         check('city specs', sha(JSON.stringify(rows)))
     })
 
+    it('schema fields that specRow leaves out', () => {
+        const rows = Object.entries<object>(cityTool.params).flatMap(([key, spec]) =>
+            Object.entries(spec)
+                .filter(([field, value]) => !IN_SPEC_ROW.has(field) && value !== undefined)
+                .map(([field, value]) => `${key}.${field} ${JSON.stringify(value)}`)
+        )
+        check('city other spec fields', rows.sort().join('; '))
+        check('city fixed in copies', [...(cityTool.fixedInCopies ?? [])].sort().join(' '))
+    })
+
     it.each(
         product({
             penMode: ['single', 'multi'],
@@ -741,12 +761,19 @@ describe('city pinned', () => {
     })
 })
 
-it('has no pin without a case', () => {
+/** True when a filter (`-t`) left out a test; the timing block is always out in a normal run. */
+const filtered = (tasks: readonly RunnerTask[]): boolean =>
+    tasks.some((t) => (t.type === 'suite' ? filtered(t.tasks) : t.mode === 'skip' && t.name !== 'timing'))
+
+// After all cases, in any order: a pin without a case fails the file. Only a run of the whole file can tell.
+afterAll(({}, file) => {
     if (print) {
         console.log(JSON.stringify(printed, null, 4))
         console.log(JSON.stringify(Object.keys(cityTool.params), null, 4))
         console.log(JSON.stringify([...(cityTool.prepareDeps ?? [])].sort(), null, 4))
-    } else expect(Object.keys(printed).sort()).toEqual(Object.keys(PINNED).sort())
+    } else if (!filtered(file.tasks)) {
+        expect(Object.keys(printed).sort()).toEqual(Object.keys(PINNED).sort())
+    }
 })
 
 /**
