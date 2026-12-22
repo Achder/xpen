@@ -555,7 +555,7 @@ test('selecting a user template adds no undo step; no undo or redo leaves it wit
     const user = userTemplate()
     s().selectTemplate(user)
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
-    s().addNode(USER_ID, 'grid', { x: 0, y: 200 })
+    s().addNode(USER_ID, 'warped-grid', { x: 0, y: 200 })
     undo()
     // The first undo removes only the edit.
     expect(graph(USER_ID)).toBe(user.graph)
@@ -578,8 +578,8 @@ test('selecting a user template adds no undo step; no undo or redo leaves it wit
 test('addNode then undo removes the node; moves in a gesture are one undo step', () => {
     vi.useFakeTimers()
     const s = () => useStudio.getState()
-    s().addNode('grid', 'grid', { x: 10, y: 20 })
-    expect(node('grid', 'n1')).toMatchObject({ type: 'grid', x: 10, y: 20 })
+    s().addNode('grid', 'warped-grid', { x: 10, y: 20 })
+    expect(node('grid', 'n1')).toMatchObject({ type: 'warped-grid', x: 10, y: 20 })
     undo()
     expect(node('grid', 'n1')).toBeUndefined()
     s().addNode('grid', 'nope', { x: 0, y: 0 })
@@ -601,7 +601,7 @@ test('addNode then undo removes the node; moves in a gesture are one undo step',
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
     s().setTemplate('grid')
-    s().addNode('grid', 'grid', { x: 0, y: 200 })
+    s().addNode('grid', 'warped-grid', { x: 0, y: 200 })
     s().setParam('grid', 'n1.xShapes', 90)
     expect(node('grid', 'n1')!.params.xShapes).toBe(90)
     expect(node('grid', 'core')!.params.xShapes).toBe(gridTool.params.xShapes.default)
@@ -644,7 +644,7 @@ test('the chosen mode comes back when an undo brings the color mode back', () =>
     expect(currentMode(s())).toBe('color')
     // A preset that removes the color mode, the same.
     s().addNode('grid', 'import', { x: 0, y: 200 })
-    const wired = graph('grid').wires.map((w) => (w.from === 'core' ? { ...w, from: 'n1' } : w))
+    const wired = graph('grid').wires.map((w) => (w.from === 'core-colours' ? { ...w, from: 'n1' } : w))
     s().applyPreset('grid', { ...graph('grid'), wires: wired })
     expect(currentMode(s())).toBe('lineArt')
     undo()
@@ -668,7 +668,13 @@ test('connect replaces the wire into a socket; removeElements never removes the 
     expect(useStudio.temporal.getState().pastStates).toHaveLength(steps + 1)
     expect(node('grid', 'plot')).toBeDefined()
     expect(node('grid', 'n1')).toBeUndefined()
-    expect(graph('grid').wires).toEqual([{ from: 'border', to: 'plot', input: 'art' }])
+    expect(graph('grid').wires).toEqual([
+        { from: 'core', to: 'core-hidden', input: 'shapes' },
+        { from: 'core-hidden', to: 'core-pens', input: 'shapes' },
+        { from: 'core-pens', to: 'core-join', input: 'shapes' },
+        { from: 'core-join', to: 'core-colours', input: 'shapes' },
+        { from: 'border', to: 'plot', input: 'art' },
+    ])
     const before = graph('grid')
     s().removeElements('grid', ['plot'], [])
     expect(graph('grid')).toBe(before)
@@ -706,7 +712,7 @@ test('dropTemplate removes a user template graph and its copies, selects the fir
     const s = () => useStudio.getState()
     s().selectTemplate(userTemplate())
     s().newOffsetCopy(USER_ID, 0)
-    s().addNode(USER_ID, 'grid', { x: 0, y: 0 })
+    s().addNode(USER_ID, 'warped-grid', { x: 0, y: 0 })
     s().dropTemplate('grid')
     expect(graph('grid')).toBe(gridGraph)
     s().dropTemplate(USER_ID)

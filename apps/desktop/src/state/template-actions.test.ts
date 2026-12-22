@@ -22,7 +22,7 @@ test('deleteUserTemplate removes the template, its presets, its working graph an
     for (const t of [second, first]) {
         studio().selectTemplate(t)
         studio().newOffsetCopy(t.id, 0)
-        studio().addNode(t.id, 'grid', { x: 0, y: 200 })
+        studio().addNode(t.id, 'warped-grid', { x: 0, y: 200 })
         usePresets.getState().save(t.id, 'P', swirly)
     }
     const secondGraph = studio().graphs[second.id]

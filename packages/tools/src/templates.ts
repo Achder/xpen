@@ -5,6 +5,7 @@ import { getNodeType } from './graph/nodes'
 import {
     displaceChain,
     fabricChain,
+    gridChain,
     knotChain,
     orbChain,
     ringsChain,
@@ -13,6 +14,7 @@ import {
     type SplitStep,
 } from './graph/splits'
 import type { SpecOverride, Template } from './graph/types'
+import { gridSheet } from './grid/grid'
 import { knotSheet } from './knot/knot'
 import { orbSheet } from './orb/orb'
 import { defaultParams } from './params'
@@ -106,7 +108,7 @@ export function splitTemplate(id: string, name: string, chain: readonly SplitSte
 
 /** The built-in tools, in the order of the tool picker. */
 export const templates: Template[] = [
-    coreTemplate('grid', 'Grid', 'grid', true),
+    splitTemplate('grid', 'Grid', gridChain, gridSheet),
     splitTemplate('swirly', 'Swirly', ringsChain('swirly-rings'), swirlySheet),
     splitTemplate('squaddle', 'Squaddle', ringsChain('squaddle-shapes'), squaddleSheet),
     splitTemplate('wordy', 'Wordy', ringsChain('wordy-copies'), wordySheet),

@@ -46,10 +46,11 @@ test('transferList collects the packed lines of a node', () => {
 
 /** The grid's prepared data, as a worker reply carries it. */
 interface GridData {
-    core: { displacement: Float32Array; lines: { points: Float64Array; ends: Uint32Array; parts: Uint16Array } }
+    core: { displacement: Float32Array }
+    'core-hidden': { lines: { points: Float64Array; ends: Uint32Array; parts: Uint16Array } }
 }
 /** The buffers of the grid's data, in the order `transferList` finds them. */
-const gridBuffers = ({ core: { displacement, lines } }: GridData) => [
+const gridBuffers = ({ core: { displacement }, 'core-hidden': { lines } }: GridData) => [
     displacement.buffer,
     lines.points.buffer,
     lines.ends.buffer,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
 import { fabricSheet } from '../fabric/fabric'
+import { gridSheet } from '../grid/grid'
 import { knotSheet } from '../knot/knot'
 import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
@@ -258,19 +259,19 @@ describe('missingNodeTypes', () => {
 })
 
 describe('splitTemplate', () => {
-    const grid = getNodeType('grid')!.params as ParamSchema
-    const background = getNodeType('background')!.params as ParamSchema
-    const gridChain: SplitStep[] = [
-        { suffix: '', type: 'grid', input: '' },
-        { suffix: 'bg', type: 'background', input: 'art' },
+    const text = getNodeType('text')!.params as ParamSchema
+    const background = getNodeType('plain-background')!.params as ParamSchema
+    const textChain: SplitStep[] = [
+        { suffix: '', type: 'text', input: '' },
+        { suffix: 'bg', type: 'plain-background', input: 'art' },
     ]
-    /** Grid's own order is xShapes, yShapes, …, bgEnd. Background has bgEnd too: Grid, first in the chain, owns it. */
+    /** Text's own order is width, skew, …, background. Plain Background has it too: Text, first in the chain, owns it. */
     const sheet: ParamSchema = {
-        bgEnd: { ...grid.bgEnd, default: '#123456', hint: 'Sheet end' } as ParamSchema[string],
-        xShapes: { ...grid.xShapes, default: 7, reset: 9, hint: 'Columns' } as ParamSchema[string],
-        yShapes: grid.yShapes,
+        background: { ...text.background, default: '#123456', hint: 'Sheet end' } as ParamSchema[string],
+        width: { ...text.width, default: 2, reset: 3, hint: 'Sheet width' } as ParamSchema[string],
+        skew: text.skew,
     }
-    const t = () => splitTemplate('t', 'T', gridChain, sheet)
+    const t = () => splitTemplate('t', 'T', textChain, sheet)
     /** Compiled as the registry compiles a built-in template. */
     const compiled = (template: Template) => {
         const specs: Record<string, SpecOverride> = {}
@@ -287,8 +288,8 @@ describe('splitTemplate', () => {
     it('is the chain then place, border and plot, with the values of the sheet on the nodes that own its keys', () => {
         const { graph } = t()
         expect(graph.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual([
-            ['core', 'grid', 0, 0],
-            ['core-bg', 'background', 220, 0],
+            ['core', 'text', 0, 0],
+            ['core-bg', 'plain-background', 220, 0],
             ['place', 'position', 440, 0],
             ['plot', 'plot', 880, 0],
             ['border', 'border', 660, 0],
@@ -299,46 +300,46 @@ describe('splitTemplate', () => {
             wire('place', 'border', 'art'),
             wire('border', 'plot', 'art'),
         ])
-        expect(graph.nodes[0].params).toEqual({ ...defaultParams(grid), bgEnd: '#123456', xShapes: 7 })
-        expect(graph.nodes[1].params.bgEnd).toBe((background.bgEnd as { default: string }).default)
+        expect(graph.nodes[0].params).toEqual({ ...defaultParams(text), background: '#123456', width: 2 })
+        expect(graph.nodes[1].params.background).toBe((background.background as { default: string }).default)
         expect(sanitizeGraph(graph)).toEqual(graph)
     })
     it('exposes the sheet keys of the chain and every param of the other nodes', () => {
         expect(t().graph.exposed).toEqual([
-            'core.xShapes',
-            'core.yShapes',
-            'core.bgEnd',
+            'core.width',
+            'core.skew',
+            'core.background',
             ...keysOf('place', 'position'),
             ...keysOf('plot', 'plot'),
             ...keysOf('border', 'border'),
         ])
     })
     it('orders the params as the sheet and takes its resets and hints, not its defaults', () => {
-        expect(t().order).toEqual(['core.bgEnd', 'core.xShapes', 'core.yShapes'])
-        const ys = grid.yShapes as { reset?: number; hint?: string }
+        expect(t().order).toEqual(['core.background', 'core.width', 'core.skew'])
+        const skew = text.skew as { reset?: number; hint?: string }
         expect(t().specs).toStrictEqual({
-            'core.bgEnd': { hint: 'Sheet end' },
-            'core.xShapes': { reset: 9, hint: 'Columns' },
-            'core.yShapes': { reset: ys.reset, hint: ys.hint },
+            'core.background': { hint: 'Sheet end' },
+            'core.width': { reset: 3, hint: 'Sheet width' },
+            'core.skew': { reset: skew.reset, hint: skew.hint },
         })
     })
     it('compiles to a tool with the sheet keys first, in sheet order, with their defaults, resets and hints', () => {
         const tool = compiled(t())
-        expect(Object.keys(tool.params).slice(0, 3)).toEqual(['bgEnd', 'xShapes', 'yShapes'])
-        expect(tool.params.bgEnd).toMatchObject({ default: '#123456', hint: 'Sheet end' })
-        expect(tool.params.xShapes).toMatchObject({ default: 7, reset: 9, hint: 'Columns' })
-        expect(tool.params.yShapes).toEqual(grid.yShapes)
-        expect(tool.params['core-bg.bgEnd']).toMatchObject({
-            default: (background.bgEnd as { default: string }).default,
+        expect(Object.keys(tool.params).slice(0, 3)).toEqual(['background', 'width', 'skew'])
+        expect(tool.params.background).toMatchObject({ default: '#123456', hint: 'Sheet end' })
+        expect(tool.params.width).toMatchObject({ default: 2, reset: 3, hint: 'Sheet width' })
+        expect(tool.params.skew).toEqual(text.skew)
+        expect(tool.params['core-bg.background']).toMatchObject({
+            default: (background.background as { default: string }).default,
         })
     })
     it('throws when a sheet key has no node in the chain', () => {
-        expect(() => splitTemplate('t', 'T', gridChain, { ...sheet, nope: grid.xShapes })).toThrow(/nope/)
+        expect(() => splitTemplate('t', 'T', textChain, { ...sheet, nope: text.width })).toThrow(/nope/)
     })
     it('is what the old template graph of the core type expands to', () => {
-        const old = coreTemplate('t', 'T', 'grid', true).graph
-        const got = sanitizeGraph(expandSplits(old, new Map([['grid', gridChain]])))!
-        const want = splitTemplate('t', 'T', gridChain, grid).graph
+        const old = coreTemplate('t', 'T', 'text', true).graph
+        const got = sanitizeGraph(expandSplits(old, new Map([['text', textChain]])))!
+        const want = splitTemplate('t', 'T', textChain, text).graph
         expect(structureKey(structureOf(got))).toBe(structureKey(structureOf(want)))
         expect(got.wires).toEqual(want.wires)
         expect(got.exposed).toEqual(want.exposed)
@@ -359,6 +360,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['orb', orbSheet, []],
         ['knot', knotSheet, []],
         ['fabric', fabricSheet, []],
+        ['grid', gridSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -544,6 +546,35 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         const unpinned = ['core.lines', 'core-pens.columnPen']
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('fabric')
+        expect(valuesOf(g)).toEqual({
+            ...valuesOf(template.graph),
+            ...changed,
+            bgStart: '#654321',
+            penMode: 'multi',
+        })
+    })
+
+    it('loads a Grid graph with columns, multi pens, changed values and two pins removed', () => {
+        const template = getTemplate('grid')!
+        const changed = { yStrokeWidth: 0.2, fill: false, xShapes: 60, rowPen: 2, columnPen: 3, gridEnd: '#123456' }
+        const core = { ...defaultParams(gridSheet), ...changed, bgStart: '#654321' }
+        const old = oldGraph('grid', core)
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.octaves' && ref !== 'core.columnPen')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ yStrokeWidth: 0.2, fill: false, xShapes: 60 })
+        expect(params('core-hidden')).toEqual({})
+        expect(params('core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
+        expect(params('core-join')).toEqual({})
+        expect(params('core-colours')).toMatchObject({ gridEnd: '#123456', bgStart: '#654321' })
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.octaves', 'core-pens.columnPen']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('grid')
         expect(valuesOf(g)).toEqual({
             ...valuesOf(template.graph),
             ...changed,

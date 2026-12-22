@@ -96,6 +96,18 @@ export const fabricChain: readonly SplitStep[] = [
     { suffix: 'bg', type: 'background', input: 'art' },
 ]
 
+/**
+ * Grid: warped grid → `hidden` (hidden-lines) → `pens` (fabric-pens) → `join` (join-edges) → `colours` (grid-colours),
+ * which draws the background itself: a gradient of two plain stops.
+ */
+export const gridChain: readonly SplitStep[] = [
+    { suffix: '', type: 'warped-grid', input: '' },
+    { suffix: 'hidden', type: 'hidden-lines', input: 'shapes' },
+    { suffix: 'pens', type: 'fabric-pens', input: 'shapes' },
+    { suffix: 'join', type: 'join-edges', input: 'shapes' },
+    { suffix: 'colours', type: 'grid-colours', input: 'shapes' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -107,6 +119,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['orb', orbChain],
     ['knot', knotChain],
     ['fabric', fabricChain],
+    ['grid', gridChain],
 ])
 
 /** The room between two nodes of a chain. */

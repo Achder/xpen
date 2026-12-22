@@ -7,21 +7,21 @@ import { hiddenParams } from '../test-variants'
 
 const swirly = () => getTemplate('swirly')!.graph
 const grid = () => getTemplate('grid')!.graph
-/** Grid plus a second Grid node `n1`, both with `xShapes` exposed. */
-const two = () => setExposed(addNode(grid(), 'grid', { x: 0, y: 0 }), ['core.xShapes', 'n1.xShapes'], true)
+/** Grid plus a second Warped Grid node `n1`, both with `xShapes` exposed. */
+const two = () => setExposed(addNode(grid(), 'warped-grid', { x: 0, y: 0 }), ['core.xShapes', 'n1.xShapes'], true)
 
 describe('nodeName', () => {
     it('is the type name, numbered from the second node of a type', () => {
-        const g = addNode(grid(), 'grid', { x: 0, y: 0 })
-        expect(nodeName(grid(), 'core')).toBe('Grid')
-        expect(nodeName(g, 'core')).toBe('Grid')
-        expect(nodeName(g, 'n1')).toBe('Grid 2')
+        const g = addNode(grid(), 'warped-grid', { x: 0, y: 0 })
+        expect(nodeName(grid(), 'core')).toBe('Warped Grid')
+        expect(nodeName(g, 'core')).toBe('Warped Grid')
+        expect(nodeName(g, 'n1')).toBe('Warped Grid 2')
     })
     it('prefers the label, counts labelled nodes of the type, and returns an unknown id', () => {
-        const g = addNode(grid(), 'grid', { x: 0, y: 0 })
+        const g = addNode(grid(), 'warped-grid', { x: 0, y: 0 })
         const labelled = { ...g, nodes: g.nodes.map((n) => (n.id === 'core' ? { ...n, label: 'Rings' } : n)) }
         expect(nodeName(labelled, 'core')).toBe('Rings')
-        expect(nodeName(labelled, 'n1')).toBe('Grid 2')
+        expect(nodeName(labelled, 'n1')).toBe('Warped Grid 2')
         expect(nodeName(g, 'nope')).toBe('nope')
     })
 })
@@ -57,16 +57,16 @@ describe('panelSchema', () => {
         const schema = panelSchema(g, null)
         const { params } = toolOf(g)
         const section = (params.xShapes as { section?: string }).section ?? 'Parameters'
-        expect((schema.xShapes as { section?: string }).section).toBe(`${section} · Grid`)
-        expect((schema['n1.xShapes'] as { section?: string }).section).toBe(`${section} · Grid 2`)
-        expect(schema.xShapes).toEqual({ ...params.xShapes, section: `${section} · Grid` })
+        expect((schema.xShapes as { section?: string }).section).toBe(`${section} · Warped Grid`)
+        expect((schema['n1.xShapes'] as { section?: string }).section).toBe(`${section} · Warped Grid 2`)
+        expect(schema.xShapes).toEqual({ ...params.xShapes, section: `${section} · Warped Grid` })
         expect(schema.xShapes).not.toBe(params.xShapes)
     })
     it('adds the node name to the sections of two source nodes of different types that show params', () => {
-        const g = setExposed(addNode(getTemplate('waves')!.graph, 'grid', { x: 0, y: 0 }), ['n1.xShapes'], true)
+        const g = setExposed(addNode(getTemplate('waves')!.graph, 'warped-grid', { x: 0, y: 0 }), ['n1.xShapes'], true)
         const schema = panelSchema(g, null)
         const { params, owners } = toolOf(g)
-        const names: Record<string, string> = { core: 'Wave Rows', n1: 'Grid' }
+        const names: Record<string, string> = { core: 'Wave Rows', n1: 'Warped Grid' }
         for (const key of Object.keys(schema)) {
             const section = (params[key] as { section?: string }).section ?? 'Parameters'
             const name = names[owners[key].node]
@@ -120,10 +120,10 @@ describe('panelSchema sections of shared labels', () => {
             const own = owners[key]
             const section = sectionOf(params[key]) ?? 'Parameters'
             if (own.node === 'n1') expect(sectionOf(schema[key])).toBe('Background · Background')
-            else if (section === 'Background') expect(sectionOf(schema[key])).toBe('Background · Grid')
+            else if (section === 'Background') expect(sectionOf(schema[key])).toBe('Background · Grid Colours')
             else expect(schema[key]).toBe(params[key])
         }
-        expect(Object.values(schema).some((s) => sectionOf(s) === 'Background · Grid')).toBe(true)
+        expect(Object.values(schema).some((s) => sectionOf(s) === 'Background · Grid Colours')).toBe(true)
     })
     it('names no section of Grid for nodes with a shapes input', () => {
         let g = addNode(addNode(grid(), 'ramp-colours', { x: 0, y: 0 }), 'spread-pens', { x: 0, y: 0 })

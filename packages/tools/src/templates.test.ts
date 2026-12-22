@@ -90,8 +90,8 @@ describe.each(['swirly', 'squaddle', 'wordy'])('%s edited: the sheet stays', (id
 
     test('a node of another type with the id of a template node gets no sheet spec', () => {
         const s = without(id, 'core-bg', [{ from: 'core-colours', to: 'place', input: 'art' }])
-        const tool = toolFor({ nodes: [...s.nodes, { id: 'core-bg', type: 'grid' }], wires: s.wires })
-        const grid = getNodeType('grid')!.params
+        const tool = toolFor({ nodes: [...s.nodes, { id: 'core-bg', type: 'grid-colours' }], wires: s.wires })
+        const grid = getNodeType('grid-colours')!.params
         expect(tool.owners.bgStart).toEqual({ node: 'core-bg', key: 'bgStart' })
         expect(builtIn.params.bgStart.default).not.toEqual(grid.bgStart.default)
         expect(tool.params.bgStart.default).toEqual(grid.bgStart.default)
@@ -111,24 +111,24 @@ test('the core types of the built-in templates are all different', () => {
 })
 
 describe('a visibleWhen of a sheet', () => {
-    const grid = getNodeType('grid')!.params as ParamSchema
+    const core = getNodeType('import')!.params as ParamSchema
     const chain: SplitStep[] = [
-        { suffix: '', type: 'grid', input: '' },
+        { suffix: '', type: 'import', input: '' },
         { suffix: 'bg', type: 'background', input: 'art' },
     ]
 
     test('splitTemplate copies it for a key whose node has no rule, and not for a key whose node has one', () => {
         const rule = () => true
         const t = splitTemplate('t', 'T', chain, {
-            xShapes: { ...grid.xShapes, visibleWhen: rule } as ParamSchema[string],
-            rowPen: { ...grid.rowPen, visibleWhen: rule } as ParamSchema[string],
-            bgStart: grid.bgStart,
+            fit: { ...core.fit, visibleWhen: rule } as ParamSchema[string],
+            scalePct: { ...core.scalePct, visibleWhen: rule } as ParamSchema[string],
+            rotation: core.rotation,
         })
-        expect(grid.xShapes.visibleWhen).toBeUndefined()
-        expect(grid.rowPen.visibleWhen).toBeDefined()
-        expect(t.specs!['core.xShapes'].visibleWhen).toBe(rule)
-        expect(t.specs!['core.rowPen']).not.toHaveProperty('visibleWhen')
-        expect(t.specs!['core.bgStart']).not.toHaveProperty('visibleWhen')
+        expect(core.fit.visibleWhen).toBeUndefined()
+        expect(core.scalePct.visibleWhen).toBeDefined()
+        expect(t.specs!['core.fit'].visibleWhen).toBe(rule)
+        expect(t.specs!['core.scalePct']).not.toHaveProperty('visibleWhen')
+        expect(t.specs!['core.rotation']).not.toHaveProperty('visibleWhen')
     })
 
     test.each(['swirly', 'squaddle', 'wordy'])('%s: no spec of the template has one', (id) => {

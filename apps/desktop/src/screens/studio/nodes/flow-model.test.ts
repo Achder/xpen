@@ -3,6 +3,8 @@ import { describe, expect, test } from 'vitest'
 import { edgeId, flowEdges, flowNodes, freeSpot, wireOf } from './flow-model'
 
 const grid = getTemplate('grid')!.graph
+/** The nodes of the Grid template, in the order of its graph. */
+const GRID_IDS = ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'plot', 'border']
 const withMerge: Graph = {
     ...grid,
     nodes: [...grid.nodes, { id: 'n1', type: 'merge', x: 10, y: 20, params: {} }],
@@ -22,15 +24,15 @@ describe('flowNodes', () => {
 
     test('gives one library node per graph node', () => {
         const nodes = flowNodes([], withMerge)
-        expect(nodes.map((n) => n.id)).toEqual(['core', 'place', 'plot', 'border', 'n1'])
+        expect(nodes.map((n) => n.id)).toEqual([...GRID_IDS, 'n1'])
         expect(nodes.every((n) => n.type === 'graph')).toBe(true)
         const merge = nodes.find((n) => n.id === 'n1')!
         expect(merge.position).toEqual({ x: 10, y: 20 })
         expect(merge.data.name).toBe('Merge')
         expect(merge.data.inputs.map((i) => i.key)).toEqual(['back', 'front'])
         expect(merge.data.outputType).toBe('art')
-        expect(nodes.find((n) => n.id === 'core')!.data.name).toBe('Grid')
-        expect(nodes.find((n) => n.id === 'place')!.position).toEqual({ x: 220, y: 0 })
+        expect(nodes.find((n) => n.id === 'core')!.data.name).toBe('Warped Grid')
+        expect(nodes.find((n) => n.id === 'place')!.position).toEqual({ x: 1100, y: 0 })
     })
 
     test('the Plot node is the only one that cannot be deleted', () => {
@@ -83,34 +85,41 @@ describe('flowNodes', () => {
 
     test('a node that is not in the graph is dropped', () => {
         const prev = flowNodes([], withMerge)
-        expect(flowNodes(prev, grid).map((n) => n.id)).toEqual(['core', 'place', 'plot', 'border'])
+        expect(flowNodes(prev, grid).map((n) => n.id)).toEqual(GRID_IDS)
     })
 })
 
 describe('flowEdges', () => {
     test('gives one library edge per wire', () => {
         const edges = flowEdges([], grid)
-        expect(edges).toHaveLength(3)
+        expect(edges).toHaveLength(7)
         expect(edges[0]).toMatchObject({
-            id: edgeId({ from: 'core', to: 'place', input: 'art' }),
+            id: edgeId({ from: 'core', to: 'core-hidden', input: 'shapes' }),
             source: 'core',
-            target: 'place',
-            targetHandle: 'art',
+            target: 'core-hidden',
+            targetHandle: 'shapes',
         })
-        expect(edges[0].id).toBe('core>place.art')
+        expect(edges[0].id).toBe('core>core-hidden.shapes')
     })
 
     test('a prev edge keeps its selection', () => {
-        const prev = flowEdges([], grid).map((e) => (e.id === 'core>place.art' ? { ...e, selected: true } : e))
+        const prev = flowEdges([], grid).map((e) => (e.id === 'core-colours>place.art' ? { ...e, selected: true } : e))
         const edges = flowEdges(prev, grid)
-        expect(edges.find((e) => e.id === 'core>place.art')!.selected).toBe(true)
+        expect(edges.find((e) => e.id === 'core-colours>place.art')!.selected).toBe(true)
         expect(edges.find((e) => e.id === 'place>border.art')!.selected).toBeFalsy()
     })
 
     test('an edge whose wire is gone is dropped', () => {
         const prev = flowEdges([], grid)
         const fewer = { ...grid, wires: grid.wires.slice(1) }
-        expect(flowEdges(prev, fewer).map((e) => e.id)).toEqual(['place>border.art', 'border>plot.art'])
+        expect(flowEdges(prev, fewer).map((e) => e.id)).toEqual([
+            'core-hidden>core-pens.shapes',
+            'core-pens>core-join.shapes',
+            'core-join>core-colours.shapes',
+            'core-colours>place.art',
+            'place>border.art',
+            'border>plot.art',
+        ])
     })
 })
 
