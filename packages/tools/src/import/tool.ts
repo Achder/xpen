@@ -196,6 +196,7 @@ export const importNode = defineNode({
         const angle = p.hatchAngle - (placement?.rotation ?? 0)
         const result: Geometry = []
         let offset = 0
+        let hatched = 0
         for (const layer of visibleLayers) {
             const geometry = placed.slice(offset, offset + layer.geometry.length)
             offset += layer.geometry.length
@@ -210,7 +211,8 @@ export const importNode = defineNode({
                     for (const l of hatch(contours, spacing, angle + 90, fill.rule)) lines.push(l)
                 const pen = p.layerPens[layer.id] ?? layer.defaultPen
                 for (const points of lines) result.push({ pen, points })
-                if (result.length > MAX_LINES) throw new RangeError(TOO_LARGE)
+                hatched += lines.length
+                if (hatched > MAX_LINES) throw new RangeError(TOO_LARGE)
             }
         }
         return result

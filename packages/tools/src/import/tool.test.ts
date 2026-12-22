@@ -7,7 +7,7 @@ import { valuesOf } from '../graph/values'
 import { defaultParams } from '../params'
 import { getTool, gridTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
-import { TOO_LARGE } from '../text/hatch'
+import { MAX_LINES, TOO_LARGE } from '../text/hatch'
 import { importNode } from './tool'
 
 type P = Parameters<NonNullable<typeof importNode.prepare>>[0]
@@ -287,7 +287,7 @@ describe('importNode limits', () => {
     const svgOf = (body: string) =>
         `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 1000 1000">${body}</svg>`
 
-    it('hatches a layer with more lines than one call can take as arguments', async () => {
+    it('draws a layer with more outlines than one call can take as arguments', async () => {
         const squares = Array.from(
             { length: 150_000 },
             (_, i) => `M${(i % 750) * 2} ${Math.floor(i / 750) * 2}h1v1h-1z`
@@ -298,6 +298,27 @@ describe('importNode limits', () => {
         const r = await run({ file, fillStyle: 'hatch', hatchSpacing: spacing, hatchAngle: 0 })
         expect(r.lineArt.length).toBeGreaterThanOrEqual(150_000)
     }, 60_000)
+
+    // 100 mm tall and 0.1 mm wide: a hatch across the bars gives about 333 lines for each.
+    const bars = (count: number) => Array.from({ length: count }, (_, i) => `M${i * 2} 0h1v1000h-1z`).join('')
+    const barHatch = (count: number) => ({
+        file: { name: 'bars.svg', text: svgOf(`<path fill="#000" d="${bars(count)}"/>`) },
+        fit: 'actual',
+        hatchSpacing: 0.3,
+    })
+
+    it.each([
+        { pass: 'first', fillStyle: 'hatch', hatchAngle: 0 },
+        { pass: 'cross', fillStyle: 'cross', hatchAngle: 90 },
+    ])('takes a $pass hatch pass with more lines than one call can take as arguments', async (over) => {
+        const r = await run({ ...barHatch(500), ...over, drawOutlines: false })
+        expect(r.lineArt.length).toBeGreaterThanOrEqual(150_000)
+    })
+
+    it('does not count outlines toward the hatch limit', async () => {
+        const r = await run({ ...barHatch(2990), fillStyle: 'hatch', hatchAngle: 0 })
+        expect(r.lineArt.length).toBeGreaterThan(MAX_LINES)
+    })
 
     it('rejects fills whose hatch lines pass the limit together', async () => {
         const rects = '<rect width="1000" height="1000" fill="#000"/>'.repeat(3000)
