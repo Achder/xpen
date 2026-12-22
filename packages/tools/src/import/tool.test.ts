@@ -326,3 +326,20 @@ describe('importNode limits', () => {
         await expect(run({ file, fillStyle: 'cross', hatchSpacing: 0.3 })).rejects.toThrow(new RangeError(TOO_LARGE))
     }, 60_000)
 })
+
+describe('hatch of a finely flattened drawing', () => {
+    it('hatches a traced compound path that the finer curves give more edges', async () => {
+        // 4000 curves: a grid of 32 x 32 round blobs, about 100 mm wide, as a tracing program writes them.
+        const blobs = Array.from({ length: 1000 }, (_, i) => {
+            const x = (i % 32) * 3
+            const y = Math.floor(i / 32) * 3
+            return `M${x + 4} ${y + 2}C${x + 4} ${y + 3.1} ${x + 3.1} ${y + 4} ${x + 2} ${y + 4}C${x + 0.9} ${y + 4} ${x} ${y + 3.1} ${x} ${y + 2}C${x} ${y + 0.9} ${x + 0.9} ${y} ${x + 2} ${y}C${x + 3.1} ${y} ${x + 4} ${y + 0.9} ${x + 4} ${y + 2}Z`
+        })
+        const file = {
+            name: 'traced.svg',
+            text: `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><path fill="#000" d="${blobs.join('')}"/></svg>`,
+        }
+        const r = await run({ file, fit: 'fit', fillStyle: 'hatch', hatchAngle: 45, drawOutlines: false })
+        expect(r.lineArt.length).toBeGreaterThan(500)
+    })
+})

@@ -369,7 +369,7 @@ describe('parseSvg limits', () => {
 
     it('refuses a file whose curves flatten into too many points', () => {
         const curve = '<path d="M0 0 C 0 100 100 100 100 0" stroke="#000"/>'
-        const bomb = mmDoc(`<g transform="scale(1e6)">${curve.repeat(60)}</g>`)
+        const bomb = mmDoc(`<g transform="scale(1e6)">${curve.repeat(100)}</g>`)
         expect(() => parseSvg(bomb)).toThrow(ImportError)
         expect(() => parseSvg(bomb)).toThrow(TOO_MANY_POINTS)
     })
@@ -489,11 +489,16 @@ describe('parseSvg curves of a small drawing', () => {
         expect(points).toHaveLength(2 * 378)
     })
 
+    it('refines a tiny drawing to at most 8 times the points', () => {
+        // At the plain tolerance each of the four curves of this circle is one line: 5 points.
+        const d = parseSvg(mmDoc('<circle cx="1" cy="1" r="0.0005" stroke="#000"/>'))
+        expect(d.layers[0].geometry[0].points.length / 2).toBeLessThanOrEqual(8 * 5)
+    })
+
     it('keeps the first result when the finer curves would pass the point budget', () => {
-        // Each loop is within 0.05 mm of its chord, but the chords make the drawing only 1e-7 mm wide.
-        const curve = '<path d="M0 0 C 0.02 0.03 -0.02 0.03 1e-7 0" stroke="#000"/>'
-        const d = parseSvg(mmDoc(curve.repeat(60)))
-        expect(allGeometry(d).map((p) => p.points)).toEqual(Array(60).fill([0, 0, 1e-7, 0]))
+        // 20,000 loops in a drawing under 6 mm: 16 points each at the plain tolerance, 128 at the finer one.
+        const d = parseSvg(mmDoc(`<path d="M0 0${' C 4 6 -4 6 0 0'.repeat(20_000)}" stroke="#000"/>`))
+        expect(d.layers[0].geometry[0].points).toHaveLength(2 * (20_000 * 16 + 1))
         expect(d.warnings).toEqual([])
     })
 })

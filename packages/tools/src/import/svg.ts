@@ -11,8 +11,12 @@ const NO_STROKE = 'No stroke'
 
 // Maximum distance between a flattened polyline and its curve, in output mm.
 const FLATNESS_MM = 0.05
-// mm, the long side of A3: the largest sheet; a drawing fitted to it keeps the 0.05 mm tolerance
+// mm, the long side of A3: the largest sheet; a drawing fitted to it keeps the 0.05 mm tolerance. Not covered: a small
+// visible part fitted while a large layer is hidden, Position scale, sheets over 420 mm, drawings under 6.6 mm.
 const FIT_SIZE = 420
+// the finer walk divides the tolerance by at most 64, so a curve gets at most 8 times the points (3 more levels); the
+// hatch limit of Import allows for that
+const MAX_REFINE = 64
 const MAX_SUBDIVISION_DEPTH = 16
 // Points of one file; a detailed 10 MB SVG has about 1.3 million.
 const MAX_POINTS = 2_000_000
@@ -483,7 +487,7 @@ export function parseSvg(text: string, includeFills = false): ImportedDrawing {
     if (!(size > 0 && size < FIT_SIZE)) return first
     // A small drawing may be scaled up, so flatten it again, finer by the largest such scale.
     try {
-        return readTree(root, includeFills, (FLATNESS_MM * size) / FIT_SIZE)
+        return readTree(root, includeFills, Math.max((FLATNESS_MM * size) / FIT_SIZE, FLATNESS_MM / MAX_REFINE))
     } catch (e) {
         // A file that opens at the plain tolerance must still open.
         if (e instanceof ImportError && e.message === TOO_MANY_POINTS) return first

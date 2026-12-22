@@ -1,6 +1,8 @@
 export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.'
 /** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
 export const MAX_LINES = 1_000_000
+/** The most work for one shape: rows × edge numbers; about 0.1 s. */
+export const MAX_WORK = 40_000_000
 
 /**
  * Parallel hatch lines inside closed contours (nonzero or evenodd rule), `spacing` mm apart at `angleDeg` (0 = horizontal,
@@ -11,7 +13,8 @@ export function hatch(
     contours: readonly number[][],
     spacing: number,
     angleDeg: number,
-    rule: 'nonzero' | 'evenodd' = 'nonzero'
+    rule: 'nonzero' | 'evenodd' = 'nonzero',
+    maxWork = MAX_WORK
 ): number[][] {
     if (!(spacing > 0) || !Number.isFinite(spacing) || !Number.isFinite(angleDeg)) return []
     const rad = (angleDeg * Math.PI) / 180
@@ -41,7 +44,7 @@ export function hatch(
     // Bound work for untrusted imported coordinates and very small spacing.
     if (
         (vMax - vMin) / spacing > 100_000 ||
-        ((vMax - vMin) / spacing) * edges.length > 40_000_000 ||
+        ((vMax - vMin) / spacing) * edges.length > maxWork ||
         Math.max(Math.abs(vMin), Math.abs(vMax)) * Number.EPSILON >= spacing
     )
         throw new RangeError(TOO_LARGE)

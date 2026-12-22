@@ -1,5 +1,5 @@
 import type { Geometry } from '@xpen/vector/geometry'
-import { hatch, MAX_LINES, TOO_LARGE } from '../text/hatch'
+import { hatch, MAX_LINES, MAX_WORK, TOO_LARGE } from '../text/hatch'
 import { isMulti } from '../border'
 import type { ParamValue, ToolMessage } from '../define'
 import { defineNode } from '../graph/types'
@@ -143,6 +143,9 @@ export const importSheet = {
     },
 } as const
 
+// Import flattens small drawings up to 8 times finer (svg.ts), so its fills may have 8 times the edges
+const HATCH_WORK = MAX_WORK * 8
+
 interface Data {
     drawing: ImportedDrawing | null
     error: string | null
@@ -206,9 +209,9 @@ export const importNode = defineNode({
             }
             for (const fill of layer.fills) {
                 const contours = geometry.slice(fill.start, fill.start + fill.count).map((g) => g.points)
-                const lines = hatch(contours, spacing, angle, fill.rule)
+                const lines = hatch(contours, spacing, angle, fill.rule, HATCH_WORK)
                 if (p.fillStyle === 'cross')
-                    for (const l of hatch(contours, spacing, angle + 90, fill.rule)) lines.push(l)
+                    for (const l of hatch(contours, spacing, angle + 90, fill.rule, HATCH_WORK)) lines.push(l)
                 const pen = p.layerPens[layer.id] ?? layer.defaultPen
                 for (const points of lines) result.push({ pen, points })
                 hatched += lines.length
