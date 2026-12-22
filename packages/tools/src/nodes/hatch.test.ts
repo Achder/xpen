@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { ShapeLines } from '../graph/types'
+import { compileGraph } from '../graph/compile'
+import { getNodeType } from '../graph/nodes'
+import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
+import { defaultParams } from '../params'
+import { edgesBelow } from '../rows'
 import { hatch } from '../text/hatch'
 import { hatchNode } from './hatch'
 import { hiddenLinesNode } from './hidden-lines'
@@ -103,6 +107,45 @@ describe('hatch node', () => {
         expect(run(missing)).toBe(missing)
     })
 
+    it('hatches no shape whose `fills` stay open, and keeps its lines, also with Hatch Only', () => {
+        const row = [10, 20, 20, 12, 30, 20, 40, 12]
+        const open: ShapeLines = { count: 1, lines: [{ part: 0, points: row }], hides: true, fills: [[row]] }
+        expect(run(open)).toBe(open)
+        expect(run({ ...open, fills: [[A, row]] }).lines).toEqual(open.lines)
+        const v: ShapeLines = { ...open, count: 2, lines: [...open.lines, { part: 1, points: A }], fills: [[row], [A]] }
+        expect(run(v, { headingStyle: 'hatchOnly' }).lines.map((l) => l.points)).toEqual([row, ...rows(A)])
+    })
+
+    it('hatches a row that a second contour closes below', () => {
+        const row = [10, 20, 20, 12, 30, 20, 40, 12]
+        const area = [row, edgesBelow(row, ctx.frame)]
+        const v: ShapeLines = { count: 1, lines: [{ part: 0, points: row }], hides: true, fills: [area] }
+        const want = hatch(area, 1, 0)
+        expect(want.length).toBeGreaterThan(50)
+        expect(run(v).lines.map((l) => l.points)).toEqual([row, ...want])
+    })
+
+    it('gives every line an integer pen after Spread Pens in multi mode', async () => {
+        const source = defineNode({
+            type: 'two-squares',
+            name: 'Two Squares',
+            category: 'source',
+            inputs: [],
+            output: 'shapes',
+            params: {},
+            lineArt: () => ({ count: 2, lines: [A, B].map((points, part) => ({ part, points })), hides: false }),
+        })
+        const lookup: NodeLookup = (t) => (t === source.type ? source : getNodeType(t))
+        const types = [source.type, 'spread-pens', 'hatch', 'ramp-colours', 'plot']
+        const wires = types.slice(1).map((to, i) => ({ from: types[i], to, input: lookup(to)!.inputs[0].key }))
+        const tool = compileGraph({ nodes: types.map((t) => ({ id: t, type: t })), wires }, lookup)
+        const p = { ...defaultParams(tool.params), penMode: 'multi', pens: [2, 3] }
+        const art = tool.lineArt(p, ctx, await tool.prepare!(p, ctx))
+        expect(art.length).toBeGreaterThan(2)
+        expect(art.every((l) => Number.isInteger(l.pen))).toBe(true)
+        expect(new Set(art.map((l) => l.pen))).toEqual(new Set([1, 2, 3]))
+    })
+
     it('puts the hatch of each shape after its lines and keeps the parts, shapes and pens', () => {
         const v: ShapeLines = {
             count: 3,
@@ -124,7 +167,7 @@ describe('hatch node', () => {
             { part: 2, shape: 1, points: B },
             ...rows(B).map((points) => ({ part: 3, shape: 1, points })),
         ])
-        expect(out).toMatchObject({ count: 4, shapeCount: 2, cut: true, pens: [4, 5, 6] })
+        expect(out).toMatchObject({ count: 4, shapeCount: 2, cut: true, pens: [4, 5, 6, 1] })
         expect(out).not.toHaveProperty('whole')
     })
 

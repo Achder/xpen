@@ -14,11 +14,28 @@ type Data = { lines: PackedLines; counts: Int32Array } | null
 /** At least a triangle whose last point is its first. */
 const isClosed = (l: readonly number[]) => l.length >= 8 && l[0] === l[l.length - 2] && l[1] === l[l.length - 1]
 
-/** The closed contours that hold the area of each shape. */
+/**
+ * True when the contours close together: each point that starts one also ends one. A row and the edges that close it
+ * below (Fill Below) do, an open row alone does not.
+ */
+function closeTogether(contours: readonly number[][]): boolean {
+    const open = new Map<string, number>()
+    const add = (x: number, y: number, n: number) => open.set(`${x},${y}`, (open.get(`${x},${y}`) ?? 0) + n)
+    for (const c of contours) {
+        add(c[0], c[1], 1)
+        add(c[c.length - 2], c[c.length - 1], -1)
+    }
+    return [...open.values()].every((n) => n === 0)
+}
+
+/** The contours that hold the area of each shape; empty for a shape with no area. */
 function areasOf(v: ShapeLines): number[][][] {
     const fills = v.fills
     if (!fills) return linesByShape(v).map((ls) => ls.filter(isClosed))
-    return Array.from({ length: v.shapeCount ?? v.count }, (_, s) => fills[s] ?? [])
+    return Array.from({ length: v.shapeCount ?? v.count }, (_, s) => {
+        const area = fills[s] ?? []
+        return closeTogether(area) ? area : []
+    })
 }
 
 /**
@@ -120,7 +137,8 @@ export const hatchNode = defineNode({
             get fills() {
                 return v.fills ?? (v.hides ? linesByShape(v) : undefined)
             },
-            pens: v.pens,
+            // the hatch is on pen 1 until a pens node after this one picks another
+            pens: v.pens && [...v.pens, 1],
             cut: v.cut,
         }
     },
