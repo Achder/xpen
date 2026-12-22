@@ -98,6 +98,21 @@ test('a new import file matches its stroke layers to pens once, and a removed fi
     await waitFor(() => expect(layerPens()).toEqual({}))
 })
 
+test('a new import file shows all its layers again', async () => {
+    const svg = (stroke: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="${stroke}"/></svg>`
+    useStudio.getState().setTemplate('import')
+    render(<StudioScreen />)
+    const values = () => valuesOf(useStudio.getState().graphs.import)
+
+    act(() => useStudio.getState().setParam('import', 'file', { name: 'a.svg', text: svg('#ff0000') }))
+    await waitFor(() => expect(values().layerPens).toEqual({ 'layer-1': expect.any(Number) }))
+    act(() => useStudio.getState().setParam('import', 'hiddenLayers', ['layer-1']))
+
+    act(() => useStudio.getState().setParam('import', 'file', { name: 'b.svg', text: svg('#0000ff') }))
+    await waitFor(() => expect(values().hiddenLayers).toEqual([]))
+})
+
 test('switching to Import keeps the layer pens of a file already chosen', async () => {
     const text =
         '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="#ff0000"/></svg>'

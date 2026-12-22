@@ -852,6 +852,9 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
     )
 }
 
+/** About 1.3 s of parse time; agrees with the 2,000,000-point limit of the parser. */
+const MAX_FILE_BYTES = 10_000_000
+
 function FileField({
     label,
     accept,
@@ -889,6 +892,10 @@ function FileField({
                     // Cleared so choosing the same file again still fires a change.
                     input.value = ''
                     if (!file) return
+                    if (file.size > MAX_FILE_BYTES) {
+                        setReadError(`${file.name} is too large (more than 10 MB).`)
+                        return
+                    }
                     try {
                         const text = await file.text()
                         setReadError(null)

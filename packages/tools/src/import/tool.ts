@@ -1,5 +1,5 @@
 import type { Geometry } from '@xpen/vector/geometry'
-import { hatch } from '../text/hatch'
+import { hatch, MAX_LINES, TOO_LARGE } from '../text/hatch'
 import { isMulti } from '../border'
 import type { ParamValue, ToolMessage } from '../define'
 import { defineNode } from '../graph/types'
@@ -200,15 +200,17 @@ export const importNode = defineNode({
             const geometry = placed.slice(offset, offset + layer.geometry.length)
             offset += layer.geometry.length
             if (!layer.fills) {
-                if (p.drawOutlines) result.push(...geometry)
+                if (p.drawOutlines) for (const g of geometry) result.push(g)
                 continue
             }
             for (const fill of layer.fills) {
                 const contours = geometry.slice(fill.start, fill.start + fill.count).map((g) => g.points)
                 const lines = hatch(contours, spacing, angle, fill.rule)
-                if (p.fillStyle === 'cross') lines.push(...hatch(contours, spacing, angle + 90, fill.rule))
+                if (p.fillStyle === 'cross')
+                    for (const l of hatch(contours, spacing, angle + 90, fill.rule)) lines.push(l)
                 const pen = p.layerPens[layer.id] ?? layer.defaultPen
-                result.push(...lines.map((points) => ({ pen, points })))
+                for (const points of lines) result.push({ pen, points })
+                if (result.length > MAX_LINES) throw new RangeError(TOO_LARGE)
             }
         }
         return result

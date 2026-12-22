@@ -1,4 +1,6 @@
 export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.'
+/** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
+export const MAX_LINES = 1_000_000
 
 /**
  * Parallel hatch lines inside closed contours (nonzero or evenodd rule), `spacing` mm apart at `angleDeg` (0 = horizontal,

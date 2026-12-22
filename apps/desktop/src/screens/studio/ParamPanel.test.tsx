@@ -92,6 +92,17 @@ test('uploading a file reads it into name and text', async () => {
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith('file', { name: 'a.svg', text: '<svg/>' }))
 })
 
+test('a file above the size limit is not read', async () => {
+    const { container, onChange } = renderPanel(imp, defaultParams(imp.params), 'lineArt')
+    const file = new File(['<svg/>'], 'big.svg')
+    Object.defineProperty(file, 'size', { value: 10_000_001 })
+    const text = vi.spyOn(file, 'text')
+    await userEvent.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, file)
+    expect(await screen.findByText('big.svg is too large (more than 10 MB).')).toBeInTheDocument()
+    expect(text).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalled()
+})
+
 test('the current file name is shown', () => {
     renderPanel(imp, { ...defaultParams(imp.params), file: { name: 'drawing.svg', text: '<svg/>' } }, 'lineArt')
     expect(screen.getByText('drawing.svg')).toBeInTheDocument()

@@ -7,6 +7,7 @@ import { valuesOf } from '../graph/values'
 import { defaultParams } from '../params'
 import { getTool, gridTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
+import { TOO_LARGE } from '../text/hatch'
 import { importNode } from './tool'
 
 type P = Parameters<NonNullable<typeof importNode.prepare>>[0]
@@ -280,4 +281,27 @@ describe('the Import node in graphs', () => {
         const loaded = sanitizeGraph(JSON.parse(JSON.stringify(withoutFiles(used))))!
         expect(loaded.nodes.find((n) => n.type === 'import')!.params).toMatchObject({ fit: 'actual', file: null })
     })
+})
+
+describe('importNode limits', () => {
+    const svgOf = (body: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 1000 1000">${body}</svg>`
+
+    it('hatches a layer with more lines than one call can take as arguments', async () => {
+        const squares = Array.from(
+            { length: 150_000 },
+            (_, i) => `M${(i % 750) * 2} ${Math.floor(i / 750) * 2}h1v1h-1z`
+        )
+        const file = { name: 'many.svg', text: svgOf(`<path fill="#000" d="${squares.join('')}"/>`) }
+        // A wide, low grid at angle 0 keeps this one fill inside the work limit of `hatch`.
+        const spacing = importNode.params.hatchSpacing.max
+        const r = await run({ file, fillStyle: 'hatch', hatchSpacing: spacing, hatchAngle: 0 })
+        expect(r.lineArt.length).toBeGreaterThanOrEqual(150_000)
+    }, 60_000)
+
+    it('rejects fills whose hatch lines pass the limit together', async () => {
+        const rects = '<rect width="1000" height="1000" fill="#000"/>'.repeat(3000)
+        const file = { name: 'stacked.svg', text: svgOf(rects) }
+        await expect(run({ file, fillStyle: 'cross', hatchSpacing: 0.3 })).rejects.toThrow(new RangeError(TOO_LARGE))
+    }, 60_000)
 })
