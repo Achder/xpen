@@ -108,6 +108,16 @@ export const gridChain: readonly SplitStep[] = [
     { suffix: 'colours', type: 'grid-colours', input: 'shapes' },
 ]
 
+/**
+ * Ribbon: ribbon bands (with their hidden lines removed and joined) → `pens` (spread-pens) → `colours`
+ * (ribbon-colours), which draws the background itself: one plain colour.
+ */
+export const ribbonChain: readonly SplitStep[] = [
+    { suffix: '', type: 'ribbon-bands', input: '' },
+    { suffix: 'pens', type: 'spread-pens', input: 'shapes' },
+    { suffix: 'colours', type: 'ribbon-colours', input: 'shapes' },
+]
+
 /** Old core node type → its chain, in wire order. A `Map`, so a stored type such as `__proto__` finds nothing. */
 export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['swirly', ringsChain('swirly-rings')],
@@ -120,6 +130,7 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['knot', knotChain],
     ['fabric', fabricChain],
     ['grid', gridChain],
+    ['river', ribbonChain],
 ])
 
 /** The room between two nodes of a chain. */

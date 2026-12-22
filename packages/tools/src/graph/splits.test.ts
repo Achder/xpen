@@ -8,6 +8,7 @@ import { defaultParams } from '../params'
 import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
 import { orbSheet } from '../orb/orb'
+import { ribbonSheet } from '../ribbon/ribbon'
 import { coreTemplate, getTemplate, splitTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
 import { twistSheet } from '../twist/twist'
@@ -361,6 +362,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['knot', knotSheet, []],
         ['fabric', fabricSheet, []],
         ['grid', gridSheet, []],
+        ['river', ribbonSheet, []],
     ] as const
     const chainIds = new Set([
         'core',
@@ -581,5 +583,27 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
             bgStart: '#654321',
             penMode: 'multi',
         })
+    })
+
+    it('loads a Ribbon graph with In Front upper, multi pens, a changed line color and two pins removed', () => {
+        const template = getTemplate('river')!
+        const changed = { front: 'upper', lineColor: '#123456', generations: 33 }
+        const core = { ...defaultParams(ribbonSheet), ...changed, pens: [2, 5] }
+        const old = oldGraph('river', core)
+        const plot = old.nodes.find((n) => n.id === 'plot')!
+        plot.params = { ...plot.params, penMode: 'multi' }
+        old.exposed = old.exposed.filter((ref) => ref !== 'core.front' && ref !== 'core.strokeWidth')
+        const g = sanitizeGraph(old, getNodeType, template.graph)!
+        const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
+        expect(params('core')).toMatchObject({ front: 'upper', generations: 33 })
+        expect(params('core-pens')).toEqual({ pens: [2, 5] })
+        expect(params('core-colours')).toMatchObject({ lineColor: '#123456' })
+        expect(params('plot').penMode).toBe('multi')
+        expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
+        expect(g.wires).toEqual(template.graph.wires)
+        const unpinned = ['core.front', 'core-colours.strokeWidth']
+        expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
+        expect(toolOf(g).id).toBe('river')
+        expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 5], penMode: 'multi' })
     })
 })

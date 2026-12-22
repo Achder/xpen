@@ -8,6 +8,7 @@ import {
     gridChain,
     knotChain,
     orbChain,
+    ribbonChain,
     ringsChain,
     twistChain,
     wavesChain,
@@ -18,6 +19,7 @@ import { gridSheet } from './grid/grid'
 import { knotSheet } from './knot/knot'
 import { orbSheet } from './orb/orb'
 import { defaultParams } from './params'
+import { ribbonSheet } from './ribbon/ribbon'
 import { squaddleSheet } from './squaddle/squaddle'
 import { swirlySheet } from './swirly/swirly'
 import { twistSheet } from './twist/twist'
@@ -120,7 +122,7 @@ export const templates: Template[] = [
     splitTemplate('fabric', 'Fabric', fabricChain, fabricSheet),
     splitTemplate('orb', 'Orb', orbChain, orbSheet),
     splitTemplate('twist', 'Twist', twistChain, twistSheet),
-    coreTemplate('river', 'Ribbon', 'river', true),
+    splitTemplate('river', 'Ribbon', ribbonChain, ribbonSheet),
     coreTemplate('import', 'Import', 'import', true),
 ]
 
