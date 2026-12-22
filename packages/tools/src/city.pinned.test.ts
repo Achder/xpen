@@ -144,148 +144,151 @@ const PINNED: Record<string, string> = {
     'city lineArt offline': 'e3b0c44298fc1c14',
     'city colour offline': 'c53a0a449c81f85e',
     'city messages address empty': '["Type an address to load the map."]',
-    'city messages ok': '["\u00a9 OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles"]',
-    'city messages ok no contours': '["\u00a9 OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles"]',
+    'city messages ok':
+        '["Map data \u00a9 OpenStreetMap contributors (openstreetmap.org/copyright), \u00a9 OpenMapTiles, OpenFreeMap. Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map."]',
+    'city messages ok no contours':
+        '["Map data \u00a9 OpenStreetMap contributors (openstreetmap.org/copyright), \u00a9 OpenMapTiles, OpenFreeMap. Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map."]',
     'city messages not found': '[{"text":"Address not found: Nowhere 1","tone":"error"}]',
     'city messages too large': '[{"text":"View too large, zoom in.","tone":"error"}]',
     'city messages geocode fails': '[{"text":"Network error: The network is down","tone":"error"}]',
     'city messages tiles fail': '[{"text":"Network error: HTTP 503","tone":"error"}]',
     'city messages terrain fails': '[{"text":"Network error: HTTP 404","tone":"error"}]',
-    'city messages terrain fails no contours': '["\u00a9 OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles"]',
+    'city messages terrain fails no contours':
+        '["Map data \u00a9 OpenStreetMap contributors (openstreetmap.org/copyright), \u00a9 OpenMapTiles, OpenFreeMap. Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map."]',
     'city draft four pens coarse': 'false',
     'city draft four pens lineArt': '70a664065a0806b6',
     'city draft four pens colour': '3e472c79d803938d',
-    'city specs': '3611b169e38b94c0',
-    'city other spec fields': '',
+    'city specs': '975ba383620febc5',
+    'city other spec fields': 'address.commit true; streetClasses.lists "shown"',
     'city fixed in copies': '',
     'city visible penMode single showStreets true hatch true showContours true showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch true showContours true showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch true showContours true showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch true showContours true showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch true showContours false showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch true showContours false showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch true showContours false showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch true showContours false showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch false showContours true showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch false showContours true showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch false showContours true showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch false showContours true showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch false showContours false showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch false showContours false showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets true hatch false showContours false showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets true hatch false showContours false showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch true showContours true showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch true showContours true showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch true showContours true showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch true showContours true showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch true showContours false showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch true showContours false showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch true showContours false showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch true showContours false showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch false showContours true showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch false showContours true showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch false showContours true showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch false showContours true showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch false showContours false showBuildings true lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch false showContours false showBuildings true color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode single showStreets false hatch false showContours false showBuildings false lineArt':
         '0cb3a8aca59991fd',
     'city visible penMode single showStreets false hatch false showContours false showBuildings false color':
-        '02c2d7e40c8068da',
+        '6e2c915ca9e4c96d',
     'city visible penMode multi showStreets true hatch true showContours true showBuildings true lineArt':
         '8c97a71a093b2180',
     'city visible penMode multi showStreets true hatch true showContours true showBuildings true color':
-        '689341d0058ce5e0',
+        '82e6ba0cebf7ad9a',
     'city visible penMode multi showStreets true hatch true showContours true showBuildings false lineArt':
         'dd2a5dc95cef9380',
     'city visible penMode multi showStreets true hatch true showContours true showBuildings false color':
-        '620fbe7053d6e776',
+        'df8ce303948f185d',
     'city visible penMode multi showStreets true hatch true showContours false showBuildings true lineArt':
         'f0dd3a70de8f40a5',
     'city visible penMode multi showStreets true hatch true showContours false showBuildings true color':
-        '670f48aea1e21ba2',
+        '73532f04fac19afe',
     'city visible penMode multi showStreets true hatch true showContours false showBuildings false lineArt':
         'e1458daed2ef10ca',
     'city visible penMode multi showStreets true hatch true showContours false showBuildings false color':
-        '2f2ba3376a3726e6',
+        '4739df7d57fc4c86',
     'city visible penMode multi showStreets true hatch false showContours true showBuildings true lineArt':
         'dbbe0498c024964a',
     'city visible penMode multi showStreets true hatch false showContours true showBuildings true color':
-        '34dafcc49081cd77',
+        'ca9caf4d9e63c42d',
     'city visible penMode multi showStreets true hatch false showContours true showBuildings false lineArt':
         '7240026576371c20',
     'city visible penMode multi showStreets true hatch false showContours true showBuildings false color':
-        'b886282f13e324b7',
+        'b9a444fb2dc65370',
     'city visible penMode multi showStreets true hatch false showContours false showBuildings true lineArt':
         '7e7213890a54c6b2',
     'city visible penMode multi showStreets true hatch false showContours false showBuildings true color':
-        '1e6fa7c842d53d99',
+        '0bb2f6e73d3fd691',
     'city visible penMode multi showStreets true hatch false showContours false showBuildings false lineArt':
         '3e879bf155aedd08',
     'city visible penMode multi showStreets true hatch false showContours false showBuildings false color':
-        '7f315995881b1693',
+        'f96420038adb08ca',
     'city visible penMode multi showStreets false hatch true showContours true showBuildings true lineArt':
         '110b059a86606e80',
     'city visible penMode multi showStreets false hatch true showContours true showBuildings true color':
-        'b12a55251fb981e9',
+        'b5ea02265f5976a4',
     'city visible penMode multi showStreets false hatch true showContours true showBuildings false lineArt':
         '176f3cf703a27fad',
     'city visible penMode multi showStreets false hatch true showContours true showBuildings false color':
-        'b30acee3eabf9dc1',
+        '18f130ca338be5c2',
     'city visible penMode multi showStreets false hatch true showContours false showBuildings true lineArt':
         '2b7b3ce5d47460dd',
     'city visible penMode multi showStreets false hatch true showContours false showBuildings true color':
-        '6361751dcb175955',
+        'e24c0c31b77f9cb1',
     'city visible penMode multi showStreets false hatch true showContours false showBuildings false lineArt':
         '323238c267f64296',
     'city visible penMode multi showStreets false hatch true showContours false showBuildings false color':
-        '2fd36f013bfc2b8a',
+        '55b02123009c089c',
     'city visible penMode multi showStreets false hatch false showContours true showBuildings true lineArt':
         '110b059a86606e80',
     'city visible penMode multi showStreets false hatch false showContours true showBuildings true color':
-        'b12a55251fb981e9',
+        'b5ea02265f5976a4',
     'city visible penMode multi showStreets false hatch false showContours true showBuildings false lineArt':
         '176f3cf703a27fad',
     'city visible penMode multi showStreets false hatch false showContours true showBuildings false color':
-        'b30acee3eabf9dc1',
+        '18f130ca338be5c2',
     'city visible penMode multi showStreets false hatch false showContours false showBuildings true lineArt':
         '2b7b3ce5d47460dd',
     'city visible penMode multi showStreets false hatch false showContours false showBuildings true color':
-        '6361751dcb175955',
+        'e24c0c31b77f9cb1',
     'city visible penMode multi showStreets false hatch false showContours false showBuildings false lineArt':
         '323238c267f64296',
     'city visible penMode multi showStreets false hatch false showContours false showBuildings false color':
-        '2fd36f013bfc2b8a',
+        '55b02123009c089c',
     'city canvas default no data':
         '[{"kind":"rotate","label":"Map rotation","key":"rotation","sign":-1},{"kind":"scale","label":"Map zoom","key":"zoom","log":true}]',
     'city canvas default':

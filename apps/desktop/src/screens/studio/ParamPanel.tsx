@@ -559,6 +559,31 @@ interface ParamProps {
     decodeImage?(file: File): Promise<ImageValue>
 }
 
+/** A text field whose value changes on Enter or on leaving the field, so half-typed text goes nowhere. */
+function CommitText({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+    const [draft, setDraft] = useState(value)
+    const [seen, setSeen] = useState(value)
+    // a change from outside (undo, preset, template) replaces the draft
+    if (value !== seen) {
+        setSeen(value)
+        setDraft(value)
+    }
+    const commit = () => {
+        if (draft !== value) onChange(draft)
+    }
+    return (
+        <form
+            onSubmit={(e) => {
+                e.preventDefault()
+                commit()
+            }}
+            onBlur={commit}
+        >
+            <TextField label={label} value={draft} onChange={setDraft} />
+        </form>
+    )
+}
+
 function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, onEditEnd, decodeImage }: ParamProps) {
     switch (spec.kind) {
         case 'number': {
@@ -620,6 +645,8 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
         case 'text':
             return spec.multiline ? (
                 <TextArea label={spec.label} value={value as string} onChange={onChange} />
+            ) : spec.commit ? (
+                <CommitText label={spec.label} value={value as string} onChange={onChange} />
             ) : (
                 <TextField label={spec.label} value={value as string} onChange={onChange} />
             )
@@ -647,7 +674,8 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
             )
         case 'checklist': {
             if (options.length === 0) return null
-            const hidden = value as string[]
+            const list = value as string[]
+            const shown = spec.lists === 'shown'
             return (
                 <fieldset className="flex flex-col gap-2">
                     <legend className="mb-1.5 text-xs text-muted">{spec.label}</legend>
@@ -656,9 +684,9 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
                             <Switch
                                 key={o.value}
                                 label={o.label}
-                                checked={!hidden.includes(o.value)}
+                                checked={list.includes(o.value) === shown}
                                 onChange={(visible) =>
-                                    onChange(visible ? hidden.filter((v) => v !== o.value) : [...hidden, o.value])
+                                    onChange(visible === shown ? [...list, o.value] : list.filter((v) => v !== o.value))
                                 }
                             />
                         ))}

@@ -105,12 +105,17 @@ export type ParamSpec =
           default: string
           maxLength?: number
           /** A text area: Enter adds a line. */ multiline?: boolean
+          /** The value changes on Enter or on leaving the field, not at each key. */ commit?: true
       })
     | (Base & { kind: 'toggle'; default: boolean })
     | (Base & { kind: 'seed'; default: number })
     | (Base & { kind: 'file'; accept: readonly string[] })
     | (Base & { kind: 'image' })
-    | (Base & { kind: 'checklist'; default: readonly string[] })
+    | (Base & {
+          kind: 'checklist'
+          default: readonly string[]
+          /** The list holds the shown options; default: the hidden ones. */ lists?: 'shown'
+      })
     | (Base & { kind: 'handles'; default: readonly Handle[]; maxCount: number })
     /** A dot the user drags on the sheet. */
     | (Base & { kind: 'point'; default: Readonly<Point> })

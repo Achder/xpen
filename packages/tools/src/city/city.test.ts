@@ -6,7 +6,7 @@ import { structureOf } from '../graph/graph'
 import { cityChain } from '../graph/splits'
 import { packLines } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
-import { cityTool, toolFor } from '../registry'
+import { cityTool, knotTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
 import { cityColoursNode, cityMapNode, citySheet, loadMap, prepareCity } from './city'
@@ -401,6 +401,11 @@ describe('cityTool', () => {
         ])
     })
 
+    it('has no color space setting: City mixes no colors (Knot keeps its own)', () => {
+        expect(visibleParams(cityTool.params, defaults(), 'color')).not.toContain('colorSpace')
+        expect(visibleParams(knotTool.params, defaultParams(knotTool.params), 'color')).toContain('colorSpace')
+    })
+
     it('draws streets under the buildings, contours first', () => {
         const calls: string[] = []
         const target = { rect() {}, path: (_l: unknown, _c: boolean, s: { stroke: string }) => calls.push(s.stroke) }
@@ -422,7 +427,9 @@ describe('cityTool', () => {
     })
 
     it('messages', () => {
-        const credit = '© OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles'
+        const credit =
+            'Map data © OpenStreetMap contributors (openstreetmap.org/copyright), © OpenMapTiles, OpenFreeMap. ' +
+            'Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map.'
         const m = (status: any, p = defaults()) => cityTool.messages!(p, { core: { status } } as any)
         expect(m({ kind: 'empty' })).toEqual(['Type an address to load the map.'])
         expect(m({ kind: 'notFound', address: 'Marienplatz, München' })).toEqual([
