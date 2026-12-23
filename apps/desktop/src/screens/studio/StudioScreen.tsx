@@ -90,6 +90,7 @@ function useOffsetCopy(
         finished: seed === undefined ? null : output.geometry,
         computing: output.computing,
         error: output.error,
+        retry: output.retry,
     }
 }
 
@@ -399,7 +400,11 @@ export function StudioScreen({
                                     {m.text}
                                     {m.retry && (
                                         <div className="mt-1.5">
-                                            <Button size="sm" onClick={output.retry}>
+                                            <Button
+                                                size="sm"
+                                                disabled={output.computing}
+                                                onClick={() => [output, ...copies].forEach((o) => o.retry())}
+                                            >
                                                 Try again
                                             </Button>
                                         </div>

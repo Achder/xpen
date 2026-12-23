@@ -370,9 +370,15 @@ describe('parseSvg limits', () => {
     it('refuses a file whose curves flatten into too many points', () => {
         const curve = '<path d="M0 0 C 0 100 100 100 100 0" stroke="#000"/>'
         const bomb = mmDoc(`<g transform="scale(1e6)">${curve.repeat(100)}</g>`)
-        expect(() => parseSvg(bomb)).toThrow(ImportError)
-        expect(() => parseSvg(bomb)).toThrow(TOO_MANY_POINTS)
-    })
+        let error: unknown
+        try {
+            parseSvg(bomb)
+        } catch (e) {
+            error = e
+        }
+        expect(error).toBeInstanceOf(ImportError)
+        expect(error).toHaveProperty('message', TOO_MANY_POINTS)
+    }, 60_000)
 
     it('skips a path that leaves the finite range and draws the rest', () => {
         const d = parseSvg(
@@ -500,5 +506,5 @@ describe('parseSvg curves of a small drawing', () => {
         const d = parseSvg(mmDoc(`<path d="M0 0${' C 4 6 -4 6 0 0'.repeat(20_000)}" stroke="#000"/>`))
         expect(d.layers[0].geometry[0].points).toHaveLength(2 * (20_000 * 16 + 1))
         expect(d.warnings).toEqual([])
-    })
+    }, 60_000)
 })

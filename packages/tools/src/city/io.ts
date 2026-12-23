@@ -168,8 +168,9 @@ export function makeCityIo(
             return memo(geocodes, q, async () => {
                 if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs))
                 const res = await get(`${PHOTON_URL}?q=${encodeURIComponent(address.trim())}&limit=1`)
-                const json = (await res.json()) as { features?: { geometry?: { coordinates?: unknown[] } }[] }
-                const [lon, lat] = json.features?.[0]?.geometry?.coordinates ?? []
+                const json = (await res.json()) as { features?: { geometry?: { coordinates?: unknown } }[] }
+                const c = json.features?.[0]?.geometry?.coordinates
+                const [lon, lat]: unknown[] = Array.isArray(c) ? c : []
                 // the map ends at 85.05 degrees; a bad answer must not reach the tile loop
                 const usable =
                     typeof lon === 'number' && typeof lat === 'number' && Math.abs(lon) <= 180 && Math.abs(lat) <= 85.05

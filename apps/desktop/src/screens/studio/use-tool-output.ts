@@ -135,7 +135,8 @@ export function useToolOutput(
                 ({ data, coarse, geometry, lineArtError }) => {
                     if (!alive.current) return
                     // Allows a re-run should this entry be evicted while the key is still current. After a failure the
-                    // marker stays, so a failed key is retried only after the key changes and comes back.
+                    // marker stays, so a failed key is retried only after the key changes and comes back
+                    // or on `retry()`.
                     if (requested.current === mark) requested.current = null
                     const entry: Entry = { seq: n, key, tool, data, params, size, coarse, geometry, lineArtError }
                     // A full-quality result replaces the key's draft.

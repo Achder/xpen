@@ -173,7 +173,7 @@ describe('makeCityIo geocode', () => {
         await expect(makeCityIo(f as unknown as typeof fetch, 0).geocode('x')).rejects.toThrow('HTTP 503')
     })
 
-    const answer = (coordinates: unknown[]) =>
+    const answer = (coordinates: unknown) =>
         makeCityIo((async () => reply({ features: [{ geometry: { coordinates } }] })) as unknown as typeof fetch, 0)
 
     it.each([
@@ -183,6 +183,8 @@ describe('makeCityIo geocode', () => {
         ['NaN', [NaN, 48.1]],
         ['strings', ['11.5', '48.1']],
         ['a one-item list', [11.5]],
+        ['a number', 5],
+        ['an object', {}],
     ])('gives null for %s', async (_name, coordinates) => {
         expect(await answer(coordinates).geocode('x')).toBeNull()
     })

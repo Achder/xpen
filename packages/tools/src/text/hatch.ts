@@ -1,7 +1,10 @@
 export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.'
 /** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
 export const MAX_LINES = 1_000_000
-/** The most work for one shape: rows × edge numbers; about 0.1 s. */
+/**
+ * The most work for one shape: rows × edge numbers, the scan of edges per row. It does not count the crossings that each
+ * row sorts, so a fill of many overlapping shapes can take seconds below the limit.
+ */
 export const MAX_WORK = 40_000_000
 
 /**

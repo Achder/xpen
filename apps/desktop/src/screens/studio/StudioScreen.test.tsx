@@ -305,9 +305,28 @@ test('Try again on a load error prepares again and shows the new result', async 
     vi.spyOn(gridTool, 'messages').mockImplementation(() =>
         loads < 2 ? [{ text: 'Network error: offline', tone: 'error', retry: true }] : ['Map loaded.']
     )
-    render(<StudioScreen />)
+    // No drafts: the full prepare that follows a draft would load again without the click.
+    render(<StudioScreen runner={{ run: createPrepareRunner(null).run }} />)
 
     await userEvent.click(await controls().findByRole('button', { name: 'Try again' }))
     expect(await controls().findByText('Map loaded.')).toBeInTheDocument()
     expect(controls().queryByText('Network error: offline')).toBeNull()
+})
+
+test('Try again also loads an offset copy that failed', async () => {
+    vi.spyOn(gridTool, 'messages').mockReturnValue([{ text: 'Network error: offline', tone: 'error', retry: true }])
+    const inline = createPrepareRunner(null)
+    let failures = 1
+    const failsOnce = {
+        run: async (tool: AnyTool, params: Record<string, ParamValue>, size: Size) => {
+            if (failures-- > 0) throw new Error('offline')
+            return inline.run(tool, params, size)
+        },
+    }
+    useStudio.getState().newOffsetCopy('grid', 0)
+    render(<StudioScreen runner={{ run: inline.run }} copyRunners={[failsOnce, inline, inline]} />)
+    expect(await controls().findByText('Offset copy: offline')).toBeInTheDocument()
+
+    await userEvent.click(await controls().findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(controls().queryByText('Offset copy: offline')).toBeNull())
 })

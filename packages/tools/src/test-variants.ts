@@ -125,7 +125,8 @@ const SHEET_ONLY = new Set(['default', 'reset', 'hint'])
  * For tests: does each param of a split sheet that the source node (the first step) lacks have the spec of the first
  * later chain node that has the key? Every field but `default`, `reset` and `hint` must be equal (`visibleWhen` by
  * identity). A `visibleWhen` on the sheet is allowed where the node has none or only the multi-pen rule: the sheet can
- * show a key by the flat values of the tool, which the node cannot read. A mismatch is `<key>.<field>`, a key that no chain node has is `<key>`.
+ * show a key by the flat values of the tool, which the node cannot read. A mismatch is `<key>.<field>`, a key that no
+ * chain node has is `<key>`.
  * `checked`: the keys compared with a node.
  */
 export function sharedSpecMismatches(

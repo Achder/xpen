@@ -79,6 +79,7 @@ export type PrepareRunner = ReturnType<typeof createPrepareRunner>
  * prepares (`run`) in the refine lane, so a draft never waits behind a slow full prepare. Each lane runs one request
  * at a time; while a request is in flight only the newest waiting request is kept (newest request wins). A full
  * prepare for other inputs than the one in flight does not wait: the refine worker is stopped and a new one starts.
+ * The same holds for a draft of another graph structure than the draft in flight, in the interactive lane.
  * Each worker has its own JIT, so the first draft of a tool also runs, unseen, in an idle refine worker: the full
  * prepare that follows the drag then runs warm code. A worker also runs the line-art step for a result that is not
  * coarse and returns its geometry.
@@ -182,10 +183,10 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         const result = new Promise<Prepared>((resolve, reject) => {
             lane.waiting?.reject(new SupersededError())
             lane.waiting = { request: { id: nextId++, structure, params, frame, draft }, key, resolve, reject }
-            // A full prepare for other inputs is stale: stop it rather than wait for it. A warm-up in flight is not
-            // stopped: the full request waits for it.
-            if (lane === refine && lane.inFlight && !lane.inFlight.warmUp && lane.inFlight.key !== key) {
-                const stale = lane.inFlight
+            // A full prepare for other inputs, or a draft of another tool, is stale: stop it rather than wait for it. A
+            // warm-up in flight is not stopped: the full request waits for it.
+            const stale = lane.inFlight
+            if (stale && !stale.warmUp && (draft ? stale.request.structure !== structure : stale.key !== key)) {
                 lane.inFlight = null
                 stopWorker(lane)
                 stale.reject(new SupersededError())
