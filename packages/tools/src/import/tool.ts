@@ -143,7 +143,7 @@ export const importSheet = {
     },
 } as const
 
-// Import flattens small drawings up to 8 times finer (svg.ts), so its fills may have 8 times the edges
+// Import flattens small drawings up to 8 times finer (svg.ts), so its fills usually have at most 8 times the edges
 const HATCH_WORK = MAX_WORK * 8
 
 interface Data {

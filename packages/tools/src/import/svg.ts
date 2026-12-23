@@ -14,8 +14,8 @@ const FLATNESS_MM = 0.05
 // mm, the long side of A3: the largest sheet; a drawing fitted to it keeps the 0.05 mm tolerance. Not covered: a small
 // visible part fitted while a large layer is hidden, Position scale, sheets over 420 mm, drawings under 6.6 mm.
 const FIT_SIZE = 420
-// the finer walk divides the tolerance by at most 64, so a curve gets at most 8 times the points (3 more levels); the
-// hatch limit of Import allows for that
+// the finer walk divides the tolerance by at most 64: a curve usually gets at most 8 times the points; an S-shaped curve
+// can get 16 times
 const MAX_REFINE = 64
 const MAX_SUBDIVISION_DEPTH = 16
 // Points of one file; a detailed 10 MB SVG has about 1.3 million.

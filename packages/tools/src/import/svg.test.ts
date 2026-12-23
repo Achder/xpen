@@ -489,7 +489,7 @@ describe('parseSvg curves of a small drawing', () => {
         expect(points).toHaveLength(2 * 378)
     })
 
-    it('refines a tiny drawing to at most 8 times the points', () => {
+    it('refines a tiny circle to at most 8 times the points', () => {
         // At the plain tolerance each of the four curves of this circle is one line: 5 points.
         const d = parseSvg(mmDoc('<circle cx="1" cy="1" r="0.0005" stroke="#000"/>'))
         expect(d.layers[0].geometry[0].points.length / 2).toBeLessThanOrEqual(8 * 5)

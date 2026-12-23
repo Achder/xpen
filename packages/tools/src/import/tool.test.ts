@@ -5,7 +5,7 @@ import { sanitizeGraph, structureOf, withoutFiles } from '../graph/graph'
 import { getNodeType } from '../graph/nodes'
 import { valuesOf } from '../graph/values'
 import { defaultParams } from '../params'
-import { getTool, gridTool, toolFor } from '../registry'
+import { getTool, gridTool, importTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
 import { MAX_LINES, TOO_LARGE } from '../text/hatch'
 import { importNode } from './tool'
@@ -342,4 +342,20 @@ describe('hatch of a finely flattened drawing', () => {
         const r = await run({ file, fit: 'fit', fillStyle: 'hatch', hatchAngle: 45, drawOutlines: false })
         expect(r.lineArt.length).toBeGreaterThan(500)
     })
+})
+
+describe('hatch of a comb', () => {
+    it('refuses a fill with millions of lines before it builds them', async () => {
+        const teeth = Array.from({ length: 22_000 }, (_, i) => `M${i * 2} 0h1v132000h-1z`).join('')
+        const file = {
+            name: 'comb.svg',
+            text: `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="300mm" viewBox="0 0 44000 132000"><path fill="#000" d="${teeth}"/></svg>`,
+        }
+        const settings = { file, fit: 'fit', fillStyle: 'hatch', hatchSpacing: 0.3, hatchAngle: 0 }
+        const p = { ...defaultParams(importTool.params), ...settings }
+        const start = performance.now()
+        const data = await importTool.prepare!(p, ctx)
+        expect(() => importTool.lineArt(p, ctx, data)).toThrow(new RangeError(TOO_LARGE))
+        expect(performance.now() - start).toBeLessThan(3000)
+    }, 60_000)
 })

@@ -73,6 +73,8 @@ export function hatch(
             const [ua, ub] = row % 2 === 1 ? [b, a] : [a, b]
             out.push([ua * cos - v * sin, ua * sin + v * cos, ub * cos - v * sin, ub * sin + v * cos])
         }
+        // The callers refuse such a result anyway; this stops the work early.
+        if (out.length > MAX_LINES) throw new RangeError(TOO_LARGE)
     }
     return out
 }
