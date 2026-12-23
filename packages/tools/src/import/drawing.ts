@@ -34,11 +34,20 @@ function defaultPenFor(key: string): number {
     return m ? Math.min(Math.max(Number(m[1]), 1), 8) : 1
 }
 
+// A plotter has 8 pens; 64 switches are still a usable list.
+const MAX_LAYERS = 64
+
 // Collects polylines into layers keyed by `key`, numbering ids layer-1, layer-2, … in order of first geometry.
 export class LayerCollector {
     private readonly byKey = new Map<string, ImportLayer>()
 
-    add(key: string, name: string, points: number[]): void {
+    // A new key that would be the MAX_LAYERS-th or later shares the last layer.
+    private slot(key: string, name: string): [key: string, name: string] {
+        return this.byKey.has(key) || this.byKey.size < MAX_LAYERS - 1 ? [key, name] : ['other', 'Other']
+    }
+
+    add(sourceKey: string, sourceName: string, points: number[]): void {
+        const [key, name] = this.slot(sourceKey, sourceName)
         let layer = this.byKey.get(key)
         if (!layer) {
             layer = { id: `layer-${this.byKey.size + 1}`, name, key, defaultPen: defaultPenFor(key), geometry: [] }
@@ -47,8 +56,10 @@ export class LayerCollector {
         layer.geometry.push({ pen: 1, points })
     }
 
-    addFill(key: string, name: string, contours: number[][], rule: 'nonzero' | 'evenodd'): void {
+    addFill(sourceKey: string, sourceName: string, contours: number[][], rule: 'nonzero' | 'evenodd'): void {
         if (!contours.length) return
+        // Chosen before `start` is read, so the fill group points at its own contours.
+        const [key, name] = this.slot(sourceKey, sourceName)
         const start = this.byKey.get(key)?.geometry.length ?? 0
         for (const points of contours) this.add(key, name, points)
         const layer = this.byKey.get(key)!

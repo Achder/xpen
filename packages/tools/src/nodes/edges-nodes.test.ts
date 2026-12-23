@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest'
 import type { ParamValue } from '../define'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
+import { testTypes } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
 import { joinByPen, packParts, unpackParts } from '../occlude'
-import { defaultParams } from '../params'
+import { defaultParams, visibleParams } from '../params'
 import { hiddenLinesNode } from './hidden-lines'
 import { joinEdgesNode } from './join-edges'
 import { kindPensNode } from './kind-pens'
@@ -120,11 +121,37 @@ describe('pens by line kind', () => {
     const node = kindPensNode('test-pens', 'Test Pens', ['aPen', 'bPen'], specs)
     const run = (p: Record<string, ParamValue>, v: ShapeLines) => node.lineArt(p, ctx, { shapes: v }, undefined)
 
-    it('has the two pen params under its keys, as given', () => {
+    it('has the two pen params under its keys, as given but for the rule', () => {
         expect(Object.keys(node.params)).toEqual(['aPen', 'bPen'])
-        expect(node.params.aPen).toBe(specs.aPen)
-        expect(node.params.bPen).toBe(specs.bPen)
+        for (const key of ['aPen', 'bPen'] as const) {
+            const { visibleWhen: _rule, ...rest } = node.params[key]
+            expect(rest).toEqual(specs[key])
+        }
         expect(node).toMatchObject({ type: 'test-pens', name: 'Test Pens', category: 'modify', output: 'shapes' })
+    })
+
+    it('shows its pens only in multi mode, also in a graph with no sheet', () => {
+        const tool = compileGraph(
+            {
+                nodes: [
+                    { id: 'd', type: 'dots' },
+                    { id: 'p', type: 'fabric-pens' },
+                    { id: 'i', type: 'ink' },
+                    { id: 'o', type: 'plot' },
+                ],
+                wires: [
+                    { from: 'd', to: 'p', input: 'shapes' },
+                    { from: 'p', to: 'i', input: 'shapes' },
+                    { from: 'i', to: 'o', input: 'art' },
+                ],
+            },
+            (type) => testTypes(type) ?? getNodeType(type)
+        )
+        const shown = (penMode: string) =>
+            visibleParams(tool.params, { ...defaultParams(tool.params), penMode }, 'lineArt')
+        expect(shown('single')).not.toContain('rowPen')
+        expect(shown('single')).not.toContain('columnPen')
+        expect(shown('multi')).toEqual(expect.arrayContaining(['rowPen', 'columnPen']))
     })
 
     it('gives pen 1 for both kinds in single mode', () => {

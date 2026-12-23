@@ -98,6 +98,27 @@ test('a new import file matches its stroke layers to pens once, and a removed fi
     await waitFor(() => expect(layerPens()).toEqual({}))
 })
 
+test('a hidden layer stays hidden until a new import file is opened', async () => {
+    const svg = (stroke: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="5" height="5" stroke="${stroke}"/></svg>`
+    useStudio.getState().setTemplate('import')
+    render(<StudioScreen />)
+    const values = () => valuesOf(useStudio.getState().graphs.import)
+
+    act(() => useStudio.getState().setParam('import', 'file', { name: 'a.svg', text: svg('#ff0000') }))
+    await waitFor(() => expect(values().layerPens).toEqual({ 'layer-1': expect.any(Number) }))
+    act(() => useStudio.getState().setParam('import', 'hiddenLayers', ['layer-1']))
+
+    // The same file is prepared again (the fill layer appears): the layer stays hidden.
+    act(() => useStudio.getState().setParam('import', 'fillStyle', 'hatch'))
+    await screen.findByRole('checkbox', { name: 'Fill black (1)' })
+    await act(async () => {})
+    expect(values().hiddenLayers).toEqual(['layer-1'])
+
+    act(() => useStudio.getState().setParam('import', 'file', { name: 'b.svg', text: svg('#0000ff') }))
+    await waitFor(() => expect(values().hiddenLayers).toEqual([]))
+})
+
 test('switching to Import keeps the layer pens of a file already chosen', async () => {
     const text =
         '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="#ff0000"/></svg>'
@@ -272,4 +293,40 @@ test('a user template that the templates store does not have yet renders', () =>
     useStudio.getState().selectTemplate({ id, name: 'Mine', graph: getTemplate('swirly')!.graph })
     expect(() => render(<StudioScreen />)).not.toThrow()
     expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
+})
+
+test('Try again on a load error prepares again and shows the new result', async () => {
+    let loads = 0
+    const prepare = gridTool.prepare!
+    vi.spyOn(gridTool, 'prepare').mockImplementation((p, ctx) => {
+        loads++
+        return prepare(p, ctx)
+    })
+    vi.spyOn(gridTool, 'messages').mockImplementation(() =>
+        loads < 2 ? [{ text: 'Network error: offline', tone: 'error', retry: true }] : ['Map loaded.']
+    )
+    // No drafts: the full prepare that follows a draft would load again without the click.
+    render(<StudioScreen runner={{ run: createPrepareRunner(null).run }} />)
+
+    await userEvent.click(await controls().findByRole('button', { name: 'Try again' }))
+    expect(await controls().findByText('Map loaded.')).toBeInTheDocument()
+    expect(controls().queryByText('Network error: offline')).toBeNull()
+})
+
+test('Try again also loads an offset copy that failed', async () => {
+    vi.spyOn(gridTool, 'messages').mockReturnValue([{ text: 'Network error: offline', tone: 'error', retry: true }])
+    const inline = createPrepareRunner(null)
+    let failures = 1
+    const failsOnce = {
+        run: async (tool: AnyTool, params: Record<string, ParamValue>, size: Size) => {
+            if (failures-- > 0) throw new Error('offline')
+            return inline.run(tool, params, size)
+        },
+    }
+    useStudio.getState().newOffsetCopy('grid', 0)
+    render(<StudioScreen runner={{ run: inline.run }} copyRunners={[failsOnce, inline, inline]} />)
+    expect(await controls().findByText('Offset copy: offline')).toBeInTheDocument()
+
+    await userEvent.click(await controls().findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(controls().queryByText('Offset copy: offline')).toBeNull())
 })

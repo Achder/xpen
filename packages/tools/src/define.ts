@@ -105,12 +105,17 @@ export type ParamSpec =
           default: string
           maxLength?: number
           /** A text area: Enter adds a line. */ multiline?: boolean
+          /** The value changes on Enter or on leaving the field, not at each key. */ commit?: true
       })
     | (Base & { kind: 'toggle'; default: boolean })
     | (Base & { kind: 'seed'; default: number })
     | (Base & { kind: 'file'; accept: readonly string[] })
     | (Base & { kind: 'image' })
-    | (Base & { kind: 'checklist'; default: readonly string[] })
+    | (Base & {
+          kind: 'checklist'
+          default: readonly string[]
+          /** The list holds the shown options; default: the hidden ones. */ lists?: 'shown'
+      })
     | (Base & { kind: 'handles'; default: readonly Handle[]; maxCount: number })
     /** A dot the user drags on the sheet. */
     | (Base & { kind: 'point'; default: Readonly<Point> })
@@ -241,8 +246,11 @@ type ValueOf<P extends ParamSpec> = P extends { kind: 'number' | 'seed' }
 
 export type ParamValues<S extends ParamSchema> = { [K in keyof S]: ValueOf<S[K]> }
 
-/** A message under the tool's controls: plain text is a hint; `tone: 'error'` is a problem to fix (e.g. an unreadable file). */
-export type ToolMessage = string | { text: string; tone: 'error' }
+/**
+ * A message under the tool's controls: plain text is a hint; `tone: 'error'` is a problem to fix (e.g. an unreadable
+ * file). `retry`: preparing the same params again may fix it (a failed load), so the app offers that.
+ */
+export type ToolMessage = string | { text: string; tone: 'error'; retry?: true }
 
 export interface ToolContext {
     frame: Size

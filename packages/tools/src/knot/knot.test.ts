@@ -2,7 +2,7 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
-import type { ParamSchema, ParamValue, Tool } from '../define'
+import type { ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
 import { structureOf } from '../graph/graph'
 import { knotChain } from '../graph/splits'
@@ -176,8 +176,14 @@ describe('the Knot chain', () => {
         const sheet = knotSheet as Record<string, unknown>
         for (const [key, spec] of Object.entries(knotTubeNode.params)) expect(spec).toBe(sheet[key])
         for (const [key, spec] of Object.entries(knotColoursNode.params)) expect(spec).toBe(sheet[key])
-        // the pens have no rule of their own: the sheet's reads `lines` of the tube
-        for (const spec of Object.values(knotPensNode.params as ParamSchema)) expect(spec.visibleWhen).toBeUndefined()
+        // the pens have the multi-pen rule of their own, so a graph with no sheet hides them in single mode
+        const bare = compileGraph(structureOf(getTemplate('knot')!.graph))
+        const shown = (penMode: string) =>
+            visibleParams(bare.params, { ...defaultParams(bare.params), penMode }, 'lineArt')
+        for (const key of ['ringPen', 'lengthPen']) {
+            expect(shown('single')).not.toContain(key)
+            expect(shown('multi')).toContain(key)
+        }
     })
 
     it('a shared node of the chain has the spec of the sheet, except default, reset, hint and the rule of the pens', () => {

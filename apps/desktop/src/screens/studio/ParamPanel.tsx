@@ -280,7 +280,7 @@ export function ParamPanel({
                                     data-key={key}
                                     className={cn(
                                         // A grid of one: the control fills the row, so labels and tracks line up.
-                                        'grid min-w-0',
+                                        'grid min-w-0 grid-cols-1',
                                         item.wide && 'col-span-2',
                                         // A dial is short: it sits in the middle of a row of sliders.
                                         item.type === 'param' &&
@@ -293,7 +293,7 @@ export function ParamPanel({
                                 >
                                     {pins ? (
                                         <div className="flex items-start gap-1">
-                                            <div className="grid min-w-0 flex-1">{control}</div>
+                                            <div className="grid min-w-0 flex-1 grid-cols-1">{control}</div>
                                             <PinButton
                                                 label={itemLabel(item, schema, name)}
                                                 keys={itemKeys(item)}
@@ -559,6 +559,31 @@ interface ParamProps {
     decodeImage?(file: File): Promise<ImageValue>
 }
 
+/** A text field whose value changes on Enter or on leaving the field, so half-typed text goes nowhere. */
+function CommitText({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+    const [draft, setDraft] = useState(value)
+    const [seen, setSeen] = useState(value)
+    // a change from outside (undo, preset, template) replaces the draft
+    if (value !== seen) {
+        setSeen(value)
+        setDraft(value)
+    }
+    const commit = () => {
+        if (draft !== value) onChange(draft)
+    }
+    return (
+        <form
+            onSubmit={(e) => {
+                e.preventDefault()
+                commit()
+            }}
+            onBlur={commit}
+        >
+            <TextField label={label} value={draft} onChange={setDraft} />
+        </form>
+    )
+}
+
 function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, onEditEnd, decodeImage }: ParamProps) {
     switch (spec.kind) {
         case 'number': {
@@ -620,6 +645,8 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
         case 'text':
             return spec.multiline ? (
                 <TextArea label={spec.label} value={value as string} onChange={onChange} />
+            ) : spec.commit ? (
+                <CommitText label={spec.label} value={value as string} onChange={onChange} />
             ) : (
                 <TextField label={spec.label} value={value as string} onChange={onChange} />
             )
@@ -647,7 +674,8 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
             )
         case 'checklist': {
             if (options.length === 0) return null
-            const hidden = value as string[]
+            const list = value as string[]
+            const shown = spec.lists === 'shown'
             return (
                 <fieldset className="flex flex-col gap-2">
                     <legend className="mb-1.5 text-xs text-muted">{spec.label}</legend>
@@ -656,9 +684,9 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
                             <Switch
                                 key={o.value}
                                 label={o.label}
-                                checked={!hidden.includes(o.value)}
+                                checked={list.includes(o.value) === shown}
                                 onChange={(visible) =>
-                                    onChange(visible ? hidden.filter((v) => v !== o.value) : [...hidden, o.value])
+                                    onChange(visible === shown ? [...list, o.value] : list.filter((v) => v !== o.value))
                                 }
                             />
                         ))}
@@ -824,6 +852,9 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
     )
 }
 
+/** About 1.3 s of parse time; agrees with the 2,000,000-point limit of the parser. */
+const MAX_FILE_BYTES = 10_000_000
+
 function FileField({
     label,
     accept,
@@ -861,6 +892,10 @@ function FileField({
                     // Cleared so choosing the same file again still fires a change.
                     input.value = ''
                     if (!file) return
+                    if (file.size > MAX_FILE_BYTES) {
+                        setReadError(`${file.name} is too large (more than 10 MB).`)
+                        return
+                    }
                     try {
                         const text = await file.text()
                         setReadError(null)

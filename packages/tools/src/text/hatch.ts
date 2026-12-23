@@ -1,4 +1,11 @@
 export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing size or increase hatch spacing.'
+/** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
+export const MAX_LINES = 1_000_000
+/**
+ * The most work for one shape: rows × edge numbers, the scan of edges per row. It does not count the crossings that each
+ * row sorts, so a fill of many overlapping shapes can take seconds below the limit.
+ */
+export const MAX_WORK = 40_000_000
 
 /**
  * Parallel hatch lines inside closed contours (nonzero or evenodd rule), `spacing` mm apart at `angleDeg` (0 = horizontal,
@@ -9,7 +16,8 @@ export function hatch(
     contours: readonly number[][],
     spacing: number,
     angleDeg: number,
-    rule: 'nonzero' | 'evenodd' = 'nonzero'
+    rule: 'nonzero' | 'evenodd' = 'nonzero',
+    maxWork = MAX_WORK
 ): number[][] {
     if (!(spacing > 0) || !Number.isFinite(spacing) || !Number.isFinite(angleDeg)) return []
     const rad = (angleDeg * Math.PI) / 180
@@ -39,7 +47,7 @@ export function hatch(
     // Bound work for untrusted imported coordinates and very small spacing.
     if (
         (vMax - vMin) / spacing > 100_000 ||
-        ((vMax - vMin) / spacing) * edges.length > 40_000_000 ||
+        ((vMax - vMin) / spacing) * edges.length > maxWork ||
         Math.max(Math.abs(vMin), Math.abs(vMax)) * Number.EPSILON >= spacing
     )
         throw new RangeError(TOO_LARGE)
@@ -68,6 +76,8 @@ export function hatch(
             const [ua, ub] = row % 2 === 1 ? [b, a] : [a, b]
             out.push([ua * cos - v * sin, ua * sin + v * cos, ub * cos - v * sin, ub * sin + v * cos])
         }
+        // The callers refuse such a result anyway; this stops the work early.
+        if (out.length > MAX_LINES) throw new RangeError(TOO_LARGE)
     }
     return out
 }

@@ -39,7 +39,8 @@ export const citySheet = {
         section: view,
         default: '',
         maxLength: 200,
-        hint: 'The place to map. The map centers on this address.',
+        hint: 'The place to map. Press Enter to search. The address goes to photon.komoot.io.',
+        commit: true,
     },
     zoom: num('Zoom', view, 14, 19, 16, 0.01, {
         hint: 'How close the map is. Higher shows a smaller area in more detail.',
@@ -69,6 +70,7 @@ export const citySheet = {
         kind: 'checklist',
         label: 'Street Classes',
         section: streetsSection,
+        lists: 'shown',
         default: ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'],
         hint: 'Which kinds of streets, paths and rails the map shows.',
     },
@@ -150,7 +152,8 @@ export const citySheet = {
         visibleWhen: (p: Record<string, ParamValue>) => isMulti(p) && p.showBuildings === true,
     },
 
-    ...colorParams('oklch'),
+    // City has one plain color per layer, so there is nothing to mix
+    colorSpace: { ...colorParams('oklch').colorSpace, visibleWhen: () => false },
 } as const
 
 /** The params of the map: the keys of the sheet that shape the lines, with the same specs. */
@@ -679,9 +682,12 @@ export const cityMapNode = defineNode({
             case 'tooLarge':
                 return [{ text: 'View too large, zoom in.', tone: 'error' }]
             case 'error':
-                return [{ text: `Network error: ${status.message}`, tone: 'error' }]
+                return [{ text: `Network error: ${status.message}`, tone: 'error', retry: true }]
             case 'ok':
-                return ['© OpenStreetMap contributors, OpenFreeMap, AWS Terrain Tiles'] satisfies ToolMessage[]
+                return [
+                    'Map data © OpenStreetMap contributors (openstreetmap.org/copyright), © OpenMapTiles, OpenFreeMap. ' +
+                        'Terrain: AWS Terrain Tiles (USGS and others). Add this credit when you publish or sell the map.',
+                ] satisfies ToolMessage[]
         }
     },
 })

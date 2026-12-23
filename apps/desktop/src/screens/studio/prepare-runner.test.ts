@@ -1,4 +1,4 @@
-import { defaultParams, defineTool, gridTool, type GraphStructure } from '@xpen/tools'
+import { defaultParams, defineTool, gridTool, swirlyTool, type GraphStructure } from '@xpen/tools'
 import { packGeometry } from '@xpen/vector/packed'
 import { expect, test } from 'vitest'
 import { createPrepareRunner, SupersededError, type WorkerLike } from './prepare-runner'
@@ -160,6 +160,18 @@ test('a full prepare for other inputs replaces a stale one in flight on a new wo
     // A late answer of the terminated worker is never delivered.
     workers[0].respond('stale')
     workers[1].respond('fresh')
+    await expect(fresh).resolves.toEqual({ data: 'fresh', coarse: false })
+})
+
+test('a draft of another tool replaces the one in flight on a new worker', async () => {
+    const { runner, workers } = setup()
+    const stale = runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    const fresh = runner.runDraft(swirlyTool, {}, frame)
+    // workers[1] is the refine worker, started by the warm-up.
+    expect(workers.map((w) => w.terminated)).toEqual([true, false, false])
+    await expect(stale).rejects.toBeInstanceOf(SupersededError)
+    expect(workers[2].posted.map((m) => m.structure)).toEqual([swirlyTool.structure])
+    workers[2].respond('fresh')
     await expect(fresh).resolves.toEqual({ data: 'fresh', coarse: false })
 })
 

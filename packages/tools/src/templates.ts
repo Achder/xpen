@@ -34,8 +34,9 @@ import { wordySheet } from './wordy/wordy'
 /**
  * A built-in template whose core is a chain: `<chain>` → place → border → plot, with the sheet of the old tool. A sheet
  * key belongs to the first chain node that has it; that node takes the sheet default, is exposed with it, and the sheet
- * gives the param order and its resets and hints, and its `visibleWhen` where the node has none. Chain params that the
- * sheet does not have are not exposed. `position: false`: no `place` node, for a source that places its art itself.
+ * gives the param order and its resets, hints and `visibleWhen` rules; a rule of the sheet wins over the node's own.
+ * Chain params that the sheet does not have are not exposed. `position: false`: no `place` node, for a source that
+ * places its art itself.
  */
 export function splitTemplate(
     id: string,
@@ -67,9 +68,9 @@ export function splitTemplate(
         const over: SpecOverride = {}
         if (spec.kind === 'number' && spec.reset !== undefined) over.reset = spec.reset
         if (spec.hint !== undefined) over.hint = spec.hint
-        // a rule of the sheet that the node lacks reads the flat values of the tool
+        // a rule of the sheet other than the node's own reads the flat values of the tool
         const ownRule = schemaOf(owner.get(key)!)[key].visibleWhen
-        if (spec.visibleWhen !== undefined && ownRule === undefined) over.visibleWhen = spec.visibleWhen
+        if (spec.visibleWhen !== undefined && spec.visibleWhen !== ownRule) over.visibleWhen = spec.visibleWhen
         specs[`${owner.get(key)}.${key}`] = over
     }
     const inChain = new Set(ids)

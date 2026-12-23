@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 // The only file in @xpen/tools that may touch a browser API (DOMParser).
+import { geometryBounds } from '@xpen/vector/geometry'
 import { SVGPathData, type SVGCommand } from 'svg-pathdata'
 import { dedupePoints, ImportError, LayerCollector, NO_SHAPES_WARNING, type ImportedDrawing } from './drawing'
 import { applyMatrix, multiply, parseNumbers, parseTransform, type Matrix } from './transform'
@@ -10,7 +11,20 @@ const NO_STROKE = 'No stroke'
 
 // Maximum distance between a flattened polyline and its curve, in output mm.
 const FLATNESS_MM = 0.05
+// mm, the long side of A3: the largest sheet; a drawing fitted to it keeps the 0.05 mm tolerance. Not covered: a small
+// visible part fitted while a large layer is hidden, Position scale, sheets over 420 mm, drawings under 6.6 mm.
+const FIT_SIZE = 420
+// the finer walk divides the tolerance by at most 64: a curve usually gets at most 8 times the points; an S-shaped curve
+// can get 16 times
+const MAX_REFINE = 64
 const MAX_SUBDIVISION_DEPTH = 16
+// Points of one file; a detailed 10 MB SVG has about 1.3 million.
+const MAX_POINTS = 2_000_000
+const TOO_MANY_POINTS = 'This SVG is too large or detailed: more than 2,000,000 points.'
+// mm; 1000 km, far above any drawing and far below overflow
+const MAX_COORD = 1e9
+// The XML parser may expand entities, so only short plain ones pass (Illustrator writes such ones).
+const PLAIN_ENTITY = /<!ENTITY\s+[\w.:-]{1,100}\s+(?:"[^"&%<]{0,200}"|'[^'&%<]{0,200}')\s*>/g
 
 // mm per unit; a unitless length is px (96 per inch).
 const MM_PER_UNIT: Record<string, number> = {
@@ -30,7 +44,7 @@ const CONTAINERS = new Set(['g', 'a', 'svg'])
 const DRAWN = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'])
 const TEXT = new Set(['text', 'flowRoot'])
 
-const LENGTH = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|cm|in|pt|pc|px|%)?\s*$/i
+const LENGTH = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(?:(mm|cm|in|pt|pc|px|%)\s*)?$/i
 
 interface Length {
     value: number
@@ -221,13 +235,23 @@ function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: n
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 }
 
+// The points that one walk over a file may still add.
+interface Budget {
+    points: number
+}
+
+function spendPoint(budget: Budget): void {
+    if (--budget.points < 0) throw new ImportError(TOO_MANY_POINTS)
+}
+
 // Appends the cubic's points after its start (already in `out`). Coordinates are mm. The curve lies in the hull of
-// its control points, so once both inner control points are within FLATNESS_MM of the chord, so is the curve.
-function flattenCubic(c: number[], out: number[], depth: number): void {
+// its control points, so once both inner control points are within `flatness` of the chord, so is the curve.
+function flattenCubic(c: number[], out: number[], depth: number, budget: Budget, flatness: number): void {
     const [x0, y0, x1, y1, x2, y2, x3, y3] = c
     const flat =
-        Math.max(distanceToSegment(x1, y1, x0, y0, x3, y3), distanceToSegment(x2, y2, x0, y0, x3, y3)) <= FLATNESS_MM
+        Math.max(distanceToSegment(x1, y1, x0, y0, x3, y3), distanceToSegment(x2, y2, x0, y0, x3, y3)) <= flatness
     if (flat || depth >= MAX_SUBDIVISION_DEPTH) {
+        spendPoint(budget)
         out.push(x3, y3)
         return
     }
@@ -240,12 +264,13 @@ function flattenCubic(c: number[], out: number[], depth: number): void {
     const ab = half(a, b)
     const bd = half(b, d)
     const mid = half(ab, bd)
-    flattenCubic([...p0, ...a, ...ab, ...mid], out, depth + 1)
-    flattenCubic([...mid, ...bd, ...d, ...p3], out, depth + 1)
+    flattenCubic([...p0, ...a, ...ab, ...mid], out, depth + 1, budget, flatness)
+    flattenCubic([...mid, ...bd, ...d, ...p3], out, depth + 1, budget, flatness)
 }
 
 // One polyline (mm) per subpath. Closed subpaths repeat their first point; a lone point is a dot.
-function flattenCommands(commands: SVGCommand[], m: Matrix): number[][] {
+// Throws RangeError for a coordinate that is not finite or too far out.
+function flattenCommands(commands: SVGCommand[], m: Matrix, budget: Budget, flatness: number): number[][] {
     const out: number[][] = []
     let current: number[] | null = null
     let x = 0
@@ -256,18 +281,27 @@ function flattenCommands(commands: SVGCommand[], m: Matrix): number[][] {
         if (current) out.push(dedupePoints(current))
         current = null
     }
+    const toMm = (px: number, py: number): [number, number] => {
+        const p = applyMatrix(m, px, py)
+        if (!(Math.abs(p[0]) <= MAX_COORD && Math.abs(p[1]) <= MAX_COORD)) throw new RangeError('coordinate')
+        return p
+    }
+    const point = (px: number, py: number) => {
+        spendPoint(budget)
+        return toMm(px, py)
+    }
     // A drawing command right after Z starts a new subpath at the closed subpath's start.
-    const ensure = (): number[] => (current ??= applyMatrix(m, x, y))
+    const ensure = (): number[] => (current ??= point(x, y))
     for (const c of commands) {
         switch (c.type) {
             case SVGPathData.MOVE_TO:
                 flush()
-                current = applyMatrix(m, c.x, c.y)
+                current = point(c.x, c.y)
                 x = startX = c.x
                 y = startY = c.y
                 break
             case SVGPathData.LINE_TO:
-                ensure().push(...applyMatrix(m, c.x, c.y))
+                ensure().push(...point(c.x, c.y))
                 x = c.x
                 y = c.y
                 break
@@ -275,14 +309,14 @@ function flattenCommands(commands: SVGCommand[], m: Matrix): number[][] {
                 const pts = ensure()
                 const control = [x, y, c.x1, c.y1, c.x2, c.y2, c.x, c.y]
                 const mm: number[] = []
-                for (let i = 0; i < 8; i += 2) mm.push(...applyMatrix(m, control[i], control[i + 1]))
-                flattenCubic(mm, pts, 0)
+                for (let i = 0; i < 8; i += 2) mm.push(...toMm(control[i], control[i + 1]))
+                flattenCubic(mm, pts, 0, budget, flatness)
                 x = c.x
                 y = c.y
                 break
             }
             case SVGPathData.CLOSE_PATH:
-                if (current) ensure().push(...applyMatrix(m, startX, startY))
+                if (current) ensure().push(...point(startX, startY))
                 flush()
                 x = startX
                 y = startY
@@ -303,6 +337,9 @@ interface Context {
     stroke: string | null
     // Nearest Inkscape layer group.
     layer: { key: string; name: string } | null
+    budget: Budget
+    // Maximum distance between a flattened polyline and its curve, in drawing mm.
+    flatness: number
 }
 
 interface Counts {
@@ -336,7 +373,7 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
         const fill = inherited('fill', ctx.fill)
         const rule = inherited('fill-rule', ctx.rule) === 'evenodd' ? 'evenodd' : 'nonzero'
         const fillOpacity = inherited('fill-opacity', ctx.fillOpacity)
-        const opacity = ctx.opacity * Number(property(el, style, 'opacity') ?? 1)
+        const opacity = ctx.opacity * parseFloat(property(el, style, 'opacity') ?? '1')
         let m = multiply(ctx.m, parseTransform(el.getAttribute('transform') ?? ''))
 
         if (CONTAINERS.has(name)) {
@@ -349,27 +386,28 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
                 m = multiply(m, [1, 0, 0, 1, userLength(el, 'x') || 0, userLength(el, 'y') || 0])
                 if (el.hasAttribute('viewBox')) counts.nestedViewBox = true
             }
-            walk(el, { m, stroke, layer, fill, rule, fillOpacity, opacity }, layers, counts, fills)
+            walk(el, { ...ctx, m, stroke, layer, fill, rule, fillOpacity, opacity }, layers, counts, fills)
             continue
         }
 
-        let commands: SVGCommand[] | null
+        let contours: number[][]
         try {
-            commands = shapeCommands(el)
-        } catch {
+            const commands = shapeCommands(el)
+            if (!commands) continue
+            contours = flattenCommands(commands, m, ctx.budget, ctx.flatness)
+        } catch (e) {
+            if (e instanceof ImportError) throw e
             counts.badPath++
             continue
         }
-        if (!commands) continue
         const color = stroke === null || stroke.toLowerCase() === 'none' ? null : normalizeColor(stroke)
         const target = ctx.layer ?? (color ? { key: `stroke:${color}`, name: color } : { key: 'none', name: NO_STROKE })
-        const contours = flattenCommands(commands, m)
         for (const points of contours) layers.add(target.key, target.name, points)
         if (
             fills &&
             name !== 'line' &&
             opacity !== 0 &&
-            Number(fillOpacity) !== 0 &&
+            parseFloat(fillOpacity) !== 0 &&
             !/^(none|transparent|url\()/i.test(fill)
         ) {
             const color = normalizeColor(fill)
@@ -386,6 +424,11 @@ function walk(parent: Element, ctx: Context, layers: LayerCollector, counts: Cou
 }
 
 function parseDocument(text: string): Element {
+    if (
+        text.includes('<!ENTITY') &&
+        (text.replace(PLAIN_ENTITY, '').includes('<!ENTITY') || text.split('&').length > 1000)
+    )
+        throw new ImportError(UNREADABLE)
     let doc: Document
     try {
         doc = new DOMParser().parseFromString(text, 'image/svg+xml')
@@ -399,9 +442,8 @@ function parseDocument(text: string): Element {
     return root
 }
 
-// Parses SVG text into drawing-mm layers. Throws ImportError when the text is not a readable SVG document.
-export function parseSvg(text: string, includeFills = false): ImportedDrawing {
-    const root = parseDocument(text)
+// One walk over the document, with its own point budget, counts, warnings and layers.
+function readTree(root: Element, includeFills: boolean, flatness: number): ImportedDrawing {
     const warnings: string[] = []
     const style = inlineStyle(root)
     const ctx: Context = {
@@ -411,7 +453,9 @@ export function parseSvg(text: string, includeFills = false): ImportedDrawing {
         fill: property(root, style, 'fill') ?? 'black',
         rule: property(root, style, 'fill-rule') === 'evenodd' ? 'evenodd' : 'nonzero',
         fillOpacity: property(root, style, 'fill-opacity') ?? '1',
-        opacity: Number(property(root, style, 'opacity') ?? 1),
+        opacity: parseFloat(property(root, style, 'opacity') ?? '1'),
+        budget: { points: MAX_POINTS },
+        flatness,
     }
     const counts: Counts = { text: 0, image: 0, use: 0, badPath: 0, nestedViewBox: false, inkscapeLayers: 0 }
     const layers = new LayerCollector()
@@ -428,6 +472,25 @@ export function parseSvg(text: string, includeFills = false): ImportedDrawing {
         warnings.push(
             'This SVG contains gradients, patterns, clipping, masks or CSS stylesheets that the import does not apply.'
         )
+    if (!includeFills && root.querySelector('style, clipPath, mask'))
+        warnings.push('This SVG contains clipping, masks or CSS stylesheets that the import does not apply.')
     if (result.length === 0) warnings.push(NO_SHAPES_WARNING)
     return { format: 'svg', layers: result, warnings }
+}
+
+// Parses SVG text into drawing-mm layers. Throws ImportError when the text is not a readable SVG document.
+export function parseSvg(text: string, includeFills = false): ImportedDrawing {
+    const root = parseDocument(text)
+    const first = readTree(root, includeFills, FLATNESS_MM)
+    const b = geometryBounds(first.layers.flatMap((l) => l.geometry))
+    const size = b ? Math.max(b.w, b.h) : 0
+    if (!(size > 0 && size < FIT_SIZE)) return first
+    // A small drawing may be scaled up, so flatten it again, finer by the largest such scale.
+    try {
+        return readTree(root, includeFills, Math.max((FLATNESS_MM * size) / FIT_SIZE, FLATNESS_MM / MAX_REFINE))
+    } catch (e) {
+        // A file that opens at the plain tolerance must still open.
+        if (e instanceof ImportError && e.message === TOO_MANY_POINTS) return first
+        throw e
+    }
 }

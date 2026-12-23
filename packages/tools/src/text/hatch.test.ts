@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hatch } from './hatch'
+import { hatch, MAX_LINES, TOO_LARGE } from './hatch'
 
 const square = (x0: number, y0: number, s: number, clockwise = true): number[] =>
     clockwise
@@ -64,4 +64,19 @@ it('bounds work for extreme imported coordinates and spacing', () => {
     expect(() => hatch([square(0, 0, 1e12)], 0.3, 0)).toThrow('Hatch is too large')
     expect(hatch([square(0, 0, 10)], Infinity, 0)).toEqual([])
     expect(hatch([square(0, 0, 10)], 1, NaN)).toEqual([])
+})
+
+describe('hatch line limit of one call', () => {
+    // Straight vertical teeth: each row crosses every tooth, so it gives one line per tooth.
+    const comb = (teeth: number, height: number) =>
+        Array.from({ length: teeth }, (_, i) => [i, 0, i + 0.5, 0, i + 0.5, height, i, height, i, 0])
+
+    it('stops a shape that would give millions of lines', () => {
+        // 890 rows x 5,500 teeth, about 4.9 million lines, inside the default work limit
+        expect(() => hatch(comb(5500, 267), 0.3, 0)).toThrow(TOO_LARGE)
+    })
+
+    it('returns a result of exactly the allowed size', () => {
+        expect(hatch(comb(10_000, 100), 1, 0)).toHaveLength(MAX_LINES)
+    })
 })

@@ -47,6 +47,7 @@ function manualRunner() {
 }
 
 const NO_GEOMETRY = packGeometry([])
+const NO_PARAMS: Params = {}
 
 type Props = { tool: AnyTool; params: Params }
 
@@ -260,6 +261,7 @@ test('a tool without prepare runs line art directly with undefined data', () => 
         computing: false,
         error: null,
         messages: [],
+        retry: expect.any(Function),
     })
 })
 
@@ -547,4 +549,44 @@ test('the shown results of at most 16 tools are kept; the oldest goes first', as
     rerender({ tool: tools[0], params: { n: 2 } })
     expect(result.current.data).toBeUndefined()
     expect(result.current.computing).toBe(true)
+})
+
+/** A tool whose message says how the load behind `data` went. */
+const loading = defineTool({
+    id: 'loading',
+    name: 'Loading',
+    params: {},
+    prepare: () => null,
+    lineArt: () => [],
+    messages: (_p, data) => [data === 'ok' ? 'Credit' : { text: 'Network error: offline', tone: 'error', retry: true }],
+})
+
+test('retry prepares the same params again and replaces the error result', async () => {
+    const answers = ['error', 'ok']
+    let runs = 0
+    const runner = { run: async () => ({ data: answers[runs++], coarse: false }) }
+    const { result } = renderHook(() => useToolOutput(loading, NO_PARAMS, frame, runner))
+    await waitFor(() => expect(result.current.computing).toBe(false))
+    expect(result.current.messages).toEqual([{ text: 'Network error: offline', tone: 'error', retry: true }])
+
+    await act(async () => result.current.retry())
+    expect(runs).toBe(2)
+    expect(result.current.messages).toEqual(['Credit'])
+    expect(result.current.computing).toBe(false)
+})
+
+test('retry also asks again for a key whose prepare failed', async () => {
+    let runs = 0
+    const runner = {
+        run: async () => {
+            if (runs++ === 0) throw new Error('worker lost')
+            return { data: 'ok', coarse: false }
+        },
+    }
+    const { result } = renderHook(() => useToolOutput(loading, NO_PARAMS, frame, runner))
+    await waitFor(() => expect(result.current.error).toBe('worker lost'))
+
+    await act(async () => result.current.retry())
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages).toEqual(['Credit'])
 })

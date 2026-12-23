@@ -1,5 +1,5 @@
 import type { Geometry } from '@xpen/vector/geometry'
-import { hatch } from '../text/hatch'
+import { hatch, MAX_LINES, MAX_WORK, TOO_LARGE } from '../text/hatch'
 import { isMulti } from '../border'
 import type { ParamValue, ToolMessage } from '../define'
 import { defineNode } from '../graph/types'
@@ -143,6 +143,10 @@ export const importSheet = {
     },
 } as const
 
+// Import flattens small drawings up to 8 times finer (svg.ts), so its fills usually have at most 8 times the edges (an
+// S-shaped curve can get 16 times); a very detailed fill can block the page for seconds
+const HATCH_WORK = MAX_WORK * 8
+
 interface Data {
     drawing: ImportedDrawing | null
     error: string | null
@@ -196,19 +200,23 @@ export const importNode = defineNode({
         const angle = p.hatchAngle - (placement?.rotation ?? 0)
         const result: Geometry = []
         let offset = 0
+        let hatched = 0
         for (const layer of visibleLayers) {
             const geometry = placed.slice(offset, offset + layer.geometry.length)
             offset += layer.geometry.length
             if (!layer.fills) {
-                if (p.drawOutlines) result.push(...geometry)
+                if (p.drawOutlines) for (const g of geometry) result.push(g)
                 continue
             }
             for (const fill of layer.fills) {
                 const contours = geometry.slice(fill.start, fill.start + fill.count).map((g) => g.points)
-                const lines = hatch(contours, spacing, angle, fill.rule)
-                if (p.fillStyle === 'cross') lines.push(...hatch(contours, spacing, angle + 90, fill.rule))
+                const lines = hatch(contours, spacing, angle, fill.rule, HATCH_WORK)
+                if (p.fillStyle === 'cross')
+                    for (const l of hatch(contours, spacing, angle + 90, fill.rule, HATCH_WORK)) lines.push(l)
                 const pen = p.layerPens[layer.id] ?? layer.defaultPen
-                result.push(...lines.map((points) => ({ pen, points })))
+                for (const points of lines) result.push({ pen, points })
+                hatched += lines.length
+                if (hatched > MAX_LINES) throw new RangeError(TOO_LARGE)
             }
         }
         return result

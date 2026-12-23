@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
+    cityTool,
     defaultParams,
     defineTool,
     gridTool,
     importTool,
+    textTool,
     type ImageValue,
     type Mode,
     type ParamValue,
@@ -90,6 +92,17 @@ test('uploading a file reads it into name and text', async () => {
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith('file', { name: 'a.svg', text: '<svg/>' }))
 })
 
+test('a file above the size limit is not read', async () => {
+    const { container, onChange } = renderPanel(imp, defaultParams(imp.params), 'lineArt')
+    const file = new File(['<svg/>'], 'big.svg')
+    Object.defineProperty(file, 'size', { value: 10_000_001 })
+    const text = vi.spyOn(file, 'text')
+    await userEvent.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, file)
+    expect(await screen.findByText('big.svg is too large (more than 10 MB).')).toBeInTheDocument()
+    expect(text).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalled()
+})
+
 test('the current file name is shown', () => {
     renderPanel(imp, { ...defaultParams(imp.params), file: { name: 'drawing.svg', text: '<svg/>' } }, 'lineArt')
     expect(screen.getByText('drawing.svg')).toBeInTheDocument()
@@ -126,6 +139,75 @@ test('checklist with no options renders nothing', () => {
     expect(screen.queryByText('Layers')).toBeNull()
     // Only the shared Border toggle: no layer checkboxes.
     expect(screen.getAllByRole('checkbox')).toEqual([screen.getByRole('checkbox', { name: 'Draw Border' })])
+})
+
+const city = cityTool as AnyTool
+
+const renderCity = (values: Values = {}) =>
+    renderPanel(city, { ...defaultParams(city.params), ...values }, 'lineArt', {})
+
+test('city street classes: checked means drawn, clicking adds or removes the class', async () => {
+    const { onChange } = renderCity()
+    const shown = defaultParams(city.params).streetClasses as string[]
+    const motorway = screen.getByRole('checkbox', { name: 'Motorway' })
+    const rail = screen.getByRole('checkbox', { name: 'Rail' })
+    expect(motorway).toBeChecked()
+    expect(rail).not.toBeChecked()
+    await userEvent.click(rail)
+    expect(onChange).toHaveBeenLastCalledWith('streetClasses', [...shown, 'rail'])
+    await userEvent.click(motorway)
+    expect(onChange).toHaveBeenLastCalledWith(
+        'streetClasses',
+        shown.filter((c) => c !== 'motorway')
+    )
+})
+
+test('city address is sent on Enter, not per key', async () => {
+    const { onChange } = renderCity()
+    const field = screen.getByLabelText('Address')
+    await userEvent.type(field, 'Main Street 1')
+    expect(field).toHaveValue('Main Street 1')
+    expect(onChange).not.toHaveBeenCalled()
+    await userEvent.keyboard('{Enter}')
+    expect(onChange.mock.calls).toEqual([['address', 'Main Street 1']])
+})
+
+test('city address is sent when the field loses focus, and only when it differs', async () => {
+    const { onChange } = renderCity({ address: 'Old Town' })
+    const field = screen.getByLabelText('Address')
+    await userEvent.click(field)
+    await userEvent.tab()
+    expect(onChange).not.toHaveBeenCalled()
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Main Street 1')
+    await userEvent.tab()
+    expect(onChange.mock.calls).toEqual([['address', 'Main Street 1']])
+})
+
+test('city address shows a value changed from outside, such as by undo', async () => {
+    const onChange = vi.fn()
+    const panel = (address: string) => (
+        <ParamPanel
+            tool={city}
+            values={{ ...defaultParams(city.params), address }}
+            mode="lineArt"
+            data={undefined}
+            onChange={onChange}
+        />
+    )
+    const { rerender } = render(panel('Old Town'))
+    await userEvent.type(screen.getByLabelText('Address'), ' half')
+    rerender(panel('New Town'))
+    expect(screen.getByLabelText('Address')).toHaveValue('New Town')
+    await userEvent.tab()
+    expect(onChange).not.toHaveBeenCalled()
+})
+
+test('text heading still changes per key', async () => {
+    const text = textTool as AnyTool
+    const { onChange } = renderPanel(text, { ...defaultParams(text.params), heading: '' }, 'lineArt')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Heading' }), 'a')
+    expect(onChange.mock.calls).toEqual([['heading', 'a']])
 })
 
 test('pointerdown on a slider calls onEditStart', () => {

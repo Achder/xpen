@@ -25,6 +25,8 @@ export interface ToolOutput {
     computing: boolean
     error: string | null
     messages: ToolMessage[]
+    /** Prepares the current params again: drops their kept result or failure. */
+    retry: () => void
 }
 
 interface Entry {
@@ -133,7 +135,8 @@ export function useToolOutput(
                 ({ data, coarse, geometry, lineArtError }) => {
                     if (!alive.current) return
                     // Allows a re-run should this entry be evicted while the key is still current. After a failure the
-                    // marker stays, so a failed key is retried only after the key changes and comes back.
+                    // marker stays, so a failed key is retried only after the key changes and comes back
+                    // or on `retry()`.
                     if (requested.current === mark) requested.current = null
                     const entry: Entry = { seq: n, key, tool, data, params, size, coarse, geometry, lineArtError }
                     // A full-quality result replaces the key's draft.
@@ -157,7 +160,14 @@ export function useToolOutput(
         }
         const timer = setTimeout(start, REFINE_DELAY_MS)
         return () => clearTimeout(timer)
-    }, [key, hasFinal, hasDraft, tool, params, w, h, runner])
+    }, [key, hasFinal, hasDraft, failure, tool, params, w, h, runner])
+
+    // The data on screen stays in `shown` until the new result comes in.
+    const retry = () => {
+        requested.current = null
+        setEntries((prev) => prev.filter((e) => e.key !== key))
+        setFailure((f) => (f?.key === key ? null : f))
+    }
 
     // Stale data is drawn with the params that produced it (prepareDeps) and the current values of the rest.
     const staleParams = useMemo(() => {
@@ -230,5 +240,6 @@ export function useToolOutput(
         computing: key !== null && !final && failMessage === null,
         error: failMessage ?? lineArt.error ?? notes.error,
         messages: notes.messages,
+        retry,
     }
 }

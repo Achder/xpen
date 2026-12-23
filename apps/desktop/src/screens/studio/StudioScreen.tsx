@@ -90,6 +90,7 @@ function useOffsetCopy(
         finished: seed === undefined ? null : output.geometry,
         computing: output.computing,
         error: output.error,
+        retry: output.retry,
     }
 }
 
@@ -218,11 +219,13 @@ export function StudioScreen({
 
     const output = useToolOutput(tool, params, frame.rect, runner)
 
-    // A newly chosen import file starts with each layer on the pen nearest its color (once, when its data arrives).
+    // A newly chosen import file starts with all layers shown, each on the pen nearest its color (once, when its data
+    // arrives).
     const pens = usePens()
     const importNode = tool.structure.nodes.find((n) => n.type === 'import')
     const fileKey = importNode && tool.flatKey(importNode.id, 'file')
     const layerPensKey = importNode && tool.flatKey(importNode.id, 'layerPens')
+    const hiddenLayersKey = importNode && tool.flatKey(importNode.id, 'hiddenLayers')
     const handledFile = useRef<unknown>(fileKey ? params[fileKey] : null)
     const lastTool = useRef(templateId)
     const importFile = fileKey ? params[fileKey] : undefined
@@ -238,12 +241,13 @@ export function StudioScreen({
             handledFile.current = importFile ?? null
             return
         }
-        if (importFile === undefined || !layerPensKey) return
+        if (importFile === undefined || !layerPensKey || !hiddenLayersKey) return
         const next = layerPensForFile(handledFile.current, importFile, importDataFile, importLayers, pens)
         if (!next) return
         handledFile.current = next.handled
         useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
-    }, [templateId, layerPensKey, importFile, importDataFile, importLayers, pens])
+        useStudio.getState().setParam(templateId, hiddenLayersKey, [])
+    }, [templateId, layerPensKey, hiddenLayersKey, importFile, importDataFile, importLayers, pens])
 
     // The offset copies follow the params: the same nudges (seed) applied to the current values.
     const offsetCopies = useStudio((s) => s.offsetCopies[s.templateId]) ?? NO_COPIES
@@ -392,7 +396,20 @@ export function StudioScreen({
                                     {m}
                                 </p>
                             ) : (
-                                <ErrorNote key={i}>{m.text}</ErrorNote>
+                                <ErrorNote key={i}>
+                                    {m.text}
+                                    {m.retry && (
+                                        <div className="mt-1.5">
+                                            <Button
+                                                size="sm"
+                                                disabled={output.computing}
+                                                onClick={() => [output, ...copies].forEach((o) => o.retry())}
+                                            >
+                                                Try again
+                                            </Button>
+                                        </div>
+                                    )}
+                                </ErrorNote>
                             )
                         )}
                     </div>

@@ -7,6 +7,7 @@ import { valuesOf } from '../graph/values'
 import { defaultParams } from '../params'
 import { getTool, gridTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
+import { MAX_LINES, TOO_LARGE } from '../text/hatch'
 import { importNode } from './tool'
 
 type P = Parameters<NonNullable<typeof importNode.prepare>>[0]
@@ -279,5 +280,66 @@ describe('the Import node in graphs', () => {
         }
         const loaded = sanitizeGraph(JSON.parse(JSON.stringify(withoutFiles(used))))!
         expect(loaded.nodes.find((n) => n.type === 'import')!.params).toMatchObject({ fit: 'actual', file: null })
+    })
+})
+
+describe('importNode limits', () => {
+    const svgOf = (body: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 1000 1000">${body}</svg>`
+
+    it('draws a layer with more outlines than one call can take as arguments', async () => {
+        const squares = Array.from(
+            { length: 150_000 },
+            (_, i) => `M${(i % 750) * 2} ${Math.floor(i / 750) * 2}h1v1h-1z`
+        )
+        const file = { name: 'many.svg', text: svgOf(`<path fill="#000" d="${squares.join('')}"/>`) }
+        // A wide, low grid at angle 0 keeps this one fill inside the work limit of `hatch`.
+        const spacing = importNode.params.hatchSpacing.max
+        const r = await run({ file, fillStyle: 'hatch', hatchSpacing: spacing, hatchAngle: 0 })
+        expect(r.lineArt.length).toBeGreaterThanOrEqual(150_000)
+    }, 60_000)
+
+    // 100 mm tall and 0.1 mm wide: a hatch across the bars gives about 333 lines for each.
+    const bars = (count: number) => Array.from({ length: count }, (_, i) => `M${i * 2} 0h1v1000h-1z`).join('')
+    const barHatch = (count: number) => ({
+        file: { name: 'bars.svg', text: svgOf(`<path fill="#000" d="${bars(count)}"/>`) },
+        fit: 'actual',
+        hatchSpacing: 0.3,
+    })
+
+    it.each([
+        { pass: 'first', fillStyle: 'hatch', hatchAngle: 0 },
+        { pass: 'cross', fillStyle: 'cross', hatchAngle: 90 },
+    ])('takes a $pass hatch pass with more lines than one call can take as arguments', async (over) => {
+        const r = await run({ ...barHatch(500), ...over, drawOutlines: false })
+        expect(r.lineArt.length).toBeGreaterThanOrEqual(150_000)
+    })
+
+    it('does not count outlines toward the hatch limit', async () => {
+        const r = await run({ ...barHatch(2990), fillStyle: 'hatch', hatchAngle: 0 })
+        expect(r.lineArt.length).toBeGreaterThan(MAX_LINES)
+    })
+
+    it('rejects fills whose hatch lines pass the limit together', async () => {
+        const rects = '<rect width="1000" height="1000" fill="#000"/>'.repeat(3000)
+        const file = { name: 'stacked.svg', text: svgOf(rects) }
+        await expect(run({ file, fillStyle: 'cross', hatchSpacing: 0.3 })).rejects.toThrow(new RangeError(TOO_LARGE))
+    }, 60_000)
+})
+
+describe('hatch of a finely flattened drawing', () => {
+    it('hatches a traced compound path that the finer curves give more edges', async () => {
+        // 4000 curves: a grid of 32 x 32 round blobs, about 100 mm wide, as a tracing program writes them.
+        const blobs = Array.from({ length: 1000 }, (_, i) => {
+            const x = (i % 32) * 3
+            const y = Math.floor(i / 32) * 3
+            return `M${x + 4} ${y + 2}C${x + 4} ${y + 3.1} ${x + 3.1} ${y + 4} ${x + 2} ${y + 4}C${x + 0.9} ${y + 4} ${x} ${y + 3.1} ${x} ${y + 2}C${x} ${y + 0.9} ${x + 0.9} ${y} ${x + 2} ${y}C${x + 3.1} ${y} ${x + 4} ${y + 0.9} ${x + 4} ${y + 2}Z`
+        })
+        const file = {
+            name: 'traced.svg',
+            text: `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><path fill="#000" d="${blobs.join('')}"/></svg>`,
+        }
+        const r = await run({ file, fit: 'fit', fillStyle: 'hatch', hatchAngle: 45, drawOutlines: false })
+        expect(r.lineArt.length).toBeGreaterThan(500)
     })
 })
