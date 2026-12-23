@@ -8,7 +8,7 @@ import { resetServerStore, useServer } from '../../state/server'
 import { useSettings } from '../../state/settings'
 import { resetStudioStore, useStudio } from '../../state/studio'
 import { resetTemplatesStore } from '../../state/templates'
-import { FakeClient } from '../../test/fake-client'
+import { FakeClient, fakePlotter, fakeProfile, fakeStatus } from '../../test/fake-client'
 import { createPrepareRunner, type AnyTool } from './prepare-runner'
 import { StudioScreen } from './StudioScreen'
 
@@ -329,4 +329,64 @@ test('Try again also loads an offset copy that failed', async () => {
 
     await userEvent.click(await controls().findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(controls().queryByText('Offset copy: offline')).toBeNull())
+})
+
+/** An offset copy's runner whose first data the grid tool reports as a network error; later runs work. */
+function offlineOnce() {
+    const inline = createPrepareRunner(null)
+    const offline = new WeakSet<object>()
+    let failures = 1
+    vi.spyOn(gridTool, 'messages').mockImplementation((_p, data) =>
+        offline.has(data as object) ? [{ text: 'Network error: offline', tone: 'error', retry: true }] : []
+    )
+    return {
+        run: async (tool: AnyTool, params: Record<string, ParamValue>, size: Size) => {
+            const result = await inline.run(tool, params, size)
+            if (failures-- > 0) offline.add(result.data as object)
+            return result
+        },
+    }
+}
+/** No drafts, and no data shared between the original and the copies. */
+const inlineRunner = () => ({ run: createPrepareRunner(null).run })
+const unanswered = { run: () => new Promise<never>(() => {}) }
+
+test('shows the error message of a failed offset copy', async () => {
+    useStudio.getState().newOffsetCopy('grid', 0)
+    render(<StudioScreen runner={inlineRunner()} copyRunners={[offlineOnce(), inlineRunner(), inlineRunner()]} />)
+    expect(await controls().findByText('Offset copy: Network error: offline')).toBeInTheDocument()
+
+    await userEvent.click(controls().getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(controls().queryByText('Offset copy: Network error: offline')).toBeNull())
+})
+
+test('disables Try again while a copy computes', async () => {
+    useStudio.getState().newOffsetCopy('grid', 0)
+    useStudio.getState().newOffsetCopy('grid', 1)
+    render(<StudioScreen runner={inlineRunner()} copyRunners={[offlineOnce(), unanswered, inlineRunner()]} />)
+    expect(await controls().findByRole('button', { name: 'Try again' })).toBeDisabled()
+})
+
+test('blocks the plot while a copy has an error', async () => {
+    const client = new FakeClient()
+    // The copy is on a second pen: the plotter must be able to change pens.
+    const profile = fakeProfile()
+    client.profilesData = [{ ...profile, capabilities: { ...profile.capabilities, penSelect: true } }]
+    client.plottersData = [
+        fakePlotter({
+            calibrations: [{ paperMode: 'a4', matrix: [0, -40, 40, 0, -400, 8880], createdAt: '2026-01-01T00:00:00Z' }],
+        }),
+    ]
+    client.statusData = {
+        spl450: fakeStatus({ limits: { xmin: 0, ymin: 0, xmax: 11080, ymax: 7720 }, paperMode: 'a4' }),
+    }
+    await act(() => useServer.getState().connect(info, client))
+    useStudio.getState().newOffsetCopy('grid', 0)
+    render(<StudioScreen runner={inlineRunner()} copyRunners={[offlineOnce(), inlineRunner(), inlineRunner()]} />)
+    const plot = () => controls().getByRole('button', { name: 'Plot original + offset copy' })
+    expect(await controls().findByText('Fix the error above first')).toBeInTheDocument()
+    expect(plot()).toBeDisabled()
+
+    await userEvent.click(controls().getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(plot()).toBeEnabled())
 })
