@@ -66,14 +66,22 @@ it('bounds work for extreme imported coordinates and spacing', () => {
     expect(hatch([square(0, 0, 10)], 1, NaN)).toEqual([])
 })
 
+it('takes crossings and rows from the budget', () => {
+    // 10 rows, each across the two upright edges of the square
+    const budget = { left: 100 }
+    expect(hatch([square(0, 0, 10)], 1, 0, 'nonzero', budget)).toHaveLength(10)
+    expect(budget.left).toBe(100 - 20 - 10)
+    expect(() => hatch([square(0, 0, 10)], 1, 0, 'nonzero', { left: 29 })).toThrow(TOO_LARGE)
+})
+
 describe('hatch line limit of one call', () => {
     // Straight vertical teeth: each row crosses every tooth, so it gives one line per tooth.
     const comb = (teeth: number, height: number) =>
         Array.from({ length: teeth }, (_, i) => [i, 0, i + 0.5, 0, i + 0.5, height, i, height, i, 0])
 
     it('stops a shape that would give millions of lines', () => {
-        // 890 rows x 5,500 teeth, about 4.9 million lines, inside the default work limit
-        expect(() => hatch(comb(5500, 267), 0.3, 0)).toThrow(TOO_LARGE)
+        // 890 rows x 5,500 teeth, about 4.9 million lines, with a budget far above its 9.8 million crossings
+        expect(() => hatch(comb(5500, 267), 0.3, 0, 'nonzero', { left: 1e9 })).toThrow(TOO_LARGE)
     })
 
     it('returns a result of exactly the allowed size', () => {

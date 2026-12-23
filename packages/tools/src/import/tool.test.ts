@@ -293,7 +293,7 @@ describe('importNode limits', () => {
             (_, i) => `M${(i % 750) * 2} ${Math.floor(i / 750) * 2}h1v1h-1z`
         )
         const file = { name: 'many.svg', text: svgOf(`<path fill="#000" d="${squares.join('')}"/>`) }
-        // A wide, low grid at angle 0 keeps this one fill inside the work limit of `hatch`.
+        // A wide, low grid at angle 0 keeps this one fill inside the hatch budget.
         const spacing = importNode.params.hatchSpacing.max
         const r = await run({ file, fillStyle: 'hatch', hatchSpacing: spacing, hatchAngle: 0 })
         expect(r.lineArt.length).toBeGreaterThanOrEqual(150_000)
@@ -321,7 +321,8 @@ describe('importNode limits', () => {
     })
 
     it('rejects fills whose hatch lines pass the limit together', async () => {
-        const rects = '<rect width="1000" height="1000" fill="#000"/>'.repeat(3000)
+        // above MAX_LINES lines together, but inside the hatch budget, which gives the same message
+        const rects = '<rect width="1000" height="1000" fill="#000"/>'.repeat(700)
         const file = { name: 'stacked.svg', text: svgOf(rects) }
         await expect(run({ file, fillStyle: 'cross', hatchSpacing: 0.3 })).rejects.toThrow(new RangeError(TOO_LARGE))
     }, 60_000)
@@ -342,4 +343,66 @@ describe('hatch of a finely flattened drawing', () => {
         const r = await run({ file, fit: 'fit', fillStyle: 'hatch', hatchAngle: 45, drawOutlines: false })
         expect(r.lineArt.length).toBeGreaterThan(500)
     })
+})
+
+describe('the hatch budget of one run', () => {
+    // The budget of `lineArt` in crossings + rows, as the tool declares it.
+    const budget = 4_000_000
+
+    // One filled path for each entry of `paths`, on a sheet of 1000 x 1000 units.
+    const fills = (...paths: string[]) => ({
+        name: 'budget.svg',
+        text: `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 1000 1000">${paths.map((d) => `<path fill="#000" d="${d}"/>`).join('')}</svg>`,
+    })
+    // Squares on top of each other: each row crosses the two upright edges of every one. Fitted, their side is
+    // 180 mm, which is 225 rows at a spacing of 0.8 mm.
+    const stack = (count: number) => 'M0 0h1000v1000h-1000z'.repeat(count)
+    const hatched = (file: { name: string; text: string }, over: Record<string, unknown> = {}) =>
+        run({ file, fillStyle: 'hatch', hatchSpacing: 0.8, hatchAngle: 0, drawOutlines: false, ...over })
+    const tooLarge = new RangeError(TOO_LARGE)
+
+    it('hatches a large traced path', async () => {
+        // 20,000 round blobs of 4 curves each, 100 across and 200 down.
+        const blobs = Array.from({ length: 20_000 }, (_, i) => {
+            const x = (i % 100) * 5
+            const y = Math.floor(i / 100) * 5
+            return `M${x + 4} ${y + 2}C${x + 4} ${y + 3.1} ${x + 3.1} ${y + 4} ${x + 2} ${y + 4}C${x + 0.9} ${y + 4} ${x} ${y + 3.1} ${x} ${y + 2}C${x} ${y + 0.9} ${x + 0.9} ${y} ${x + 2} ${y}C${x + 3.1} ${y} ${x + 4} ${y + 0.9} ${x + 4} ${y + 2}Z`
+        })
+        const r = await hatched(fills(blobs.join('')), { hatchSpacing: 0.3, hatchAngle: 45 })
+        expect(r.lineArt.length).toBeGreaterThan(20_000)
+    }, 60_000)
+
+    it('refuses a fill of thousands of stacked shapes', async () => {
+        // 37,500 bars of the full height, each 0.02 units beside the last: 265 rows cross all of them.
+        const bars = Array.from({ length: 37_500 }, (_, i) => `M${i / 50} 0h100v1000h-100z`).join('')
+        await expect(hatched(fills(bars))).rejects.toThrow(tooLarge)
+    }, 60_000)
+
+    it('counts all fills of a run together', async () => {
+        // Each fill: 2,000 squares x 2 edges x 225 rows = 900,000 crossings. Five pass the budget.
+        const one = stack(2000)
+        expect((await hatched(fills(one))).lineArt).toHaveLength(225)
+        await expect(hatched(fills(one, one, one, one, one))).rejects.toThrow(tooLarge)
+    }, 60_000)
+
+    it('counts rows as well as crossings', async () => {
+        // Two squares of 1 mm at the top and the bottom of the frame: 890 rows at 0.3 mm, few of them crossed.
+        // 5,000 such fills have 4,450,000 rows.
+        const pair = 'M0 0h1v1h-1zM0 266h1v1h-1z'
+        const file = (count: number) => ({
+            name: 'rows.svg',
+            text: `<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="267mm" viewBox="0 0 180 267">${`<path fill="#000" d="${pair}"/>`.repeat(count)}</svg>`,
+        })
+        const one = await hatched(file(1), { hatchSpacing: 0.3 })
+        // a line of one square takes two crossings, so the crossings alone are far inside the budget
+        expect(one.lineArt.length * 2 * 5000).toBeLessThan(budget)
+        await expect(hatched(file(5000), { hatchSpacing: 0.3 })).rejects.toThrow(tooLarge)
+    }, 60_000)
+
+    it('shares the budget between the two cross passes', async () => {
+        // 6,000 squares x 2 edges x 225 rows = 2,700,000 crossings in each direction.
+        const file = fills(stack(6000))
+        expect((await hatched(file)).lineArt).toHaveLength(225)
+        await expect(hatched(file, { fillStyle: 'cross' })).rejects.toThrow(tooLarge)
+    }, 60_000)
 })

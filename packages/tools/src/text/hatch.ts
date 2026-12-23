@@ -2,10 +2,14 @@ export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing siz
 /** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
 export const MAX_LINES = 1_000_000
 /**
- * The most work for one shape: rows × edge numbers, the scan of edges per row. It does not count the crossings that each
- * row sorts, so a fill of many overlapping shapes can take seconds below the limit.
+ * Used only without a budget (Text and the Hatch node): the most work for one shape, rows × edge numbers. It does not
+ * count the crossings that each row sorts, so a fill of many overlapping shapes can take seconds below the limit.
  */
-export const MAX_WORK = 40_000_000
+const MAX_WORK = 40_000_000
+/** Work left for the hatches of one run: crossings + rows. `hatch` takes its work from it and refuses below zero. */
+export interface HatchBudget {
+    left: number
+}
 
 /**
  * Parallel hatch lines inside closed contours (nonzero or evenodd rule), `spacing` mm apart at `angleDeg` (0 = horizontal,
@@ -17,7 +21,7 @@ export function hatch(
     spacing: number,
     angleDeg: number,
     rule: 'nonzero' | 'evenodd' = 'nonzero',
-    maxWork = MAX_WORK
+    budget?: HatchBudget
 ): number[][] {
     if (!(spacing > 0) || !Number.isFinite(spacing) || !Number.isFinite(angleDeg)) return []
     const rad = (angleDeg * Math.PI) / 180
@@ -44,7 +48,7 @@ export function hatch(
     // Bound work for untrusted imported coordinates and very small spacing.
     if (
         (vMax - vMin) / spacing > 100_000 ||
-        ((vMax - vMin) / spacing) * edges.length > maxWork ||
+        (!budget && ((vMax - vMin) / spacing) * edges.length > MAX_WORK) ||
         Math.max(Math.abs(vMin), Math.abs(vMax)) * Number.EPSILON >= spacing
     )
         throw new RangeError(TOO_LARGE)
@@ -52,12 +56,16 @@ export function hatch(
     const rows: number[] = []
     for (let v = (Math.floor(vMin / spacing) + 0.5) * spacing; v < vMax; v += spacing) rows.push(v)
     if (rows.length === 0) return []
-    /** The first row at or after `x`; the loops correct the rounding of the estimate. */
+    /** The index of the first row at or after `x`; `rows.length` when there is none. */
     const first = (x: number): number => {
-        let r = Math.min(rows.length, Math.max(0, Math.ceil((x - rows[0]) / spacing)))
-        while (r > 0 && rows[r - 1] >= x) r--
-        while (r < rows.length && rows[r] < x) r++
-        return r
+        let low = 0
+        let high = rows.length
+        while (low < high) {
+            const mid = (low + high) >> 1
+            if (rows[mid] < x) low = mid + 1
+            else high = mid
+        }
+        return low
     }
 
     // The rows [from, to) that each edge crosses: half-open, so a row through a shared vertex counts it once.
@@ -68,6 +76,11 @@ export function hatch(
         const to = first(Math.max(edges[e + 1], edges[e + 3]))
         ranges.push(from, to)
         crossings += to - from
+    }
+    // before the arrays of the crossings and their sorts, which take the memory and most of the time
+    if (budget) {
+        budget.left -= crossings + rows.length
+        if (budget.left < 0) throw new RangeError(TOO_LARGE)
     }
 
     // The crossings of row r are at starts[r] up to, not including, starts[r + 1], in edge order.

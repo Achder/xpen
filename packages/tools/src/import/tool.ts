@@ -1,5 +1,5 @@
 import type { Geometry } from '@xpen/vector/geometry'
-import { hatch, MAX_LINES, MAX_WORK, TOO_LARGE } from '../text/hatch'
+import { hatch, MAX_LINES, TOO_LARGE } from '../text/hatch'
 import { isMulti } from '../border'
 import type { ParamValue, ToolMessage } from '../define'
 import { defineNode } from '../graph/types'
@@ -143,9 +143,9 @@ export const importSheet = {
     },
 } as const
 
-// Import flattens small drawings up to 8 times finer (svg.ts), so its fills usually have at most 8 times the edges (an
-// S-shaped curve can get 16 times); a very detailed fill can block the page for seconds
-const HATCH_WORK = MAX_WORK * 8
+// Crossings + rows of all hatches of one run (all fills, both cross passes): about 2 s at the limit on a fast machine.
+// A line takes two crossings, so MAX_LINES lines need half of it.
+const HATCH_BUDGET = 4_000_000
 
 interface Data {
     drawing: ImportedDrawing | null
@@ -201,6 +201,7 @@ export const importNode = defineNode({
         const result: Geometry = []
         let offset = 0
         let hatched = 0
+        const budget = { left: HATCH_BUDGET }
         for (const layer of visibleLayers) {
             const geometry = placed.slice(offset, offset + layer.geometry.length)
             offset += layer.geometry.length
@@ -210,9 +211,9 @@ export const importNode = defineNode({
             }
             for (const fill of layer.fills) {
                 const contours = geometry.slice(fill.start, fill.start + fill.count).map((g) => g.points)
-                const lines = hatch(contours, spacing, angle, fill.rule, HATCH_WORK)
+                const lines = hatch(contours, spacing, angle, fill.rule, budget)
                 if (p.fillStyle === 'cross')
-                    for (const l of hatch(contours, spacing, angle + 90, fill.rule, HATCH_WORK)) lines.push(l)
+                    for (const l of hatch(contours, spacing, angle + 90, fill.rule, budget)) lines.push(l)
                 const pen = p.layerPens[layer.id] ?? layer.defaultPen
                 for (const points of lines) result.push({ pen, points })
                 hatched += lines.length
