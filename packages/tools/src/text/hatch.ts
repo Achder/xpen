@@ -41,9 +41,6 @@ export function hatch(
     }
     if (edges.length === 0) return []
 
-    const out: number[][] = []
-    const hits: { u: number; w: number }[] = []
-    let row = 0
     // Bound work for untrusted imported coordinates and very small spacing.
     if (
         (vMax - vMin) / spacing > 100_000 ||
@@ -52,15 +49,50 @@ export function hatch(
     )
         throw new RangeError(TOO_LARGE)
     // half a step off the grid, so rows rarely pass exactly through a vertex
-    for (let v = (Math.floor(vMin / spacing) + 0.5) * spacing; v < vMax; v += spacing, row++) {
-        hits.length = 0
-        for (let e = 0; e < edges.length; e += 4) {
-            const [u0, v0, u1, v1] = [edges[e], edges[e + 1], edges[e + 2], edges[e + 3]]
-            // half-open, so a row through a shared vertex counts it once
-            if (v0 < v1 ? v >= v0 && v < v1 : v >= v1 && v < v0) {
-                hits.push({ u: u0 + ((v - v0) / (v1 - v0)) * (u1 - u0), w: v1 > v0 ? 1 : -1 })
-            }
+    const rows: number[] = []
+    for (let v = (Math.floor(vMin / spacing) + 0.5) * spacing; v < vMax; v += spacing) rows.push(v)
+    if (rows.length === 0) return []
+    /** The first row at or after `x`; the loops correct the rounding of the estimate. */
+    const first = (x: number): number => {
+        let r = Math.min(rows.length, Math.max(0, Math.ceil((x - rows[0]) / spacing)))
+        while (r > 0 && rows[r - 1] >= x) r--
+        while (r < rows.length && rows[r] < x) r++
+        return r
+    }
+
+    // The rows [from, to) that each edge crosses: half-open, so a row through a shared vertex counts it once.
+    const ranges: number[] = []
+    let crossings = 0
+    for (let e = 0; e < edges.length; e += 4) {
+        const from = first(Math.min(edges[e + 1], edges[e + 3]))
+        const to = first(Math.max(edges[e + 1], edges[e + 3]))
+        ranges.push(from, to)
+        crossings += to - from
+    }
+
+    // The crossings of row r are at starts[r] up to, not including, starts[r + 1], in edge order.
+    const starts = new Uint32Array(rows.length + 1)
+    for (let i = 0; i < ranges.length; i += 2) for (let r = ranges[i]; r < ranges[i + 1]; r++) starts[r + 1]++
+    for (let r = 0; r < rows.length; r++) starts[r + 1] += starts[r]
+    const next = starts.slice()
+    const us = new Float64Array(crossings)
+    const ws = new Int8Array(crossings)
+    for (let e = 0; e < edges.length; e += 4) {
+        const [u0, v0, u1, v1] = [edges[e], edges[e + 1], edges[e + 2], edges[e + 3]]
+        for (let r = ranges[e / 2]; r < ranges[e / 2 + 1]; r++) {
+            const at = next[r]++
+            us[at] = u0 + ((rows[r] - v0) / (v1 - v0)) * (u1 - u0)
+            ws[at] = v1 > v0 ? 1 : -1
         }
+    }
+
+    const out: number[][] = []
+    const hits: { u: number; w: number }[] = []
+    for (let row = 0; row < rows.length; row++) {
+        const v = rows[row]
+        hits.length = 0
+        for (let i = starts[row]; i < starts[row + 1]; i++) hits.push({ u: us[i], w: ws[i] })
+        // stable: crossings at the same u stay in edge order
         hits.sort((a, b) => a.u - b.u)
         const spans: number[][] = []
         let winding = 0
