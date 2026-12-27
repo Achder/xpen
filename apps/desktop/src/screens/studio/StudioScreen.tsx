@@ -36,7 +36,7 @@ import { findTemplate, useTemplates } from '../../state/templates'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
-import { layerPensForFile } from './match-pens'
+import { layerPensForFile, samePenMap } from './match-pens'
 import { OffsetCopyPanel } from './OffsetCopyPanel'
 import { SplitHandle } from './nodes/SplitHandle'
 import { ParamPanel } from './ParamPanel'
@@ -246,8 +246,12 @@ export function StudioScreen({
         const next = layerPensForFile(handledFile.current, importFile, importDataFile, importLayers, pens)
         if (!next) return
         handledFile.current = next.handled
-        useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
-        useStudio.getState().setParam(templateId, hiddenLayersKey, [])
+        // A value that stays the same is not set again: a new object or array would make line art run a second time.
+        const now = currentParams(useStudio.getState())
+        if (!samePenMap(now[layerPensKey], next.layerPens))
+            useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
+        const hidden = now[hiddenLayersKey]
+        if (!Array.isArray(hidden) || hidden.length > 0) useStudio.getState().setParam(templateId, hiddenLayersKey, [])
     }, [templateId, layerPensKey, hiddenLayersKey, importFile, importDataFile, importLayers, pens])
 
     // The offset copies follow the params: the same nudges (seed) applied to the current values.

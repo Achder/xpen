@@ -119,6 +119,22 @@ test('a hidden layer stays hidden until a new import file is opened', async () =
     await waitFor(() => expect(values().hiddenLayers).toEqual([]))
 })
 
+test('a new import file that changes no layer pen and hides no layer keeps both values', async () => {
+    // A named stroke color matches no pen: the layer pens stay empty.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="teal"/></svg>`
+    useStudio.getState().setTemplate('import')
+    render(<StudioScreen />)
+    const values = () => valuesOf(useStudio.getState().graphs.import)
+    const before = values()
+
+    act(() => useStudio.getState().setParam('import', 'file', { name: 'a.svg', text: svg }))
+    await screen.findByRole('checkbox', { name: /\(1\)$/ })
+    await act(async () => {})
+    // The same objects: a new object or array would make line art run a second time.
+    expect(values().layerPens).toBe(before.layerPens)
+    expect(values().hiddenLayers).toBe(before.hiddenLayers)
+})
+
 test('switching to Import keeps the layer pens of a file already chosen', async () => {
     const text =
         '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><line x1="0" y1="0" x2="5" y2="5" stroke="#ff0000"/></svg>'

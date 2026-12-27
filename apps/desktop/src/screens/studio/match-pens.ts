@@ -82,3 +82,10 @@ export function layerPensForFile(
     if (dataFile !== file || !layers) return null
     return { handled: file, layerPens: matchLayerPens(layers, pens) }
 }
+
+/** Whether the stored pen map `a` holds the same pens as `b`. */
+export function samePenMap(a: unknown, b: Record<string, number>): boolean {
+    if (typeof a !== 'object' || a === null) return false
+    const ids = Object.keys(b)
+    return Object.keys(a).length === ids.length && ids.every((id) => (a as Record<string, unknown>)[id] === b[id])
+}
