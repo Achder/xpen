@@ -360,6 +360,35 @@ test('shows the error message of a failed offset copy', async () => {
     await waitFor(() => expect(controls().queryByText('Offset copy: Network error: offline')).toBeNull())
 })
 
+test('hides the last error of a copy while it computes', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let runs = 0
+    // Every data of the copy reports the error; the second prepare waits for `release`.
+    const offline = new WeakSet<object>()
+    vi.spyOn(gridTool, 'messages').mockImplementation((_p, data) =>
+        offline.has(data as object) ? [{ text: 'Network error: offline', tone: 'error', retry: true }] : []
+    )
+    const inline = createPrepareRunner(null)
+    const copy = {
+        run: async (tool: AnyTool, params: Record<string, ParamValue>, size: Size) => {
+            if (runs++ > 0) await held
+            const result = await inline.run(tool, params, size)
+            offline.add(result.data as object)
+            return result
+        },
+    }
+    useStudio.getState().newOffsetCopy('grid', 0)
+    render(<StudioScreen runner={inlineRunner()} copyRunners={[copy, inlineRunner(), inlineRunner()]} />)
+    expect(await controls().findByText('Offset copy: Network error: offline')).toBeInTheDocument()
+
+    await userEvent.click(controls().getByRole('button', { name: 'Try again' }))
+    expect(controls().queryByText('Offset copy: Network error: offline')).toBeNull()
+
+    await act(async () => release())
+    expect(await controls().findByText('Offset copy: Network error: offline')).toBeInTheDocument()
+})
+
 test('disables Try again while a copy computes', async () => {
     useStudio.getState().newOffsetCopy('grid', 0)
     useStudio.getState().newOffsetCopy('grid', 1)

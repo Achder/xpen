@@ -2,8 +2,8 @@ export const TOO_LARGE = 'Hatch is too large or detailed. Reduce the drawing siz
 /** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
 export const MAX_LINES = 1_000_000
 /**
- * Used only without a budget (Text and the Hatch node): the most work for one shape, rows × edge numbers. It does not
- * count the crossings that each row sorts, so a fill of many overlapping shapes can take seconds below the limit.
+ * Used only without a budget (Text and the Hatch node): the limit of rows × edge numbers for one shape. That is not the
+ * cost of a scan, only an upper bound of its crossings: an edge has four numbers, so at most 10,000,000.
  */
 const MAX_WORK = 40_000_000
 /** Work left for the hatches of one run: crossings + rows. `hatch` takes its work from it and refuses below zero. */

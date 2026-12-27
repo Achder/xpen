@@ -290,8 +290,10 @@ export function StudioScreen({
             ),
         [copy1.finished, copy2.finished, copy3.finished, copyMaps]
     )
-    // A copy's thrown error and its error messages; its hints (plain strings) repeat the original's.
-    const copyProblems = copies.flatMap(({ error, messages }, i): { text: string; retry?: true }[] => {
+    // A copy's thrown error and its error messages; its hints (plain strings) repeat the original's. A copy that
+    // computes has none: what it still holds is from its last run.
+    const copyProblems = copies.flatMap(({ computing, error, messages }, i): { text: string; retry?: true }[] => {
+        if (computing) return []
         const label = offsetCopies.length > 1 ? `Offset copy ${i + 1}` : 'Offset copy'
         return [...(error ? [{ text: error }] : []), ...messages.filter((m) => typeof m !== 'string')].map((m) => ({
             ...m,
@@ -300,7 +302,7 @@ export function StudioScreen({
     })
     const copyComputing = copies.some((c) => c.computing)
     // One "Try again" (it retries the original and the copies), in the first note that asks for it.
-    const retryNote = [...copyProblems, ...output.messages].find((m) => typeof m !== 'string' && m.retry)
+    const retryNote = [...output.messages, ...copyProblems].find((m) => typeof m !== 'string' && m.retry)
     const retryButton = (
         <div className="mt-1.5">
             <Button
@@ -406,12 +408,6 @@ export function StudioScreen({
                 {(output.error || copyProblems.length > 0 || output.messages.length > 0) && (
                     <div className="flex flex-col gap-1.5">
                         {output.error && <ErrorNote>{output.error}</ErrorNote>}
-                        {copyProblems.map((p, i) => (
-                            <ErrorNote key={i}>
-                                {p.text}
-                                {p === retryNote && retryButton}
-                            </ErrorNote>
-                        ))}
                         {output.messages.map((m, i) =>
                             typeof m === 'string' ? (
                                 <p key={i} className="text-sm text-muted">
@@ -424,6 +420,12 @@ export function StudioScreen({
                                 </ErrorNote>
                             )
                         )}
+                        {copyProblems.map((p, i) => (
+                            <ErrorNote key={i}>
+                                {p.text}
+                                {p === retryNote && retryButton}
+                            </ErrorNote>
+                        ))}
                     </div>
                 )}
                 <PresetMenu key={templateId} templateId={templateId} graph={graph} />

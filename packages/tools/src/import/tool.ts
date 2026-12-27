@@ -144,7 +144,8 @@ export const importSheet = {
 } as const
 
 // Crossings + rows of all hatches of one run (all fills, both cross passes): about 2 s at the limit on a fast machine.
-// A line takes two crossings, so MAX_LINES lines need half of it.
+// A line takes two crossings and its share of a row, so MAX_LINES lines need between half and three quarters of the
+// budget.
 const HATCH_BUDGET = 4_000_000
 
 interface Data {
