@@ -38,6 +38,11 @@ export interface Places {
      * `sizeX` and `sizeY` 1: Bumps moves by `2 * shift * size` in the ball, which is 2 wide.
      */
     ball?: { x: Float64Array; y: Float64Array; z: Float64Array }
+    /**
+     * All these places lie on one line of a source with several signals: the lane of the signal, and what the line adds
+     * to the seed. A node that makes new places gives none.
+     */
+    strand?: { lane: number; seed: number }
 }
 /** How far a cloth slides sideways at each place, in mm: all 0 when `sample` gets it. */
 export interface Side {

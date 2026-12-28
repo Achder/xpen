@@ -9,6 +9,7 @@ import { ballSlicesNode, orbColoursNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
 import { bumpsNode } from '../nodes/bumps'
 import { connectRowsNode } from '../nodes/connect-rows'
+import { driftNode } from '../nodes/drift'
 import { fillBelowNode } from '../nodes/fill-below'
 import { bendNode, foldsNode, ripplesNode } from '../nodes/folds'
 import { hatchNode } from '../nodes/hatch'
@@ -79,6 +80,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         hillsNode,
         foldsNode,
         bumpsNode,
+        driftNode,
         waveNode,
         gradientNode,
         octavesNode,
