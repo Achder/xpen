@@ -96,8 +96,8 @@ export function freeSpot(
     type: string,
     at: { x: number; y: number }
 ): { x: number; y: number } {
-    const { inputs = [], output = null } = getNodeType(type) ?? {}
-    const box = { ...at, inputs, outputs: output === null ? [] : [output] }
+    const { inputs = [], sockets = [], output = null } = getNodeType(type) ?? {}
+    const box = { ...at, inputs: [...inputs, ...sockets], outputs: output === null ? [] : [output] }
     return { x: at.x, y: at.y + roomBelow([box], items) }
 }
 

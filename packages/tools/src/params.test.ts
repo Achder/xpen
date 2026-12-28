@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from 'vitest'
-import { defineTool, modesOf, type ParamSchema, type ParamSpec } from './define'
-import { defaultParams, prepareKey, sanitizeParams, visibleParams } from './params'
+import { defineTool, modesOf, type NumberSpec, type ParamSchema, type ParamSpec } from './define'
+import { defaultParams, prepareKey, sanitizeParams, sliderRange, visibleParams } from './params'
 import { tools } from './registry'
 
 const schema = {
@@ -265,5 +265,23 @@ describe('sanitize pen kinds', () => {
     it('penMap keeps valid slots only', () => {
         expect(sanitizeParams(pens, { m: { a: 3, b: 0, c: 'x' } }).m).toEqual({ a: 3 })
         for (const raw of [null, 5, 'x', [1]]) expect(sanitizeParams(pens, { m: raw }).m).toEqual({})
+    })
+})
+
+describe('sliderRange', () => {
+    it('Review Focus 5: slider ends', () => {
+        const ends = (slider?: NumberSpec['slider'], values = {}) =>
+            sliderRange({ kind: 'number', label: 'N', min: -10, max: 10, step: 1, default: 0, slider }, values)
+        const own = { min: -10, max: 10 }
+        expect(ends()).toEqual(own)
+        expect(ends({ min: 0, max: 3 })).toEqual({ min: 0, max: 3 })
+        const keys = { min: 'lo', max: 'hi' }
+        expect(ends(keys, { lo: 1, hi: 4 })).toEqual({ min: 1, max: 4 })
+        expect(ends({ min: 0, max: 'hi' }, { hi: 4 })).toEqual({ min: 0, max: 4 })
+        expect(ends(keys, { lo: 4, hi: 1 })).toEqual({ min: 1, max: 4 })
+        expect(ends(keys, { lo: 2, hi: 2 })).toEqual(own)
+        expect(ends(keys, { lo: -50, hi: 5 })).toEqual({ min: -10, max: 5 })
+        // both on one side of the range: nothing is left between them
+        expect(ends(keys, { lo: 20, hi: 50 })).toEqual(own)
     })
 })

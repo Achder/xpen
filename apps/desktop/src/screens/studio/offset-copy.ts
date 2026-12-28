@@ -1,6 +1,6 @@
 // The offset copy: the same artwork with some line-art params nudged at random, plotted before the original (often
 // with another pen color) on the same sheet.
-import { sanitizeParams, visibleParams, type ParamValue, type Point } from '@xpen/tools'
+import { sanitizeParams, sliderRange, visibleParams, type ParamValue, type Point } from '@xpen/tools'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { AnyTool } from './prepare-runner'
 
@@ -8,7 +8,7 @@ import type { AnyTool } from './prepare-runner'
 const CHANCE = 0.6
 /** The offset strength (%) the amounts below are for; the strength slider scales them. */
 export const DEFAULT_STRENGTH = 25
-/** How far a number moves at most at the default strength: this part of its value, or of its (usual) range when larger. */
+/** How far a number moves at most at the default strength: this part of its value, or of its slider when larger. */
 const OF_VALUE = 0.08
 const OF_RANGE = 0.03
 /** How far a point moves at most at the default strength, in frame fractions. */
@@ -26,7 +26,7 @@ function random(seed: number): () => number {
     }
 }
 
-/** The params the copy may change: visible number and point params that line art reads, except the params fixed in copies (Position: the copy stays where the original is). */
+/** The params the copy may change: visible number and point params that line art reads, except the ones fixed in copies (Position: the copy stays where the original is; see `fixedInCopies` of a compiled tool). */
 function nudgeable(tool: AnyTool, params: Record<string, ParamValue>): string[] {
     return visibleParams(tool.params, params, 'lineArt').filter((k) => {
         if (tool.fixedInCopies?.has(k)) return false
@@ -54,6 +54,8 @@ export function offsetParams(
     const next = random(seed)
     const k = Math.max(0, strength) / DEFAULT_STRENGTH
     const out = { ...params }
+    // a slider end can be wired
+    const resolved = tool.resolve?.(params) ?? params
     for (const key of nudgeable(tool, params)) {
         // Both draws always happen, so one param's kind does not change the others' values.
         const pick = next()
@@ -63,8 +65,8 @@ export function offsetParams(
         const spec = tool.params[key]
         if (spec.kind === 'number') {
             const v = params[key] as number
-            const range = spec.usualRange ?? spec.max - spec.min
-            const amp = k * Math.max(Math.abs(v) * OF_VALUE, range * OF_RANGE, spec.step)
+            const { min, max } = sliderRange(spec, resolved)
+            const amp = k * Math.max(Math.abs(v) * OF_VALUE, (max - min) * OF_RANGE, spec.step)
             out[key] = sanitizeParams({ [key]: spec }, { [key]: v + a * amp })[key]
         } else {
             const p = params[key] as Point

@@ -67,6 +67,23 @@ test('a socket with a crossing wire cannot be hidden', async () => {
     expect(group('core-group').inputs).toEqual([])
 })
 
+test('the socket of a number param shows on the group; with a wire from outside it stays', async () => {
+    const s = useStudio.getState()
+    s.showSocket('grid', 'core-points', 'columns', true)
+    render(<Sockets open="core-group" item="core-points" />)
+    const columns = () => screen.getByRole('checkbox', { name: /^Columns/ })
+    expect(columns()).not.toBeChecked()
+    await userEvent.click(columns())
+    expect(columns()).toBeChecked()
+    expect(group('core-group').inputs).toEqual([{ node: 'core-points', input: 'columns' }])
+    act(() => {
+        s.addNode('grid', 'number', { x: 0, y: 0 })
+        s.connect('grid', { from: 'n1', to: 'core-points', input: 'columns' })
+    })
+    expect(columns()).toBeChecked()
+    expect(columns()).toBeDisabled()
+})
+
 test('a socket that the inner group hides now can still be taken from the open one', async () => {
     const s = useStudio.getState()
     s.groupItems('grid', ['core-noise', 'core-octaves'])

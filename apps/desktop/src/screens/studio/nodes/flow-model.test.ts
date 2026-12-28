@@ -235,4 +235,7 @@ test('freeSpot moves a new node below what it would cover, by the heights of bot
     // Displace Points is as high itself
     expect(freeSpot([box(80, 1)], 'noise', { x: 0, y: 0 }).y).toBe(0)
     expect(freeSpot([box(80, 1)], 'displace-points', { x: 0, y: 0 }).y).toBeGreaterThanOrEqual(112)
+    // Math shows the sockets of two params
+    expect(freeSpot([box(60, 1)], 'noise', { x: 0, y: 0 }).y).toBe(0)
+    expect(freeSpot([box(60, 1)], 'math', { x: 0, y: 0 }).y).toBeGreaterThanOrEqual(92)
 })

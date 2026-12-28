@@ -1,12 +1,16 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
+    addNode,
     cityTool,
+    connect,
     defaultParams,
     defineTool,
+    getTemplate,
     gridTool,
     importTool,
     textTool,
+    toolOf,
     type ImageValue,
     type Mode,
     type ParamValue,
@@ -562,4 +566,107 @@ test('resetLabel names the reset button', () => {
         />
     )
     expect(screen.getByRole('button', { name: 'Reset to template' })).toBeInTheDocument()
+})
+
+test('a wired param shows its value and source and no control', () => {
+    const wire = { from: 'n1', to: 'core-points', input: 'columns' }
+    const tool = toolOf(connect(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }), wire))
+    const columns = tool.flatKey('core-points', 'columns')
+    const { label } = tool.params[columns]
+    render(
+        <ParamPanel
+            tool={tool}
+            schema={{ [columns]: tool.params[columns] }}
+            values={{ ...defaultParams(tool.params), [tool.flatKey('n1', 'value')]: 41.6 }}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+            sockets={{ source: (key) => (key === columns ? 'Speed' : undefined), shown: () => true, toggle: vi.fn() }}
+        />
+    )
+    const row = screen.getByText(label).closest('[data-key]')!
+    expect(row).toHaveTextContent('42')
+    expect(row).toHaveTextContent('from Speed')
+    expect(within(row as HTMLElement).queryByRole('slider')).toBeNull()
+    expect(within(row as HTMLElement).queryByRole('button')).toBeNull()
+})
+
+test('a pair with a wired half gives a row and a control, each with its own help', async () => {
+    const values = defaultParams(pinTool.params)
+    const sockets = {
+        source: (key: string) => (key === 'y' ? 'Speed' : undefined),
+        shown: () => false,
+        toggle: vi.fn(),
+    }
+    const tool = {
+        ...pinTool,
+        params: {
+            ...pinTool.params,
+            x: { ...pinTool.params.x, hint: 'Turns it.' },
+            y: { ...pinTool.params.y, hint: 'Tilts it.' },
+        },
+    } as AnyTool
+    render(
+        <ParamPanel tool={tool} values={values} mode="lineArt" data={undefined} onChange={vi.fn()} sockets={sockets} />
+    )
+    await userEvent.hover(screen.getByRole('slider', { name: 'Pad X' }))
+    expect(screen.getByText('Turns it.')).toBeInTheDocument()
+    expect(screen.queryByText(/Tilts it/)).toBeNull()
+    await userEvent.hover(screen.getByText('from Speed'))
+    expect(screen.getByText('Tilts it.')).toBeInTheDocument()
+})
+
+test('a connect button shows and hides the socket of a number; a wire keeps it shown', async () => {
+    const toggle = vi.fn()
+    render(
+        <ParamPanel
+            tool={pinTool}
+            values={defaultParams(pinTool.params)}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+            pins={{ pinned: () => false, toggle: vi.fn() }}
+            sockets={{ source: (key) => (key === 'b' ? 'Speed' : undefined), shown: (key) => key === 'a', toggle }}
+        />
+    )
+    const button = (name: string) => screen.getByRole('button', { name: `Connect ${name}` })
+    expect(button('Alpha')).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(button('Alpha'))
+    expect(toggle).toHaveBeenLastCalledWith('a', false)
+    // both halves of a pair have a socket
+    await userEvent.click(button('Pad Y'))
+    expect(toggle).toHaveBeenLastCalledWith('y', true)
+    expect(button('Beta')).toHaveAttribute('aria-pressed', 'true')
+    expect(button('Beta')).toBeDisabled()
+    // colours and switches take no number
+    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(4)
+})
+
+test('typing a value outside the slider ends keeps the value', async () => {
+    const tool = toolOf(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }))
+    const value = tool.flatKey('n1', 'value')
+    const onChange = vi.fn()
+    const panel = (values: Values) => (
+        <ParamPanel
+            tool={tool}
+            schema={{ [value]: tool.params[value] }}
+            values={{ ...defaultParams(tool.params), ...values }}
+            mode="lineArt"
+            data={undefined}
+            onChange={onChange}
+        />
+    )
+    const { rerender } = render(panel({}))
+    const slider = screen.getByRole('slider', { name: 'Value' })
+    expect([slider.getAttribute('min'), slider.getAttribute('max')]).toEqual(['0', '1'])
+    await userEvent.click(screen.getByRole('button', { name: 'Type Value' }))
+    await userEvent.keyboard('250{Enter}')
+    expect(onChange.mock.calls).toEqual([[value, 250]])
+
+    rerender(panel({ [value]: 250 }))
+    expect(screen.getByRole('button', { name: 'Type Value' })).toHaveTextContent('250.000')
+    expect(slider).toHaveValue('1')
+    rerender(panel({ [value]: 250, [tool.flatKey('n1', 'max')]: 500 }))
+    expect(slider).toHaveValue('250')
+    expect(onChange).toHaveBeenCalledTimes(1)
 })

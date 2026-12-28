@@ -426,6 +426,24 @@ test('a template change and a closed editor go back to the top level', async () 
     expect(e.view().open).toBeNull()
 })
 
+test('a selected node has connect buttons; a wired param shows its source in the pinned params too', async () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().addNode('swirly', 'number', { x: 0, y: 0 })
+    const { unmount } = render(<StudioScreen initialSelectedNode="place" />)
+    const button = controls().getByRole('button', { name: 'Connect Overall Scale' })
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    act(() => useStudio.getState().connect('swirly', { from: 'n1', to: 'place', input: 'placeScale' }))
+    expect(button).toBeDisabled()
+    unmount()
+
+    render(<StudioScreen />)
+    expect(controls().getByText('from Number')).toBeInTheDocument()
+    expect(controls().queryByRole('slider', { name: 'Overall Scale' })).toBeNull()
+    expect(controls().queryByRole('button', { name: /^Connect / })).toBeNull()
+})
+
 test('a selected node without params says so', () => {
     useStudio.getState().setTemplate('swirly')
     useStudio.getState().addNode('swirly', 'merge', { x: 0, y: 0 })

@@ -199,6 +199,17 @@ export function StudioScreen({
                 ),
         }
     }, [graph, templateId])
+    const sockets = useMemo(() => {
+        const socketsOf = (id: string) => graph.nodes.find((n) => n.id === id)?.sockets
+        return {
+            source: (key: string) => (tool.wired[key] === undefined ? undefined : nodeName(graph, tool.wired[key])),
+            shown: (key: string) => socketsOf(tool.owners[key].node)?.includes(tool.owners[key].key) ?? false,
+            toggle: (key: string, on: boolean) => {
+                const owner = tool.owners[key]
+                useStudio.getState().showSocket(templateId, owner.node, owner.key, on)
+            },
+        }
+    }, [graph, tool, templateId])
     const resetLabel = useMemo(
         () =>
             template && structureKey(tool.structure) !== structureKey(structureOf(template.graph))
@@ -489,6 +500,7 @@ export function StudioScreen({
                     tool={tool}
                     schema={schema}
                     pins={selectedNode === null ? undefined : pins}
+                    sockets={sockets}
                     resetLabel={resetLabel}
                     values={params}
                     mode={mode}

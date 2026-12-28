@@ -795,6 +795,58 @@ test('a group survives storage, a preset and a user template', async () => {
     expect(graph(saved.id).nodes.map((n) => n.group)).toEqual(made.nodes.map((n) => n.group))
 })
 
+test('showing a socket is one undo step and starts no new tool', () => {
+    const s = () => useStudio.getState()
+    const steps = () => useStudio.temporal.getState().pastStates.length
+    const tool = currentTool(s())
+    const sockets = () => node('grid', 'core-points')!.sockets
+    s().showSocket('grid', 'core-points', 'columns', true)
+    expect(sockets()).toEqual(['columns'])
+    expect(steps()).toBe(1)
+    s().showSocket('grid', 'core-points', 'columns', true)
+    expect(steps()).toBe(1)
+    s().showSocket('grid', 'core-points', 'columns', false)
+    expect(sockets()).toBeUndefined()
+    expect(steps()).toBe(2)
+    expect(currentTool(s())).toBe(tool)
+    undo()
+    undo()
+    expect(graph('grid')).toBe(gridGraph)
+})
+
+test('number wires survive storage, a preset and a user template', async () => {
+    const s = () => useStudio.getState()
+    s().addNode('grid', 'number', { x: 0, y: 0 })
+    s().connect('grid', { from: 'n1', to: 'core-points', input: 'columns' })
+    s().showSocket('grid', 'core-points', 'rows', true)
+    s().setParam('grid', currentTool(s()).flatKey('n1', 'value'), 42)
+    const made = graph('grid')
+    /** The columns that the drawing gets. */
+    const columns = (id: string) => {
+        const tool = toolOf(graph(id))
+        return tool.resolve(values(id))[tool.flatKey('core-points', 'columns')]
+    }
+    expect(columns('grid')).toBe(42)
+
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!).state.graphs.grid).toEqual(made))
+    const raw = localStorage.getItem(KEY)!
+    resetStudioStore()
+    localStorage.setItem(KEY, raw)
+    await useStudio.persist.rehydrate()
+    expect(graph('grid')).toEqual(made)
+    expect(columns('grid')).toBe(42)
+
+    s().resetParams('grid')
+    expect(s().applyPreset('grid', JSON.parse(JSON.stringify(made)))).toEqual({ applied: true })
+    expect(graph('grid')).toEqual(made)
+
+    const saved = useTemplates.getState().save('Numbers', made)!
+    s().selectTemplate(saved)
+    expect(graph(saved.id).wires).toEqual(made.wires)
+    expect(graph(saved.id).nodes.map((n) => n.sockets)).toEqual(made.nodes.map((n) => n.sockets))
+    expect(columns(saved.id)).toBe(42)
+})
+
 test('applyPreset tells the node types this build lacks; a usable graph is applied', () => {
     const s = () => useStudio.getState()
     const before = s().graphs

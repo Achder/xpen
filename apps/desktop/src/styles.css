@@ -53,6 +53,9 @@
     .wire-points {
         --wire: var(--color-wire-points);
     }
+    .wire-number {
+        --wire: var(--color-wire-number);
+    }
     [class*='wire-'] {
         --xy-edge-stroke: var(--wire);
         --xy-handle-background-color: var(--wire);

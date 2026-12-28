@@ -239,9 +239,16 @@ export const frequencyNode = defineNode({
     inputs: [field],
     output: 'field',
     params: {
-        // usual: 0.1 to 3, the range of the Grid sheet. Its reset (0.001) would make the pattern almost flat here, where
-        // the minimum is 0.
-        frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50, reset: 1, usualRange: 2.9 },
+        // The slider has the range of the Grid sheet. The reset of that sheet (0.001) would make the pattern almost flat
+        // here, where the minimum is 0.
+        frequency: {
+            ...gridSheet.noiseFreq,
+            label: 'Frequency',
+            min: 0,
+            max: 50,
+            reset: 1,
+            slider: { min: 0.1, max: 3 },
+        },
     },
     lineArt: ({ frequency }, _ctx, { field: input }) => ({
         cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,

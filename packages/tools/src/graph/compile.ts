@@ -124,6 +124,24 @@ export function compileGraph(
     for (const { from, to, input } of structure.wires) {
         if (node(from).output === 'number') wired.set(flatKey(to, input), from)
     }
+    /** The params that only set an end of a slider. */
+    const sliderEnds = new Set(
+        Object.values(owners).flatMap(({ node: id, key }) => {
+            const spec: ParamSpec = node(id).params[key]
+            const ends = spec.kind === 'number' && spec.slider ? [spec.slider.min, spec.slider.max] : []
+            return ends.flatMap((at) => (typeof at === 'string' ? flatKey(id, at) : []))
+        })
+    )
+    /**
+     * Adds a param to a set. A wired one brings the params of its number node, and so on upstream. A slider end stays
+     * out: it changes no number.
+     */
+    const addWithDrivers = (set: Set<string>, flat: string) => {
+        if (set.has(flat) || sliderEnds.has(flat)) return
+        set.add(flat)
+        const from = wired.get(flat)
+        if (from !== undefined) for (const up of flatKeys.get(from)!.values()) addWithDrivers(set, up)
+    }
     const resolved = new WeakMap<object, Values>()
     /** See `CompiledTool.resolve`. Everything below that reads a flat value reads it from here. */
     function resolve(P: Values): Values {
@@ -190,12 +208,16 @@ export function compileGraph(
             if (over.reset !== undefined) out.reset = over.reset
             if (over.min !== undefined) out.min = over.min
             if (over.max !== undefined) out.max = over.max
-            // the sheet's own range is the usual one
-            if (over.min !== undefined && over.max !== undefined) delete out.usualRange
+            // the slider of a sheet with a range of its own goes over that range
+            if (over.min !== undefined && over.max !== undefined) delete out.slider
             if (over.step !== undefined) out.step = over.step
             if (over.visual !== undefined) out.visual = over.visual
         }
         if (out.kind === 'number' && out.tint) out.tint = out.tint.map((k) => flatKey(id, k))
+        if (out.kind === 'number' && out.slider) {
+            const end = (at: number | string) => (typeof at === 'string' ? flatKey(id, at) : at)
+            out.slider = { min: end(out.slider.min), max: end(out.slider.max) }
+        }
         if (out.kind === 'number' && out.pair) out.pair = { ...out.pair, y: flatKey(id, out.pair.y) }
         // the rule of a sheet reads the flat values of the tool; the node's own rule reads the values of the node
         const when = spec.visibleWhen
@@ -280,18 +302,9 @@ export function compileGraph(
         }
         return deps
     }
-    // A Set keeps the order of first insertion: `prepareKey` reads the deps in this order.
+    // A Set keeps the order of first insertion: `prepareKey` reads the deps in this order. A wired dep stays in it too:
+    // its stored value counts when the number is not finite.
     const prepareDeps = new Set<string>()
-    /**
-     * Adds a dep. A wired one brings the params of its number node, and so on upstream. It stays itself too: its stored
-     * value counts when the number is not finite.
-     */
-    const addDep = (flat: string) => {
-        if (prepareDeps.has(flat)) return
-        prepareDeps.add(flat)
-        const from = wired.get(flat)
-        if (from !== undefined) for (const up of flatKeys.get(from)!.values()) addDep(up)
-    }
     for (const id of heavy) {
         const t = node(id)
         const deps = (t.prepareDeps ?? []).map((k: string) => depKey(id, k))
@@ -303,7 +316,7 @@ export function compileGraph(
             deps.push(...depsAfter(up, 'inputFrameDeps'), ...depsAfter(up, 'inputPointScaleDeps'))
             for (const [key, flat] of flatKeys.get(up)!) if (node(up).params[key].only !== 'color') deps.push(flat)
         }
-        for (const k of deps) if (k !== undefined) addDep(k)
+        for (const k of deps) if (k !== undefined) addWithDrivers(prepareDeps, k)
     }
 
     /** The prepared data of a node; an id like `constructor` must not reach an inherited member. */
@@ -464,6 +477,12 @@ export function compileGraph(
         return out
     }
 
+    const fixedInCopies = new Set<string>()
+    for (const { id } of structure.nodes) {
+        if (node(id).fixedInCopies) for (const flat of flatKeys.get(id)!.values()) addWithDrivers(fixedInCopies, flat)
+    }
+    for (const flat of [...wired.keys(), ...sliderEnds]) fixedInCopies.add(flat)
+
     const nodes = structure.nodes.map((n) => node(n.id))
     const outFirst = inputsOf.get(outId)![0]?.from
     const tool: CompiledTool = {
@@ -473,9 +492,7 @@ export function compileGraph(
         structure,
         owners,
         flatKey,
-        fixedInCopies: new Set(
-            structure.nodes.flatMap((n) => (node(n.id).fixedInCopies ? [...flatKeys.get(n.id)!.values()] : []))
-        ),
+        fixedInCopies,
         wired: Object.fromEntries(wired),
         resolve,
         worker: heavy.length > 0 && heavy.every((id) => node(id).worker === true),

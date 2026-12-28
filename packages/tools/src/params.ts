@@ -2,6 +2,7 @@ import {
     isImageValue,
     type Handle,
     type Mode,
+    type NumberSpec,
     type ParamSchema,
     type ParamSpec,
     type ParamValue,
@@ -117,6 +118,15 @@ export function sanitizeParams(schema: ParamSchema, raw: unknown): Values {
         out[key] = Object.hasOwn(src, key) ? sanitizeOne(schema[key], src[key]) : defaultOf(schema[key])
     }
     return out
+}
+
+/** The slider ends for these values: sorted, inside the range of the spec; `min` and `max` of the spec when equal. */
+export function sliderRange(spec: NumberSpec, values: Values): { min: number; max: number } {
+    const own = { min: spec.min, max: spec.max }
+    if (!spec.slider) return own
+    const end = (at: number | string) => clamp(typeof at === 'string' ? (values[at] as number) : at, spec.min, spec.max)
+    const [a, b] = [end(spec.slider.min), end(spec.slider.max)]
+    return a === b ? own : { min: Math.min(a, b), max: Math.max(a, b) }
 }
 
 export function visibleParams(schema: ParamSchema, values: Values, mode: Mode): string[] {

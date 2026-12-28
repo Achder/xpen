@@ -76,10 +76,11 @@ export type ParamSpec =
           default: number
           reset?: number
           /**
-           * The size of the range that is usual for the param, where `max - min` is far larger: an offset copy moves the
-           * value by a part of it. Default: `max - min`.
+           * The ends of the slider where they are not `min` and `max`: a number, or the key of another number param. Such
+           * a param must do nothing else: its value starts no new calculation. An offset copy moves the value by a part
+           * of the slider (see `sliderRange`).
            */
-          usualRange?: number
+          slider?: { min: number | string; max: number | string }
           /** Shown after the value, e.g. '°', 'mm' or '%'. */
           unit?: string
           /**
@@ -318,6 +319,8 @@ export interface Tool<S extends ParamSchema = ParamSchema, D = unknown> {
     canvas?: (p: ParamValues<S>, frame: Size, data: D | undefined) => CanvasGesture[]
     /** Set on a compiled graph: what a worker needs to build the same tool. */
     structure?: GraphStructure
+    /** Set on a compiled graph: the values with the numbers of its wires (see `CompiledTool`). */
+    resolve?(P: Record<string, ParamValue>): Record<string, ParamValue>
     /** Params an offset copy never changes. */
     fixedInCopies?: ReadonlySet<string>
 }

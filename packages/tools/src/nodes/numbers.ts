@@ -16,6 +16,7 @@ export const numberNode = defineNode({
             label: 'Value',
             section: 'Number',
             default: 0.5,
+            slider: { min: 'min', max: 'max' },
             hint: 'The number that each connected setting gets, within the range of that setting.',
         },
         min: {
@@ -36,6 +37,9 @@ export const numberNode = defineNode({
     lineArt: ({ value }) => value,
 })
 
+/** For the numbers of a Math node when nothing is wired to them; any number can be typed. */
+const slider = { min: 0, max: 10 }
+
 /** Makes one number of two. */
 export const mathNode = defineNode({
     type: 'math',
@@ -44,8 +48,8 @@ export const mathNode = defineNode({
     inputs: [],
     output: 'number',
     params: {
-        a: { ...range, label: 'a', section: 'Math', default: 0, hint: 'The first number.' },
-        b: { ...range, label: 'b', section: 'Math', default: 1, hint: 'The second number.' },
+        a: { ...range, slider, label: 'a', section: 'Math', default: 0, hint: 'The first number.' },
+        b: { ...range, slider, label: 'b', section: 'Math', default: 1, hint: 'The second number.' },
         operation: {
             kind: 'select',
             label: 'Operation',

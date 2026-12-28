@@ -40,7 +40,7 @@ test('the list has the parts in order, each by name', async () => {
             .getAllByRole('button')
             .map((b) => b.textContent!),
     }))
-    expect(groups.map((g) => g.title)).toEqual(['Sources', 'Patterns', 'Points', 'Modifiers'])
+    expect(groups.map((g) => g.title)).toEqual(['Sources', 'Patterns', 'Points', 'Numbers', 'Modifiers'])
     for (const { names } of groups) expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
 })
 

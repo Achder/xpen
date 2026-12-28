@@ -1,5 +1,6 @@
 import {
     addNode,
+    connect,
     defaultParams,
     getTemplate,
     gridTool,
@@ -86,6 +87,23 @@ it('an offset copy moves the frequency of a node with no sheet as little as the 
     )
     expect(Math.max(...moves)).toBeLessThanOrEqual(most)
     expect(moves.filter((m) => m > 0).length).toBeGreaterThan(50)
+})
+
+it('an offset copy skips a wired param and slider ends, and is unchanged for Frequency', () => {
+    const wire = { from: 'n1', to: 'core-points', input: 'columns' }
+    const tool = toolOf(connect(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }), wire))
+    const [columns, value, min, max] = [
+        tool.flatKey('core-points', 'columns'),
+        ...['value', 'min', 'max'].map((key) => tool.flatKey('n1', key)),
+    ]
+    const params = { ...defaultParams(tool.params), [value]: 100, [max]: 500 }
+    const copies = Array.from({ length: 200 }, (_, i) => offsetParams(tool, params, i / 200))
+    for (const key of [columns, min, max])
+        expect(new Set(copies.map((c) => c[key])), key).toEqual(new Set([params[key]]))
+    // by a part of the slider, not of the 200,000 numbers that the node takes
+    const moves = copies.map((c) => Math.abs((c[value] as number) - 100))
+    expect(Math.max(...moves)).toBeGreaterThan(8)
+    expect(Math.max(...moves)).toBeLessThanOrEqual(0.03 * 500 + 0.001)
 })
 
 describe('offset strength', () => {

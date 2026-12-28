@@ -10,6 +10,7 @@ const GROUPS = [
     { category: 'source', title: 'Sources' },
     { category: 'pattern', title: 'Patterns' },
     { category: 'points', title: 'Points' },
+    { category: 'number', title: 'Numbers' },
     { category: 'modify', title: 'Modifiers' },
 ] as const
 

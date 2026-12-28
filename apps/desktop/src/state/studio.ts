@@ -17,6 +17,7 @@ import {
     sanitizeParams,
     setExposed,
     showOnGroup,
+    showSocket,
     templates,
     toolOf,
     ungroup,
@@ -85,6 +86,8 @@ export interface StudioState {
     moveNodes(templateId: string, moves: readonly { id: string; x: number; y: number }[]): void
     /** Adds the wire when the graph stays valid; it replaces the wire into the same socket. */
     connect(templateId: string, wire: Wire): void
+    /** Shows or hides the socket of the number param `key` of a node; a wired one stays. */
+    showSocket(templateId: string, node: string, key: string, on: boolean): void
     /** Pins (`on`) or unpins the params `keys` (`<nodeId>.<paramKey>`). */
     setExposed(templateId: string, keys: readonly string[], on: boolean): void
     /** Puts the nodes and groups `ids`, all of one level, in a new group on that level. */
@@ -399,6 +402,9 @@ export const useStudio = create<StudioState>()(
                 },
                 connect(templateId, wire) {
                     editGraph(templateId, (graph) => connect(graph, wire))
+                },
+                showSocket(templateId, node, key, on) {
+                    editGraph(templateId, (graph) => showSocket(graph, node, key, on))
                 },
                 setExposed(templateId, keys, on) {
                     editGraph(templateId, (graph) => setExposed(graph, keys, on))

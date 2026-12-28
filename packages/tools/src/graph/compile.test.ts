@@ -1067,6 +1067,43 @@ describe('number wires', () => {
         expect(key({ ...last, 'dp.xAmount': 0.2 })).not.toBe(key({ ...last, 'dp.xAmount': 0.3 }))
     })
 
+    it('a slider end starts no new calculation, also when a number is wired into it', () => {
+        const tool = grid({ a: 'number', end: 'number' }, [
+            ['a', 'dp', 'xAmount'],
+            ['end', 'a', 'max'],
+        ])
+        const key = (over: Record<string, ParamValue>) => prepareKey(tool, values(tool, over), frame)
+        const plain = key({})
+        for (const ref of ['a.min', 'a.max', 'end.value']) expect(key({ [ref]: 0.7 }), ref).toBe(plain)
+        expect(key({ 'a.value': 0.7 })).not.toBe(plain)
+    })
+
+    it('the ends of a slider are flat keys; a sheet with its own range drops them', () => {
+        const specOf = (tool: CompiledTool, node: string, key: string) => tool.params[tool.flatKey(node, key)]
+        const tool = grid({ a: 'number', b: 'number' }, [])
+        expect(specOf(tool, 'b', 'value')).toMatchObject({ slider: { min: 'b.min', max: 'b.max' } })
+        const sheet = grid({ a: 'number' }, [], { 'a.value': { min: 0, max: 5 } })
+        expect(specOf(sheet, 'a', 'value')).not.toHaveProperty('slider')
+    })
+
+    it('offset copies keep what drives a param that they keep', () => {
+        // `n` of `src` is not kept, `inset` of `inset` is
+        const nodes = { s: 'src', i: 'inset', far: 'number', m: 'math', other: 'number', o: 'out' }
+        const wires = [
+            ['s', 'i', 'art'],
+            ['i', 'o', 'art'],
+            ['far', 'm', 'a'],
+            ['m', 'i', 'inset'],
+            ['other', 's', 'n'],
+        ].map(([from, to, input]) => ({ from, to, input }))
+        const tool = compileGraph({ nodes: Object.entries(nodes).map(([id, type]) => ({ id, type })), wires }, lookup)
+        const kept = (node: string, key: string) => tool.fixedInCopies.has(tool.flatKey(node, key))
+        expect([kept('i', 'inset'), kept('m', 'a'), kept('m', 'b'), kept('far', 'value')]).toEqual(Array(4).fill(true))
+        expect(kept('other', 'value')).toBe(false)
+        // a wired param has no value of its own, a slider end changes no art
+        expect([kept('s', 'n'), kept('other', 'min'), kept('other', 'max')]).toEqual(Array(3).fill(true))
+    })
+
     it('a number wired into the scale after a heavy node changes the prepare key', () => {
         const nodes = { p: 'grid-points', dp: 'displace-points', sc: 'scale-points', l: 'points-lines', k: 'ink' }
         const wires: Wires = [
