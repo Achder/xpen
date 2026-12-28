@@ -282,7 +282,8 @@ export interface CompiledTool extends Tool<any, any> {
     wired: Readonly<Record<string, string>>
     /**
      * The values with each wired param replaced; the same object when nothing is wired. Kept per values object. The
-     * functions of the tool take the values as they are stored and call this themselves.
+     * functions of the tool take the values as they are stored and call this themselves. Because the result is kept,
+     * a caller must change neither `P` after its first use nor the result.
      */
     resolve(P: Record<string, ParamValue>): Record<string, ParamValue>
 }

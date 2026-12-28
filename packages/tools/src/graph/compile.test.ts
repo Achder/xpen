@@ -1067,6 +1067,27 @@ describe('number wires', () => {
         expect(key({ ...last, 'dp.xAmount': 0.2 })).not.toBe(key({ ...last, 'dp.xAmount': 0.3 }))
     })
 
+    it('a number wired into the scale after a heavy node changes the prepare key', () => {
+        const nodes = { p: 'grid-points', dp: 'displace-points', sc: 'scale-points', l: 'points-lines', k: 'ink' }
+        const wires: Wires = [
+            ['p', 'dp', 'points'],
+            ['dp', 'sc', 'points'],
+            ['a', 'sc', 'scale'],
+            ['sc', 'l', 'points'],
+            ['l', 'k', 'shapes'],
+            ['k', 'o', 'art'],
+        ]
+        const tool = compileGraph(
+            {
+                nodes: Object.entries({ a: 'number', ...nodes, o: 'out' }).map(([id, type]) => ({ id, type })),
+                wires: wires.map(([from, to, input]) => ({ from, to, input })),
+            },
+            lookup
+        )
+        const key = (value: number) => prepareKey(tool, values(tool, { 'a.value': value }), frame)
+        expect(key(0.5)).not.toBe(key(0.8))
+    })
+
     // lacunarity: the cost stays the same, so only the key tells the kept results apart
     it.each([
         ['octaves', 1, 3],
