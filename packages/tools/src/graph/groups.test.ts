@@ -3,7 +3,17 @@ import type { ParamValue } from '../define'
 import { defaultParams } from '../params'
 import { addNode, connect, moveNodes, removeNodes, removeWires, showSocket } from './edit'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
-import { duplicateItems, groupItems, groupPath, levelOf, nodesIn, renameGroup, showOnGroup, ungroup } from './groups'
+import {
+    duplicateItems,
+    groupItems,
+    groupPath,
+    itemSize,
+    levelOf,
+    nodesIn,
+    renameGroup,
+    showOnGroup,
+    ungroup,
+} from './groups'
 import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
 import { getNodeType } from './nodes'
 import type { Graph, GraphGroup, SocketType } from './types'
@@ -205,7 +215,7 @@ describe('levelOf', () => {
                     name: 'Group',
                     x: 440,
                     y: 0,
-                    inputs: [input('displace', 'y', 'Displace Points · y', 'field', 'displace.y')],
+                    inputs: [input('displace', 'y', 'y · Displace Points', 'field', 'displace.y')],
                     outputs: [output('lines', 'shapes', 'lines', 'Grid Lines')],
                 },
             ],
@@ -256,7 +266,7 @@ describe('levelOf', () => {
                 id: 'out:wind',
                 kind: 'outside',
                 name: 'Noise 2',
-                x: -200,
+                x: -220,
                 y: 0,
                 inputs: [],
                 outputs: [output('wind', 'field')],
@@ -265,7 +275,7 @@ describe('levelOf', () => {
                 id: 'out:hidden',
                 kind: 'outside',
                 name: 'Hidden Lines',
-                x: 1080,
+                x: 1100,
                 y: 0,
                 inputs: [input('hidden', 'shapes', 'Shapes', 'shapes')],
                 outputs: [],
@@ -366,6 +376,14 @@ describe('border sockets', () => {
         expect(showOnGroup(g, 'g1', { node: 'hidden' }, true)).toBe(g)
         expect(showOnGroup(g, 'nope', { node: 'noise' }, true)).toBe(g)
     })
+})
+
+it('itemSize counts a row for a number socket also when it is the only input', () => {
+    const height = (...types: SocketType[]) =>
+        itemSize({ inputs: types.map((type) => ({ type })), outputs: [null] }).height
+    expect(height('field')).toBe(height())
+    expect(height('number')).toBeGreaterThan(height())
+    expect(height('field', 'number')).toBe(height('field', 'field'))
 })
 
 describe('ungroup next to other items', () => {
@@ -679,7 +697,7 @@ describe('number sockets', () => {
         const g = timed()
         expect(groupOf(g, 'g1').inputs).toContainEqual({ node: 'noise', input: 'time' })
         const handle = 'noise.time'
-        expect(itemOf(g, null, 'g1').inputs).toContainEqual({ ...time, handle, label: `Noise · ${time.label}` })
+        expect(itemOf(g, null, 'g1').inputs).toContainEqual({ ...time, handle, label: `${time.label} · Noise` })
         expect(levelOf(g, null).wires).toContainEqual({
             wire: TIME,
             source: 'n1',

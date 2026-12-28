@@ -385,10 +385,10 @@ export const useStudio = create<StudioState>()(
                             : addNode(graph, type, at, getNodeType, group)
                         // A seed of its own: two nodes with the default seed would give the same pattern. The new nodes
                         // are the last ones.
-                        for (const { type, params } of next.nodes.slice(graph.nodes.length)) {
-                            const specs: ParamSchema = getNodeType(type)!.params
+                        for (const node of next.nodes.slice(graph.nodes.length)) {
+                            const specs: ParamSchema = getNodeType(node.type)!.params
                             for (const [key, spec] of Object.entries(specs)) {
-                                if (spec.kind === 'seed') params[key] = Math.random()
+                                if (spec.kind === 'seed') node.params[key] = Math.random()
                             }
                         }
                         return next

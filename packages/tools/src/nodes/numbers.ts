@@ -3,6 +3,9 @@ import { defineNode } from '../graph/types'
 /** The numbers that a Number or Math node takes; a wired param limits them to its own range. */
 const range = { kind: 'number', min: -100_000, max: 100_000, step: 0.001 } as const
 
+/** The ends of the sliders of `min` and `max`; any number can be typed. */
+const endSlider = { min: -100, max: 100 }
+
 /** One number for one or more params. */
 export const numberNode = defineNode({
     type: 'number',
@@ -24,6 +27,7 @@ export const numberNode = defineNode({
             label: 'Min',
             section: 'Number',
             default: 0,
+            slider: endSlider,
             hint: 'The left end of the Value slider. It does not limit the number.',
         },
         max: {
@@ -31,6 +35,7 @@ export const numberNode = defineNode({
             label: 'Max',
             section: 'Number',
             default: 1,
+            slider: endSlider,
             hint: 'The right end of the Value slider. It does not limit the number.',
         },
     },

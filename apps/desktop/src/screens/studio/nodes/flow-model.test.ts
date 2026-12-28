@@ -226,8 +226,14 @@ describe('wireOf', () => {
 })
 
 test('freeSpot moves a new node below what it would cover, by the heights of both', () => {
-    const box = (y: number, inputs: number) => ({ x: 0, y, inputs: Array(inputs).fill(null), outputs: [null] })
-    expect(freeSpot([box(0, 1)], 'noise', { x: 160, y: 0 })).toEqual({ x: 160, y: 0 })
+    const box = (y: number, inputs: number) => ({
+        x: 0,
+        y,
+        inputs: Array.from({ length: inputs }, () => ({ type: 'field' as const })),
+        outputs: [null],
+    })
+    expect(freeSpot([box(0, 1)], 'noise', { x: 200, y: 0 })).toEqual({ x: 200, y: 0 })
+    expect(freeSpot([box(0, 1)], 'noise', { x: 199, y: 0 }).y).toBeGreaterThan(0)
     // three inputs: three rows below the name
     const low = freeSpot([box(0, 3)], 'noise', { x: 100, y: 75 })
     expect(low.x).toBe(100)

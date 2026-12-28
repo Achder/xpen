@@ -5,13 +5,13 @@ import type { Graph, GraphGroup, GraphNode, NodeLookup, SocketType, Wire } from 
 
 // A group is data beside the flat node list: it changes what the editor shows, never the compiled tool.
 
-/** The room between the content of an open group and the outside items. */
-const OUTSIDE_GAP = 200
+/** From the content of an open group to the outside items: one step of a chain, more than the width of an item. */
+const OUTSIDE_GAP = 220
 /** The height that an outside item is given: its title and gap, and each input. */
 const OUTSIDE_HEIGHT = 56
 const OUTSIDE_INPUT_HEIGHT = 24
-/** The size that an item is given when it needs a free place: about what the editor draws. */
-const ITEM_WIDTH = 160
+/** The size that an item is given when it needs a free place: the largest width in the editor, about its height. */
+const ITEM_WIDTH = 200
 const ITEM_HEIGHT = 32
 const ITEM_ROW_HEIGHT = 22
 /** The room below an item that others move away from. */
@@ -183,15 +183,21 @@ function movedClear(graph: Graph, level: string | undefined, ids: ReadonlySet<st
 export interface ItemBox {
     x: number
     y: number
-    inputs: readonly unknown[]
+    inputs: readonly { type: SocketType }[]
     outputs: readonly unknown[]
 }
 
+/**
+ * Whether the inputs of an item have a row each, with a label. A single one is beside the name, but not a number: only
+ * its label says which param it sets.
+ */
+export const hasInputRows = (inputs: ItemBox['inputs']) => inputs.length > 1 || inputs.some((i) => i.type === 'number')
+
 /** About the size that the editor draws an item with. */
 export function itemSize({ inputs, outputs }: Pick<ItemBox, 'inputs' | 'outputs'>): { width: number; height: number } {
-    // an item with one socket on a side shows it beside its name, several have a row each
-    const rows = (sockets: readonly unknown[]) => (sockets.length > 1 ? sockets.length : 0)
-    return { width: ITEM_WIDTH, height: ITEM_HEIGHT + ITEM_ROW_HEIGHT * (rows(inputs) + rows(outputs)) }
+    // one output is beside the name, several have a row each
+    const rows = (hasInputRows(inputs) ? inputs.length : 0) + (outputs.length > 1 ? outputs.length : 0)
+    return { width: ITEM_WIDTH, height: ITEM_HEIGHT + ITEM_ROW_HEIGHT * rows }
 }
 
 /** How far `block` moves down until it covers none of `others`; 0 when it covers none now. */
@@ -436,7 +442,8 @@ export function levelOf(
                     .map((i) => ({
                         ...i,
                         handle: `${s.node}.${s.input}`,
-                        label: `${nodeName(graph, s.node, types)} · ${i.label}`,
+                        // the editor cuts the end of a long label: the node is the less important part
+                        label: `${i.label} · ${nodeName(graph, s.node, types)}`,
                     }))
             ),
             outputs: [...new Set([...g.outputs, ...crossing.outputs])].flatMap((id) =>

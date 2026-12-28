@@ -14,7 +14,7 @@ import {
 } from './edit'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import { groupPath, nodesIn } from './groups'
-import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
+import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import { graphOf, testTypes } from './test-nodes'
 import type { Graph } from './types'
@@ -141,6 +141,17 @@ describe('addSubGraph', () => {
         refused(chain, `g${MAX_GROUP_DEPTH - 1}`)
         const deep = add(chain, `g${MAX_GROUP_DEPTH - 2}`)
         expect(groupPath(deep, 'n1-group')).toHaveLength(MAX_GROUP_DEPTH)
+
+        // the 16 pins and 6 wires of the group must not push out what is there
+        const pinned = (count: number) => ({
+            ...swirly,
+            exposed: Array.from({ length: count }, (_, i) => `core.p${i}`),
+        })
+        refused(pinned(MAX_EXPOSED - 15))
+        expect(add(pinned(MAX_EXPOSED - 16)).exposed).toHaveLength(MAX_EXPOSED)
+        const wired = (count: number) => ({ ...swirly, wires: Array.from({ length: count }, () => swirly.wires[0]) })
+        refused(wired(MAX_WIRES - 5))
+        expect(add(wired(MAX_WIRES - 6)).wires).toHaveLength(MAX_WIRES)
 
         refused(swirly, 'nope')
         expect(addSubGraph(swirly, 'noise', { x: 0, y: 0 })).toBe(swirly)

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { groupItems } from '@xpen/tools'
 import { useCallback, useEffect, useState } from 'react'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { currentGraph, resetStudioStore, useStudio } from '../../../state/studio'
 import NodeEditor from './NodeEditor'
 
@@ -52,6 +52,9 @@ beforeEach(() => {
         graphs: { ...s.graphs, grid: groupItems(s.graphs.grid, ['core-noise', 'core-octaves']) },
     })
 })
+
+// the sizes that some tests give the editor
+afterEach(() => vi.restoreAllMocks())
 
 test('Enter opens the group with the focus, Escape goes up one level at a time', async () => {
     render(<Editor start={null} />)
@@ -126,8 +129,8 @@ test('a new node goes into the open group and is selected', async () => {
 })
 
 test('a Warped Grid from the menu is one selected group, in view', async () => {
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
-    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
     // a column of items with no room between them: the free place is below the view
     const column = ['core-group', 'core-hidden', 'core-pens', 'core-join']
     useStudio.getState().moveNodes(
@@ -142,8 +145,13 @@ test('a Warped Grid from the menu is one selected group, in view', async () => {
     expect(view).toEqual({ open: null, selected: 'n1-group' })
     await waitFor(() => expect(picked()).toEqual(['n1-group']))
     expect(viewport()).not.toBe(before)
-    width.mockRestore()
-    height.mockRestore()
+})
+
+test('the only input of a node shows its label when it is a number', () => {
+    useStudio.getState().showSocket('grid', 'core-noise', 'time', true)
+    render(<Editor start="g1" />)
+    expect(item('core-noise')).toHaveTextContent('Time')
+    expect(item('core-octaves')).not.toHaveTextContent('Field')
 })
 
 test('the delete key on a group removes its content in one undo step', async () => {
@@ -306,8 +314,8 @@ test.each([
     { place: 'between the two', x: 400, moves: false },
     { place: 'behind the minimap', x: 630, moves: true },
 ])('a copy at the bottom of the view, $place: the view moves: $moves', async ({ x, moves }) => {
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
-    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
     // the copy goes below its original, and ends 6 px above the bottom
     useStudio.getState().moveNodes('grid', [{ id: 'core-hidden', x, y: 290 }])
     render(<Editor start={null} />)
@@ -317,6 +325,4 @@ test.each([
     shortcut('d')
     await waitFor(() => expect(picked()).toEqual(['n1']))
     expect(viewport() !== before).toBe(moves)
-    width.mockRestore()
-    height.mockRestore()
 })

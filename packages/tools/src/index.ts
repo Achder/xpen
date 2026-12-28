@@ -19,6 +19,7 @@ export {
     duplicateItems,
     groupItems,
     groupPath,
+    hasInputRows,
     itemSize,
     levelOf,
     nodesIn,

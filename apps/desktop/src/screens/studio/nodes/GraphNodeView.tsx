@@ -1,4 +1,4 @@
-import type { SocketType } from '@xpen/tools'
+import { hasInputRows, type SocketType } from '@xpen/tools'
 import { cn } from '@xpen/ui'
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import { memo, useEffect, useRef } from 'react'
@@ -36,11 +36,18 @@ function SocketHandle({ type, socket }: { type: 'source' | 'target'; socket: Flo
     )
 }
 
+/** A text in one line, cut at the largest width of the item; its title has all of it. */
+const Cut = ({ text }: { text: string }) => (
+    <div className="truncate" title={text}>
+        {text}
+    </div>
+)
+
 /** One row for each socket of a side, with its label. */
 function SocketRows({ type, sockets }: { type: 'source' | 'target'; sockets: readonly FlowSocket[] }) {
     return sockets.map((socket) => (
         <div key={socket.handle} className={cn('relative px-3 pb-1.5 text-muted', type === 'source' && 'text-right')}>
-            {socket.label}
+            <Cut text={socket.label} />
             <SocketHandle type={type} socket={socket} />
         </div>
     ))
@@ -48,11 +55,12 @@ function SocketRows({ type, sockets }: { type: 'source' | 'target'; sockets: rea
 
 /**
  * An item of the open level: its name, the input sockets on the left and the output sockets on the right. A side with
- * one socket has it beside the name, a side with several has a row with a label for each. A group has a double border; a
- * node outside the open group is faint. The params stay in the panel.
+ * one socket has it beside the name, a side with several has a row with a label for each; a number input always has its
+ * row. A group has a double border; a node outside the open group is faint. The params stay in the panel.
  */
 const GraphNodeView = memo(function GraphNodeView({ id, data, selected }: NodeProps<FlowNode>) {
     const { kind, name, inputs, outputs } = data
+    const inputRows = hasInputRows(inputs)
     // The library measures the sockets when the size of the node changes. A border socket can come, go or change place
     // while the size stays, and its wire would end at the old place or not show.
     const updateInternals = useUpdateNodeInternals()
@@ -67,18 +75,19 @@ const GraphNodeView = memo(function GraphNodeView({ id, data, selected }: NodePr
     return (
         <div
             className={cn(
-                'min-w-24 rounded-md border bg-surface font-mono text-xs',
+                // the largest width is `ITEM_WIDTH` of the tools package: less than one step of a chain
+                'max-w-[200px] min-w-24 rounded-md border bg-surface font-mono text-xs',
                 kind === 'group' && 'border-4 border-double',
                 kind === 'outside' ? 'border-dashed bg-bg text-muted' : 'text-text',
                 selected ? 'border-accent' : kind === 'group' ? 'border-muted' : 'border-line'
             )}
         >
             <div className="relative px-3 py-1.5">
-                {name}
-                {inputs.length === 1 && <SocketHandle type="target" socket={inputs[0]} />}
+                <Cut text={name} />
+                {!inputRows && inputs.length === 1 && <SocketHandle type="target" socket={inputs[0]} />}
                 {outputs.length === 1 && <SocketHandle type="source" socket={outputs[0]} />}
             </div>
-            {inputs.length > 1 && <SocketRows type="target" sockets={inputs} />}
+            {inputRows && <SocketRows type="target" sockets={inputs} />}
             {outputs.length > 1 && <SocketRows type="source" sockets={outputs} />}
         </div>
     )
