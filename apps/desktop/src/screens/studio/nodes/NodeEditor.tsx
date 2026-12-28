@@ -1,4 +1,4 @@
-import { canConnect, groupPath, itemSize, editorLevel, type Graph, type LevelItem } from '@xpen/tools'
+import { canConnect, editorLevel, groupPath, itemSize, MOVE_GAP, type Graph, type LevelItem } from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -65,6 +65,11 @@ function selectOnly(nodes: FlowNode[], ids: readonly string[]): FlowNode[] {
     return nodes.map((n) => (!!n.selected === ids.includes(n.id) ? n : { ...n, selected: !n.selected }))
 }
 
+interface Edited {
+    made: readonly LevelItem[]
+    others: readonly LevelItem[]
+}
+
 /**
  * The buttons of a level. What an action makes comes into view when it is outside: a new node starts at the centre of
  * the visible area, and moves below the nodes there.
@@ -85,22 +90,37 @@ function LevelToolbar({
     open: string | null
     /** The selected items. */
     ids: readonly string[]
-    /** Runs a store action, selects the items that it brings to this level and gives them back. */
-    edit(action: () => void): readonly LevelItem[]
+    /** Runs a store action and selects the items that it brings to this level: `made`, and `others` are the rest. */
+    edit(action: () => void): Edited
     container: RefObject<HTMLDivElement | null>
     actionsRef: RefObject<GroupKeys | null>
 }) {
     const { screenToFlowPosition, getViewport, setViewport } = useReactFlow()
     const { optionsStore } = useReactFlowStoreApi()
 
-    function reveal(items: readonly LevelItem[]) {
+    function reveal({ made, others }: Edited) {
         const { clientWidth: width, clientHeight: height } = container.current ?? { clientWidth: 0, clientHeight: 0 }
-        if (items.length === 0 || width === 0 || height === 0) return
-        const boxes = items.map((i) => ({ x: i.x, y: i.y, ...itemSize(i) }))
-        const x = Math.min(...boxes.map((b) => b.x))
-        const y = Math.min(...boxes.map((b) => b.y))
-        const right = Math.max(...boxes.map((b) => b.x + b.width))
-        const bottom = Math.max(...boxes.map((b) => b.y + b.height))
+        if (made.length === 0 || width === 0 || height === 0) return
+        const boundsOf = (items: readonly LevelItem[]) => {
+            const boxes = items.map((i) => ({ x: i.x, y: i.y, ...itemSize(i) }))
+            return {
+                x: Math.min(...boxes.map((b) => b.x)),
+                y: Math.min(...boxes.map((b) => b.y)),
+                right: Math.max(...boxes.map((b) => b.x + b.width)),
+                bottom: Math.max(...boxes.map((b) => b.y + b.height)),
+            }
+        }
+        // The item just above stays in view too, often the node made before: it must not go under the toolbar.
+        const own = boundsOf(made)
+        const above = others
+            .filter((i) => {
+                const b = boundsOf([i])
+                const gap = own.y - b.bottom
+                // 1: the rounding of far positions
+                return b.x < own.right && own.x < b.right && gap >= 0 && gap <= MOVE_GAP + 1
+            })
+            .sort((a, b) => boundsOf([b]).bottom - boundsOf([a]).bottom)
+        const { x, y, right, bottom } = boundsOf([...made, ...above.slice(0, 1)])
         const { padding } = fitOptions(open)
         const v = getViewport()
         type View = typeof v
@@ -118,21 +138,19 @@ function LevelToolbar({
         const bounds = { x, y, width: right - x, height: bottom - y }
         // the zoom of now is the largest one: it gets smaller only when the items need it
         const centred = getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding)
-        // The shortest way into view: the node made just before is above, and must not go under the toolbar.
-        const { zoom } = centred
+        // the shortest way into view keeps more of the items above
         const near = {
-            x: Math.min(Math.max(v.x, width * 0.05 - x * zoom), width * 0.95 - right * zoom),
-            y: Math.max(Math.min(v.y, height * 0.95 - bottom * zoom), top - y * zoom),
-            zoom,
+            x: Math.min(Math.max(v.x, width * 0.05 - x * v.zoom), width * 0.95 - right * v.zoom),
+            y: Math.max(Math.min(v.y, height * 0.95 - bottom * v.zoom), top - y * v.zoom),
+            zoom: v.zoom,
         }
-        const views = zoom < v.zoom ? [] : [near, { ...near, x: centred.x }]
-        void setViewport(views.find((view) => !inCorner(view)) ?? centred)
+        void setViewport(centred.zoom < v.zoom || inCorner(near) ? centred : near)
     }
     function run(action: () => void) {
-        const made = edit(action)
+        const edited = edit(action)
         // The frame of a box selection would stay above the new items and take their clicks.
-        if (made.length > 0) optionsStore.setState({ nodesSelectionActive: false })
-        reveal(made)
+        if (edited.made.length > 0) optionsStore.setState({ nodesSelectionActive: false })
+        reveal(edited)
     }
 
     return (
@@ -262,14 +280,15 @@ function LevelFlow({
 
     /**
      * Runs a store action, selects the items that it brings to this level (the group, its content, the copies or a new
-     * node) and gives them back.
+     * node) and gives them back, with the others.
      */
-    function editItems(action: () => void): readonly LevelItem[] {
+    function editItems(action: () => void): Edited {
+        const none = { made: [], others: [] }
         // a dragged item that goes away would leave the undo step of the drag open
-        if (dragging.current) return []
+        if (dragging.current) return none
         action()
         const after = useStudio.getState().graphs[templateId]
-        if (!after || after === graph) return []
+        if (!after || after === graph) return none
         const before = new Set(level.items.map((i) => i.id))
         const next = editorLevel(after, open)
         const made = next.items.filter((i) => i.kind !== 'outside' && !before.has(i.id))
@@ -280,7 +299,7 @@ function LevelFlow({
         onSelect(ids.length === 1 ? ids[0] : null)
         // the element with the focus can be gone or disabled now: the next shortcut needs the focus in the editor
         containerRef.current?.focus({ preventScroll: true })
-        return made
+        return { made, others: next.items.filter((i) => !made.includes(i)) }
     }
 
     const onNodesChange = useCallback(

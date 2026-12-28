@@ -15,7 +15,7 @@ const ITEM_WIDTH = 200
 const ITEM_HEIGHT = 32
 const ITEM_ROW_HEIGHT = 22
 /** The room below an item that others move away from. */
-const MOVE_GAP = 40
+export const MOVE_GAP = 40
 
 /** The groups that `group` is in, from the outermost, and the group itself; none for null or an unknown group. */
 export function groupPath(graph: Graph, group: string | null): GraphGroup[] {

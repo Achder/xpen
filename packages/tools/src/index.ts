@@ -23,6 +23,7 @@ export {
     groupPath,
     hasInputRows,
     itemSize,
+    MOVE_GAP,
     nodesIn,
     renameGroup,
     roomBelow,

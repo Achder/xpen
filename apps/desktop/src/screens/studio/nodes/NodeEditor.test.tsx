@@ -327,13 +327,17 @@ test.each([
     expect(viewport() !== before).toBe(moves)
 })
 
-test('nodes added one after the other stay clear of the toolbar in a low editor', async () => {
+test.each([
+    { names: ['Noise', 'Wave'], height: 32 },
+    // two inputs with a row each: both fit only at a smaller zoom
+    { names: ['Math', 'Math'], height: 76 },
+])('nodes added one after the other stay clear of the toolbar in a low editor: $names', async ({ names, height }) => {
     const size = { width: 800, height: 280 }
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(size.width)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(size.height)
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 280))
     render(<Editor start="core-group" />)
-    for (const name of ['Noise', 'Wave']) {
+    for (const name of names) {
         await userEvent.click(button('Add node'))
         await userEvent.click(button(name))
     }
@@ -344,7 +348,7 @@ test('nodes added one after the other stay clear of the toolbar in a low editor'
         .map((n) => n.y * zoom + y)
     // the buttons and the path of the group end above 84 px
     for (const top of tops) expect(top).toBeGreaterThanOrEqual(84)
-    expect(Math.max(...tops) + 32 * zoom).toBeLessThanOrEqual(size.height)
+    expect(Math.max(...tops) + height * zoom).toBeLessThanOrEqual(size.height)
 })
 
 test('a number wire keeps the drawing, in one undo step', () => {
