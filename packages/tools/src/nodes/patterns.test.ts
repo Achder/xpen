@@ -49,6 +49,8 @@ function gridPlaces({ xShapes, yShapes }: GridNoise): Places {
         y: new Float64Array(xShapes * yShapes),
         z: new Float64Array(xShapes * yShapes),
         rows: yShapes,
+        sizeX: 1,
+        sizeY: 1,
     }
     for (let y = 0; y < yShapes; y++) {
         for (let x = 0; x < xShapes; x++) {
@@ -231,6 +233,8 @@ function valuesAt(field: Field, places: [number, number][], rows = 1, variant: 0
         y: Float64Array.from(places, (p) => p[1]),
         z: new Float64Array(places.length),
         rows,
+        sizeX: 1,
+        sizeY: 1,
     }
     // old values in `out`: `sample` has to overwrite them
     const out = new Float64Array(places.length).fill(7)
@@ -352,6 +356,16 @@ describe('combine', () => {
         expect(valuesAt(combine(input, input), [[0, 0]])).toEqual([1])
         expect(calls).toBe(1)
     })
+})
+
+it('the seed goes through the nodes that change a pattern', () => {
+    const seeded = noise(0.3, 0.9)
+    expect(rowNoiseNode.lineArt({ noiseScale: 3, noiseMorph: 0.08, seed: 0.3 }, ctx, {}, undefined).seed).toBe(0.3)
+    expect(remap(shift(frequency(octaves(seeded, 3, 2, 0.5), 2), 0.1, 0.2), 0, 1).seed).toBe(0.3)
+    expect(remap(seeded, 0.5, 0.5).seed).toBe(0.3)
+    expect(combine(wave({}), seeded).seed).toBe(0.3)
+    expect(combine(noise(0, 0.9), seeded).seed).toBe(0)
+    expect(wave({}).seed).toBeUndefined()
 })
 
 it('remap', () => {

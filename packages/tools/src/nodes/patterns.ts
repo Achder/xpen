@@ -15,6 +15,7 @@ export const noiseNode = defineNode({
     output: 'field',
     params: { seed: gridSheet.seed, time: gridSheet.time },
     lineArt: ({ seed, time }) => ({
+        seed,
         cost: () => 1,
         sample(at, ctx, out) {
             const { x, y, z } = at
@@ -47,6 +48,7 @@ export const rowNoiseNode = defineNode({
     output: 'field',
     params: { noiseScale: wavesSheet.noiseScale, noiseMorph: wavesSheet.noiseMorph, seed: wavesSheet.seed },
     lineArt: ({ noiseScale, noiseMorph, seed }) => ({
+        seed,
         cost: () => 1,
         // the order of the operations decides the last bits
         sample({ x, y, rows }, { scale, shiftX, shiftY, variant }, out) {
@@ -239,6 +241,7 @@ export const octavesNode = defineNode({
     output: 'field',
     params: { octaves: gridSheet.octaves, lacunarity: gridSheet.lacunarity, gain: gridSheet.gain },
     lineArt: ({ octaves, lacunarity, gain }, _ctx, { field: input }) => ({
+        seed: input.seed,
         cost: octavesCost(octaves, gain, input),
         sample(at, ctx, out) {
             const n = at.x.length
@@ -280,6 +283,7 @@ export const frequencyNode = defineNode({
         },
     },
     lineArt: ({ frequency }, _ctx, { field: input }) => ({
+        seed: input.seed,
         cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
         sample(at, ctx, out) {
             const { scale, shiftX, shiftY } = ctx
@@ -324,6 +328,7 @@ export const shiftNode = defineNode({
         },
     },
     lineArt: ({ x, y }, _ctx, { field: input }) => ({
+        seed: input.seed,
         cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
         sample(at, ctx, out) {
             input.sample(at, { ...ctx, shiftX: ctx.shiftX - x, shiftY: ctx.shiftY - y }, out)
@@ -391,6 +396,7 @@ export const combineNode = defineNode({
         if (b === ZERO_FIELD) return a
         const value = operationOf(operation)
         return {
+            seed: a.seed ?? b.seed,
             cost: combineCost(a, b),
             sample(at, ctx, out) {
                 const half = { ...ctx, tolerance: ctx.tolerance / 2 }
@@ -441,10 +447,14 @@ export const remapNode = defineNode({
     },
     lineArt({ min, max, clamp }, _ctx, { field: input }) {
         const range = max - min
-        if (range === 0) return { cost: () => 0, sample: (at, _ctx, out) => void out.fill(min, 0, at.x.length) }
+        const { seed } = input
+        if (range === 0) {
+            return { seed, cost: () => 0, sample: (at, _ctx, out) => void out.fill(min, 0, at.x.length) }
+        }
         /** The input may be less exact where the range gets smaller. */
         const inputTolerance = (tolerance: number) => (tolerance * 2) / Math.abs(range)
         return {
+            seed,
             cost: (tolerance, limit) => input.cost(inputTolerance(tolerance), limit) + PASS_COST,
             sample(at, ctx, out) {
                 input.sample(at, { ...ctx, tolerance: inputTolerance(ctx.tolerance) }, out)

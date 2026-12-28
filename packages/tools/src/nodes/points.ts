@@ -1,6 +1,7 @@
+import type { Size } from '@xpen/vector/types'
 import type { GestureAxis } from '../define'
 import { isDraft } from '../draft'
-import type { Field, Places, Points } from '../graph/field'
+import { FULL_TOLERANCE, sheetSize, toleranceFor, type Field, type Places, type Points } from '../graph/field'
 import { defineNode } from '../graph/types'
 import { gridSheet } from '../grid/grid'
 import { gridMessages, gridPaints, gridShapes, type GridLook, type GridPlaces } from '../grid/grid-lines'
@@ -47,7 +48,7 @@ export const gridPointsNode = defineNode({
         const top = yOffset * frame.h
         // the same x values in each row
         const xs = Float64Array.from({ length: columns }, (_, x) => left + (x / columns) * frame.w)
-        let home: Places | undefined
+        let home: Points['home'] | undefined
         return {
             rows,
             columns,
@@ -66,7 +67,7 @@ export const gridPointsNode = defineNode({
     },
 })
 
-function gridHome(rows: number, columns: number): Places {
+function gridHome(rows: number, columns: number): Points['home'] {
     const n = rows * columns
     const home = { x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n), rows }
     let i = 0
@@ -82,31 +83,46 @@ function gridHome(rows: number, columns: number): Places {
 /** How far each point moves, for an amount of 1: (dx, dy), row by row. */
 type Displacement = { displacement: Float32Array }
 
-/** The error of a field value that a full result accepts. */
-const FULL_TOLERANCE = 1e-4
-/** A draft leaves out the parts of a field that together move a point by less than this (mm). */
-const DRAFT_MM = 0.5
-
 // The last results of drafts and of full prepares, the latest used at the end: every param upstream is a prepare dep, and
 // an offset does not change the field. A drag runs a draft and then a full prepare for each step, so each keeps its own.
 // More than one, so that a few of these nodes in one graph do not drop each other's result.
 const KEPT = 4
-type Kept = { key: string; displacement: Float32Array }[]
+/** `size`: the form of the sheet, only when a field read it; without it the result is right for each form. */
+type Result = Displacement & { size?: string }
+type Kept = (Result & { key: string })[]
 const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
 /** The places of one `sample` call: each node of a chain keeps an array of this length, not one for all places. */
 const BLOCK = 16_384
 
+/** The form of a sheet: equal for two sheets with the same ratio of the sides. */
+const formOf = (frame: Size) => Object.values(sheetSize(frame)).join(' ')
+
 /** The values of the two fields at the homes of the points; a value that is not finite counts as 0. */
-function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number): Float32Array {
+function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number, frame: Size): Result {
     const n = points.rows * points.columns
     const out = new Float32Array(n * 2)
     const { x: hx, y: hy, z: hz, rows } = points.home
     const block = new Float64Array(Math.min(n, BLOCK))
+    const { sizeX, sizeY } = sheetSize(frame)
+    let sizeRead = false
     const read = (field: Field, variant: 0 | 1, axis: 0 | 1) => {
         for (let start = 0; start < n; start += BLOCK) {
             const end = Math.min(n, start + BLOCK)
-            const at = { x: hx.subarray(start, end), y: hy.subarray(start, end), z: hz.subarray(start, end), rows }
+            const at: Places = {
+                x: hx.subarray(start, end),
+                y: hy.subarray(start, end),
+                z: hz.subarray(start, end),
+                rows,
+                get sizeX() {
+                    sizeRead = true
+                    return sizeX
+                },
+                get sizeY() {
+                    sizeRead = true
+                    return sizeY
+                },
+            }
             const values = block.subarray(0, end - start)
             field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance }, values)
             for (let i = 0, k = start * 2 + axis; i < values.length; i++, k += 2) {
@@ -118,7 +134,7 @@ function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, toleran
     }
     read(x, 0, 0)
     read(y, yVariant, 1)
-    return out
+    return sizeRead ? { displacement: out, size: formOf(frame) } : { displacement: out }
 }
 
 /** Moves each point by the value of a field: `x` to the side, `y` up and down. */
@@ -150,18 +166,17 @@ export const displacePointsNode = defineNode({
         // one unit of a field moves a point by up to `reach` mm
         const reach = Math.max(Math.abs(xAmount) * frame.w, Math.abs(yAmount) * frame.h) * pointScale
         const slot = isDraft() ? 'draft' : 'full'
-        const tolerance = slot === 'draft' ? DRAFT_MM / reach : FULL_TOLERANCE
-        const xCost = x.cost(tolerance)
-        const yCost = y.cost(tolerance)
-        // also when a kept result answers: the same graph is always refused or never
-        spend(xCost + yCost, rows * columns)
+        const tolerance = toleranceFor(reach)
+        // the work of the full result, in a draft and for a kept result too: the same graph is always refused or never
+        spend(x.cost(FULL_TOLERANCE) + y.cost(FULL_TOLERANCE), rows * columns)
         // The costs stand for the tolerance: with the same nodes upstream, an equal cost means that the same octaves
         // count, so a small step of an amount or the scale calculates nothing. The homes:
         // see `Points.home`.
-        const key = [keyOf('x'), yKey, rows, columns, xCost, yCost].join('\n')
-        const result = kept[slot].find((r) => r.key === key) ?? {
+        const key = [keyOf('x'), yKey, rows, columns, x.cost(tolerance), y.cost(tolerance)].join('\n')
+        const form = formOf(frame)
+        const result = kept[slot].find((r) => r.key === key && (r.size === undefined || r.size === form)) ?? {
             key,
-            displacement: sampleBoth(points, x, y, yKey === '' ? 1 : 0, tolerance),
+            ...sampleBoth(points, x, y, yKey === '' ? 1 : 0, tolerance, frame),
         }
         kept[slot] = [...kept[slot].filter((r) => r !== result), result].slice(-KEPT)
         // a copy: the result's buffers are transferred out of the worker

@@ -2,14 +2,22 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ParamValue, Tool, ToolContext } from '../define'
 import { draftPrepare } from '../draft'
 import { compileGraph } from '../graph/compile'
-import { workBudget, ZERO_FIELD, type Field, type FieldContext, type Points } from '../graph/field'
+import {
+    sheetSize,
+    workBudget,
+    ZERO_FIELD,
+    type Field,
+    type FieldContext,
+    type Places,
+    type Points,
+} from '../graph/field'
 import { subGraphs } from '../graph/splits'
 import { allPoints } from '../graph/test-nodes'
 import type { GraphStructure } from '../graph/types'
 import { defaultParams } from '../params'
 import { gridTool } from '../registry'
 import { hashOf, recordColor } from '../test-variants'
-import { noiseNode, octavesNode } from './patterns'
+import { noiseNode, octavesNode, rowNoiseNode } from './patterns'
 import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } from './points'
 
 // counts the noise calculations; the real function still runs
@@ -312,6 +320,63 @@ describe('Displace Points', () => {
         expect(() => displace({ y: heavy })).toThrow('sampled')
     })
 
+    it('a draft and a full result are refused together', () => {
+        const octaves = (field: Field, count: number, gain: number) =>
+            octavesNode.lineArt({ octaves: count, lacunarity: 2, gain }, ctx, { field }, undefined)
+        const rowNoise = rowNoiseNode.lineArt({ noiseScale: 3, noiseMorph: 0.08, seed: 0.4 }, ctx, {}, undefined)
+        const points = pointsOf(2000, 400)
+        // the cost only: the values are not calculated
+        const free = (field: Field): Field => ({ ...field, sample: ZERO_FIELD.sample })
+        // so small that a draft leaves out every octave
+        const small = { xAmount: 0.001, yAmount: 0.001 }
+        for (const run of [draftPrepare, (fn: () => unknown) => fn()]) {
+            const twice = (count: number, gain: number) => free(octaves(octaves(rowNoise, count, gain), count, gain))
+            expect(() => run(() => displace({ points, x: twice(8, 1) }))).toThrow('too much calculation')
+            expect(() => run(() => displace({ points, x: twice(16, 0.5) }, small))).toThrow('too much calculation')
+            expect(() => run(() => displace({ points, x: free(octaves(rowNoise, 16, 0.5)) }, small))).not.toThrow()
+        }
+    })
+
+    describe('a kept displacement and the form of the sheet', () => {
+        const [first, second] = [
+            { w: 180, h: 267 },
+            { w: 160, h: 247 },
+        ]
+        /** Prepares the same graph in each frame; the values and how many times they were calculated. */
+        const inFrames = (value: (at: Places) => number, frames: Size[]) => {
+            let calls = 0
+            const x: Field = {
+                cost: () => 1,
+                sample(at, { variant }, out) {
+                    if (variant === 0) calls++
+                    out.fill(value(at))
+                },
+            }
+            const key = `form${keys++}`
+            const values = frames.map((frame) => {
+                const { displacement } = displacePointsNode.prepare!(
+                    amounts,
+                    { frame },
+                    { points: pointsOf(2, 2), x, y: ZERO_FIELD },
+                    { keyOf: (input) => (input === 'y' ? '' : key), spend: workBudget() }
+                ) as { displacement: Float32Array }
+                return displacement[0]
+            })
+            return { calls, values }
+        }
+
+        it('is used in another form when the pattern does not read the size', () => {
+            expect(inFrames(() => 0.5, [first, second])).toEqual({ calls: 1, values: [0.5, 0.5] })
+        })
+
+        it('is used only in its own form when the pattern reads the size', () => {
+            const { calls, values } = inFrames((at) => at.sizeY, [first, second, first, second])
+            expect(calls).toBe(2)
+            const sizes = [Math.fround(267 / 180), Math.fround(247 / 160)]
+            expect(values).toEqual([...sizes, ...sizes])
+        })
+    })
+
     it('blocks give the same values as one call', () => {
         const pattern = octavesNode.lineArt(
             { octaves: 5, lacunarity: 2.2, gain: 0.5 },
@@ -325,7 +390,8 @@ describe('Displace Points', () => {
         const { displacement } = displace({ points, x })
         for (const variant of [0, 1] as const) {
             const whole = new Float64Array(40_000)
-            pattern.sample(points.home, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance: 1e-4 }, whole)
+            const at = { ...points.home, ...sheetSize(SMALL) }
+            pattern.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance: 1e-4 }, whole)
             expect(displacement.filter((_, i) => i % 2 === variant)).toEqual(Float32Array.from(whole))
         }
         // a chain of nodes keeps an array of this length for each node

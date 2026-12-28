@@ -1,3 +1,6 @@
+import type { Size } from '@xpen/vector/types'
+import { isDraft } from '../draft'
+
 export interface FieldContext {
     /** Factor on the frequency of a pattern. */
     scale: number
@@ -19,7 +22,26 @@ export interface Places {
     z: Float64Array
     /** The number of rows of the source; y of row i is `i / rows`. */
     rows: number
+    /** The size of the sheet in its short sides: 1 and 1.48 for 180 × 267 mm. */
+    sizeX: number
+    sizeY: number
+    /** x and y in short sides, from a source that has them exactly; absent: `x * sizeX`, `y * sizeY`. */
+    shortX?: Float64Array
+    shortY?: Float64Array
 }
+
+/** The places in short sides of the sheet: a distance is the same to the right and down. */
+export function shortSides(at: Places): { x: Float64Array; y: Float64Array } {
+    const scaled = (values: Float64Array, size: number) => values.map((v) => v * size)
+    return { x: at.shortX ?? scaled(at.x, at.sizeX), y: at.shortY ?? scaled(at.y, at.sizeY) }
+}
+
+/** The size of the sheet in its short sides. */
+export function sheetSize({ w, h }: Size): { sizeX: number; sizeY: number } {
+    const unit = Math.min(w, h)
+    return { sizeX: w / unit, sizeY: h / unit }
+}
+
 /** What a `field` wire carries: a value for each place. */
 export interface Field {
     /**
@@ -32,9 +54,24 @@ export interface Field {
     cost(tolerance: number, limit?: number): number
     /** Writes one value for each place into `out`. */
     sample(at: Places, ctx: FieldContext, out: Float64Array): void
+    /** The seed of the pattern, for nodes after it that need noise of their own. */
+    seed?: number
 }
 /** The field of an input with no wire. */
 export const ZERO_FIELD: Field = { cost: () => 0, sample: (at, _ctx, out) => void out.fill(0, 0, at.x.length) }
+
+/** The error of a field value that a full result accepts. The work is counted at it, in a draft too. */
+export const FULL_TOLERANCE = 1e-4
+/** A draft leaves out the parts of a field that together move a point by less than this (mm). */
+const DRAFT_MM = 0.5
+
+/**
+ * The tolerance for a pattern of which one unit moves a point by `reach` mm. A draft is never finer than the full
+ * result: it would calculate more than was counted.
+ */
+export function toleranceFor(reach: number): number {
+    return isDraft() ? Math.max(FULL_TOLERANCE, DRAFT_MM / reach) : FULL_TOLERANCE
+}
 
 /** The pattern calculations that one `prepare` of a whole graph may need. */
 const MAX_WORK = 40_000_000
@@ -79,7 +116,7 @@ export interface Points {
      * Where a field is read for each point. Every source must give the same homes for the same rows and columns:
      * Displace Points keeps its results by the size of the grid and does not compare the homes.
      */
-    home: Places
+    home: Pick<Places, 'x' | 'y' | 'z' | 'rows'>
 }
 /** The points of an input with no wire. */
 export const NO_POINTS: Points = {

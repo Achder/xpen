@@ -4,7 +4,7 @@ import type { Tool } from '../define'
 import { isDraft } from '../draft'
 import { defaultParams } from '../params'
 import { compileGraph } from './compile'
-import type { Points } from './field'
+import { sheetSize, type Points } from './field'
 import { getNodeType } from './nodes'
 import { defineNode, type CompiledTool, type Graph, type NodeLookup, type NodeType } from './types'
 
@@ -265,9 +265,10 @@ export const lift = defineNode({
     inputs: [{ key: 'height', label: 'Height', type: 'field' }, pointsIn],
     output: 'shapes',
     params: {},
-    lineArt: (_p, _c, { points, height }) => {
+    lineArt: (_p, { frame }, { points, height }) => {
         const by = new Float64Array(points.rows * points.columns)
-        height.sample(points.home, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 0 }, by)
+        const at = { ...points.home, ...sheetSize(frame) }
+        height.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 0 }, by)
         const moved = Array.from(allPoints(points), (v, i) => (i % 2 === 0 ? v : v + by[(i - 1) / 2]))
         return { count: 1, lines: [{ part: 0, points: moved }], hides: false }
     },

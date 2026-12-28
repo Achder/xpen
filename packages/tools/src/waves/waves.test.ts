@@ -278,6 +278,23 @@ describe('the pattern of Wave Lines', () => {
         }
     })
 
+    it('a draft and a full result are refused together', () => {
+        const p = defaults({ rows: 400, detail: 2000 })
+        const octaves = (field: Field, count: number, gain: number) =>
+            octavesNode.lineArt({ octaves: count, lacunarity: 2, gain }, { frame }, { field }, undefined)
+        const rowNoise = rowNoiseNode.lineArt(p, { frame }, {}, undefined)
+        // the cost only: the values are not calculated
+        const free = (field: Field): Field => ({ ...field, sample: ZERO_FIELD.sample })
+        // so small that a draft leaves out every octave
+        const small = { ...p, noiseAmp: 0.1 }
+        for (const run of [draftPrepare, (fn: () => unknown) => fn()]) {
+            const twice = (count: number, gain: number) => free(octaves(octaves(rowNoise, count, gain), count, gain))
+            expect(() => run(() => rowsOf(p, twice(8, 1)))).toThrow('too much calculation')
+            expect(() => run(() => rowsOf(small, twice(16, 0.5)))).toThrow('too much calculation')
+            expect(() => run(() => rowsOf(small, free(octaves(rowNoise, 16, 0.5))))).not.toThrow()
+        }
+    })
+
     it('Review Focus 3: values that are not finite, and 1e300', () => {
         const values = [NaN, Infinity, -Infinity, 1e300, -1e300]
         const pattern: Field = {

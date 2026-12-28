@@ -2,8 +2,8 @@ import type { Size } from '@xpen/vector/types'
 import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { ParamValue, ParamValues } from '../define'
-import { coarser, isDraft } from '../draft'
-import type { Field, Places, Spend } from '../graph/field'
+import { coarser } from '../draft'
+import { FULL_TOLERANCE, sheetSize, toleranceFor, type Field, type Places, type Spend } from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
@@ -498,10 +498,6 @@ const GEOMETRY = [
 /** A draft samples each row at a quarter of the points, but keeps one point per this many mm (never more than Detail). */
 const DRAFT_SAMPLE_MM = 0.5
 
-/** The error of a pattern value that a full result accepts. */
-const FULL_TOLERANCE = 1e-4
-/** A draft leaves out the parts of a pattern that together move a point by less than this (mm). */
-const DRAFT_MM = 0.5
 /** The farthest that a pattern moves a point (mm): a very large value stays finite. */
 const MAX_MOVE = 1e6
 
@@ -566,9 +562,11 @@ export function waveRows(p: P, frame: Size, pattern: Field, spend: Spend): WaveR
         y: new Float64Array(samples + 1),
         z: new Float64Array(samples + 1),
         rows: n,
+        ...sheetSize(frame),
     }
-    const tolerance = reach > 0 ? (isDraft() ? DRAFT_MM / reach : FULL_TOLERANCE) : 0
-    if (reach > 0) spend(pattern.cost(tolerance), n * (samples + 1))
+    const tolerance = reach > 0 ? toleranceFor(reach) : 0
+    // the work of the full result, in a draft too: the same graph is always refused or never
+    if (reach > 0) spend(pattern.cost(FULL_TOLERANCE), n * (p.detail + 1))
 
     const out: WaveRow[] = []
     for (let i = 0; i < n; i++) {
