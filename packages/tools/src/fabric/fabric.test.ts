@@ -533,7 +533,9 @@ describe('the pattern of a Cloth', () => {
 
         it.each([1, 10])('a sheet of 1000 × %i mm is refused', (h) => {
             const largest = { ...pattern, foldSize: 1.5, peak: 2 }
-            expect(() => count(workBudget(), p, largest, { w: 1000, h })).toThrow('too much calculation')
+            expect(() => count(workBudget(), p, largest, { w: 1000, h })).toThrow(
+                /too much calculation|too many points/
+            )
         })
 
         it('many cloths on one budget are refused', () => {
@@ -557,20 +559,34 @@ describe('the pattern of a Cloth', () => {
         }
     })
 
-    it('the largest settings of Fabric need less than half of the work limit', () => {
+    describe('the largest settings of Fabric', () => {
         const p = defaults({
             ...{ rows: 400, detail: 600, folds: 6, foldScale: 1.5, foldDepth: 0.6, noise: 1, slide: 1, tilt: 80 },
             ...{ warp: 1, lines: 'both' },
         })
-        for (const f of [
-            { w: 180, h: 267 },
-            { w: 267, h: 180 },
-            { w: 97.3, h: 401.7 },
-        ]) {
-            const budget = workBudget()
-            const twice: Spend = (cost, places) => budget(2 * cost, places)
-            expect(() => count(twice, p, patternOf(p), f)).toThrow('counted')
-        }
+
+        it('need less than half of the work limit on usual sheets', () => {
+            for (const f of [
+                { w: 180, h: 267 },
+                { w: 267, h: 180 },
+                { w: 97.3, h: 401.7 },
+            ]) {
+                const budget = workBudget()
+                const twice: Spend = (cost, places) => budget(2 * cost, places)
+                expect(() => count(twice, p, patternOf(p), f)).toThrow('counted')
+            }
+        })
+
+        it('draw on a strip with the length of A0', () => {
+            // of 20,000 seeds the one with the most points
+            const pattern = patternOf({ ...p, seed: 3.4205 })
+            for (const f of [
+                { w: 1189, h: 100 },
+                { w: 100, h: 1189 },
+            ]) {
+                expect(() => count(workBudget(), p, pattern, f)).toThrow('counted')
+            }
+        })
     })
 
     it('a draft and a full result are refused together', () => {

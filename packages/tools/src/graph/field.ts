@@ -95,12 +95,15 @@ export function toleranceFor(reach: number): number {
     return isDraft() ? Math.max(FULL_TOLERANCE, DRAFT_MM / reach) : FULL_TOLERANCE
 }
 
-/** The pattern calculations that one `prepare` of a whole graph may need. */
-const MAX_WORK = 40_000_000
+/**
+ * The pattern calculations that one `prepare` of a whole graph may need: 1 to 3 s. Fabric at its largest settings on a
+ * strip of 1189 × 100 mm needs 45.2 to 46.9 million, as the seed changes the size of its cloth.
+ */
+const MAX_WORK = 47_000_000
 
 /**
  * The largest cost for one place that is counted: a chain of nodes that each repeat their input can need 16^200. The
- * work limit allows it for 4,000 places.
+ * work limit allows it for 4,700 places.
  */
 export const MAX_COST = 10_000
 
