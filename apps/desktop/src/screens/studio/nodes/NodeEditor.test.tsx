@@ -129,13 +129,13 @@ test('a new node goes into the open group and is selected', async () => {
 })
 
 test('a Warped Grid from the menu is one selected group, in view', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
-    // a column of items with no room between them: the free place is below the view
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(220)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(280)
+    // a column of items with no room between them, and no room beside it: the free place is below the view
     const column = ['core-group', 'core-hidden', 'core-pens', 'core-join']
     useStudio.getState().moveNodes(
         'grid',
-        column.map((id, i) => ({ id, x: 0, y: 100 * i }))
+        column.map((id, i) => ({ id, x: 0, y: 60 * i }))
     )
     render(<Editor start={null} />)
     const viewport = () => document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform
@@ -331,6 +331,8 @@ test.each([
     { names: ['Noise', 'Wave'], height: 32 },
     // two inputs with a row each: both fit only at a smaller zoom
     { names: ['Math', 'Math'], height: 76 },
+    // more than the view has places for
+    { names: Array(9).fill('Math'), height: 76 },
 ])('nodes added one after the other stay clear of the toolbar in a low editor: $names', async ({ names, height }) => {
     const size = { width: 800, height: 280 }
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(size.width)
@@ -342,9 +344,10 @@ test.each([
         await userEvent.click(button(name))
     }
     const { transform } = document.querySelector<HTMLElement>('.react-flow__viewport')!.style
-    const [, y, zoom] = /translate\(.+px, ?(.+)px\) scale\((.+)\)/.exec(transform)!.map(Number)
+    // no y when it is 0
+    const [, y, zoom] = /translate\([^,]+?(?:, ?(.+)px)?\) scale\((.+)\)/.exec(transform)!.map((n) => Number(n ?? 0))
     const tops = currentGraph(useStudio.getState())
-        .nodes.slice(-2)
+        .nodes.slice(-names.length)
         .map((n) => n.y * zoom + y)
     // the buttons and the path of the group end above 84 px
     for (const top of tops) expect(top).toBeGreaterThanOrEqual(84)
@@ -363,4 +366,20 @@ test('a number wire keeps the drawing, in one undo step', () => {
     s.connect('grid', { from: 'n1', to: 'core-noise', input: 'time' })
     expect(drawn()).toBe(time)
     expect(steps()).toBe(before + 1)
+})
+
+test('new nodes go to free places in view, and the view does not move', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    render(<Editor start="core-group" />)
+    const { transform } = document.querySelector<HTMLElement>('.react-flow__viewport')!.style
+    for (let i = 0; i < 4; i++) {
+        await userEvent.click(button('Add node'))
+        await userEvent.click(button('Math'))
+    }
+    expect(document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform).toBe(transform)
+    const places = currentGraph(useStudio.getState())
+        .nodes.slice(-4)
+        .map((n) => `${n.x} ${n.y}`)
+    expect(new Set(places).size).toBe(4)
 })

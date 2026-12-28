@@ -1,4 +1,4 @@
-import { canConnect, editorLevel, groupPath, itemSize, MOVE_GAP, type Graph, type LevelItem } from '@xpen/tools'
+import { canConnect, editorLevel, groupPath, itemSize, type Graph, type LevelItem } from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { useStudio } from '../../../state/studio'
 import { findTemplate } from '../../../state/templates'
 import { AddNodeMenu } from './AddNodeMenu'
-import { deleteAllowed, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode, type Level } from './flow-model'
+import { deleteAllowed, flowEdges, flowNodes, freeSpot, inView, wireOf, type FlowNode, type Level } from './flow-model'
 import { flowNodeTypes } from './GraphNodeView'
 import { GroupActions, type GroupKeys } from './GroupActions'
 import { GroupPath } from './GroupPath'
@@ -71,8 +71,8 @@ interface Edited {
 }
 
 /**
- * The buttons of a level. What an action makes comes into view when it is outside: a new node starts at the centre of
- * the visible area, and moves below the nodes there.
+ * The buttons of a level. What an action makes comes into view when it is outside: a new node only when no place in view
+ * is free (`freeSpot`).
  */
 function LevelToolbar({
     templateId,
@@ -95,11 +95,20 @@ function LevelToolbar({
     container: RefObject<HTMLDivElement | null>
     actionsRef: RefObject<GroupKeys | null>
 }) {
-    const { screenToFlowPosition, getViewport, setViewport } = useReactFlow()
+    const { getViewport, setViewport } = useReactFlow()
     const { optionsStore } = useReactFlowStoreApi()
 
-    function reveal({ made, others }: Edited) {
+    const { padding } = fitOptions(open)
+
+    /** What the editor shows now; the size is 0 without a layout. */
+    function viewNow() {
         const { clientWidth: width, clientHeight: height } = container.current ?? { clientWidth: 0, clientHeight: 0 }
+        return { ...getViewport(), width, height, top: parseInt(padding.top) }
+    }
+    /** Brings what an action made into view. Nothing moves when it is there already. */
+    function reveal({ made, others }: Edited) {
+        const v = viewNow()
+        const { width, height, top } = v
         if (made.length === 0 || width === 0 || height === 0) return
         const boundsOf = (items: readonly LevelItem[]) => {
             const boxes = items.map((i) => ({ x: i.x, y: i.y, ...itemSize(i) }))
@@ -110,41 +119,24 @@ function LevelToolbar({
                 bottom: Math.max(...boxes.map((b) => b.y + b.height)),
             }
         }
-        // The item just above stays in view too, often the node made before: it must not go under the toolbar.
         const own = boundsOf(made)
-        const above = others
-            .filter((i) => {
-                const b = boundsOf([i])
-                const gap = own.y - b.bottom
-                // 1: the rounding of far positions
-                return b.x < own.right && own.x < b.right && gap >= 0 && gap <= MOVE_GAP + 1
-            })
-            .sort((a, b) => boundsOf([b]).bottom - boundsOf([a]).bottom)
-        const { x, y, right, bottom } = boundsOf([...made, ...above.slice(0, 1)])
-        const { padding } = fitOptions(open)
-        const v = getViewport()
-        type View = typeof v
-        const top = parseInt(padding.top)
-        // the zoom buttons (left) and the minimap (right) cover the bottom corners, with their margin of 15 px
-        const inCorner = (v: View) =>
-            bottom * v.zoom + v.y > height - 95 && (x * v.zoom + v.x < 41 || right * v.zoom + v.x > width - 135)
-        const visible =
-            !inCorner(v) &&
-            x * v.zoom + v.x >= 0 &&
-            right * v.zoom + v.x <= width &&
-            y * v.zoom + v.y >= top &&
-            bottom * v.zoom + v.y <= height
-        if (visible) return
-        const bounds = { x, y, width: right - x, height: bottom - y }
-        // the zoom of now is the largest one: it gets smaller only when the items need it
-        const centred = getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding)
-        // the shortest way into view keeps more of the items above
-        const near = {
-            x: Math.min(Math.max(v.x, width * 0.05 - x * v.zoom), width * 0.95 - right * v.zoom),
-            y: Math.max(Math.min(v.y, height * 0.95 - bottom * v.zoom), top - y * v.zoom),
-            zoom: v.zoom,
+        if (inView(own, v)) return
+        const viewOf = ({ x, y, right, bottom }: typeof own) => {
+            // the shortest way into view, when all fits at the zoom of now; else the largest zoom that shows all
+            const near = {
+                ...v,
+                x: Math.min(Math.max(v.x, width * 0.05 - x * v.zoom), width * 0.95 - right * v.zoom),
+                y: Math.max(Math.min(v.y, height * 0.95 - bottom * v.zoom), top - y * v.zoom),
+            }
+            if (inView({ x, y, right, bottom }, near)) return near
+            const bounds = { x, y, width: right - x, height: bottom - y }
+            return { ...v, ...getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding) }
         }
-        void setViewport(centred.zoom < v.zoom || inCorner(near) ? centred : near)
+        // What is in view now stays in view: with no room left the zoom gets smaller, and nothing goes under the toolbar.
+        // At the smallest zoom only what was made counts.
+        const all = viewOf(boundsOf([...made, ...others.filter((i) => inView(boundsOf([i]), v))]))
+        const { x, y, zoom } = inView(own, all) ? all : viewOf(own)
+        void setViewport({ x, y, zoom })
     }
     function run(action: () => void) {
         const edited = edit(action)
@@ -160,12 +152,8 @@ function LevelToolbar({
                 graph={graph}
                 group={open}
                 onAdd={(type) => {
-                    const rect = container.current?.getBoundingClientRect()
-                    const at = screenToFlowPosition({
-                        x: rect ? rect.left + rect.width / 2 : 0,
-                        y: rect ? rect.top + rect.height / 2 : 0,
-                    })
-                    run(() => useStudio.getState().addNode(templateId, type, freeSpot(level.items, type, at), open))
+                    const at = freeSpot(level.items, type, viewNow())
+                    run(() => useStudio.getState().addNode(templateId, type, at, open))
                 }}
             />
             <GroupActions ref={actionsRef} templateId={templateId} graph={graph} ids={ids} run={run} />

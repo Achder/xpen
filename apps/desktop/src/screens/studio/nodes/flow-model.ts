@@ -1,5 +1,6 @@
 import {
     getNodeType,
+    itemSize,
     roomBelow,
     type ItemBox,
     type editorLevel,
@@ -90,17 +91,54 @@ export function flowEdges(prev: readonly Edge[], level: Level): Edge[] {
     })
 }
 
-/** `at`, moved down when a new node of `type` would cover one of `items` there. */
-export function freeSpot(
-    items: readonly ItemBox[],
-    type: string,
-    at: { x: number; y: number }
-): { x: number; y: number } {
+/** The viewport of the library with the size of the editor, and where the free area below the toolbar starts, in px. */
+export interface View {
+    x: number
+    y: number
+    zoom: number
+    width: number
+    height: number
+    top: number
+}
+
+/** Whether a place in the flow is all in view: inside the editor, not under the toolbar or behind another panel. */
+export function inView(box: { x: number; y: number; right: number; bottom: number }, view: View): boolean {
+    const [left, right] = [box.x, box.right].map((x) => x * view.zoom + view.x)
+    const [top, bottom] = [box.y, box.bottom].map((y) => y * view.zoom + view.y)
+    // the zoom buttons (left) and the minimap (right) cover the bottom corners, with their margin of 15 px
+    const inCorner = bottom > view.height - 95 && (left < 41 || right > view.width - 135)
+    // 0.5: a place that was made to fit can be a rounding error outside
+    return (
+        !inCorner && left >= -0.5 && right <= view.width + 0.5 && top >= view.top - 0.5 && bottom <= view.height + 0.5
+    )
+}
+
+/** From one column of new nodes to the next: a bit more than the width of an item, one step of a chain. */
+const COLUMN_STEP = 220
+
+/**
+ * The place for a new node of `type`: the centre of the view, or the first free place below it. When that is out of
+ * view, the first one in view in the columns right of it, then left of it, then above it, each from the toolbar down.
+ * With no free place in view it is the one below the centre.
+ */
+export function freeSpot(items: readonly ItemBox[], type: string, view: View): { x: number; y: number } {
     // a sub graph is no node type: its group shows one output, which takes no room
     const { inputs = [], sockets = [], output = null } = getNodeType(type) ?? {}
     const numbers = sockets.map(() => ({ label: '', type: 'number' as const }))
-    const box = { ...at, inputs: [...inputs, ...numbers], outputs: output === null ? [] : [output] }
-    return { x: at.x, y: at.y + roomBelow([box], items) }
+    const box = { inputs: [...inputs, ...numbers], outputs: output === null ? [] : [output] }
+    const { width, height } = itemSize(box)
+    const below = (x: number, y: number) => ({ x, y: y + roomBelow([{ ...box, x, y }], items) })
+    const fits = ({ x, y }: { x: number; y: number }) => inView({ x, y, right: x + width, bottom: y + height }, view)
+
+    // the middle of the node: with its left side there, a column less fits beside it
+    const x = (view.width / 2 - view.x) / view.zoom - width / 2
+    const first = below(x, (view.height / 2 - view.y) / view.zoom)
+    if (fits(first)) return first
+    const count = Math.ceil(view.width / 2 / view.zoom / COLUMN_STEP)
+    const right = Array.from({ length: count }, (_, i) => i + 1)
+    const columns = [...right, ...right.map((n) => -n), 0]
+    const top = (view.top - view.y) / view.zoom
+    return columns.map((n) => below(x + n * COLUMN_STEP, top)).find(fits) ?? first
 }
 
 /**

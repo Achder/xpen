@@ -1,6 +1,6 @@
-import { getTemplate, groupItems, editorLevel, type Graph } from '@xpen/tools'
+import { getNodeType, getTemplate, groupItems, editorLevel, itemSize, type Graph } from '@xpen/tools'
 import { describe, expect, test } from 'vitest'
-import { edgeId, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode, type Level } from './flow-model'
+import { edgeId, flowEdges, flowNodes, freeSpot, inView, wireOf, type FlowNode, type Level } from './flow-model'
 
 const knot = getTemplate('knot')!.graph
 /** The nodes of the Knot template, in the order of its graph. */
@@ -225,6 +225,9 @@ describe('wireOf', () => {
     })
 })
 
+/** A view of 1000 × 1000 with the middle of the top side of a new node at its centre, the node itself at x, y. */
+const centredAt = (x: number, y: number) => ({ x: 400 - x, y: 500 - y, zoom: 1, width: 1000, height: 1000, top: 0 })
+
 test('freeSpot moves a new node below what it would cover, by the heights of both', () => {
     const box = (y: number, inputs: number) => ({
         x: 0,
@@ -232,16 +235,77 @@ test('freeSpot moves a new node below what it would cover, by the heights of bot
         inputs: Array.from({ length: inputs }, () => ({ label: 'Field', type: 'field' as const })),
         outputs: [null],
     })
-    expect(freeSpot([box(0, 1)], 'noise', { x: 200, y: 0 })).toEqual({ x: 200, y: 0 })
-    expect(freeSpot([box(0, 1)], 'noise', { x: 199, y: 0 }).y).toBeGreaterThan(0)
+    expect(freeSpot([box(0, 1)], 'noise', centredAt(200, 0))).toEqual({ x: 200, y: 0 })
+    expect(freeSpot([box(0, 1)], 'noise', centredAt(199, 0)).y).toBeGreaterThan(0)
     // three inputs: three rows below the name
-    const low = freeSpot([box(0, 3)], 'noise', { x: 100, y: 75 })
+    const low = freeSpot([box(0, 3)], 'noise', centredAt(100, 75))
     expect(low.x).toBe(100)
     expect(low.y).toBeGreaterThanOrEqual(98)
     // Displace Points is as high itself
-    expect(freeSpot([box(80, 1)], 'noise', { x: 0, y: 0 }).y).toBe(0)
-    expect(freeSpot([box(80, 1)], 'displace-points', { x: 0, y: 0 }).y).toBeGreaterThanOrEqual(112)
+    expect(freeSpot([box(80, 1)], 'noise', centredAt(0, 0)).y).toBe(0)
+    expect(freeSpot([box(80, 1)], 'displace-points', centredAt(0, 0)).y).toBeGreaterThanOrEqual(112)
     // Math shows the sockets of two params
-    expect(freeSpot([box(60, 1)], 'noise', { x: 0, y: 0 }).y).toBe(0)
-    expect(freeSpot([box(60, 1)], 'math', { x: 0, y: 0 }).y).toBeGreaterThanOrEqual(92)
+    expect(freeSpot([box(60, 1)], 'noise', centredAt(0, 0)).y).toBe(0)
+    expect(freeSpot([box(60, 1)], 'math', centredAt(0, 0)).y).toBeGreaterThanOrEqual(92)
+})
+
+describe('the visible area', () => {
+    const view = { x: 0, y: 0, zoom: 1, width: 1000, height: 400, top: 84 }
+    const math = {
+        inputs: getNodeType('math')!.sockets!.map((label) => ({ label, type: 'number' as const })),
+        outputs: [null],
+    }
+    const boxOf = ({ x, y }: { x: number; y: number }) => {
+        const { width, height } = itemSize(math)
+        return { x, y, right: x + width, bottom: y + height }
+    }
+
+    test('inView: not under the toolbar, outside or behind the zoom buttons and the minimap', () => {
+        const at = (x: number, y: number, v = view) => inView(boxOf({ x, y }), v)
+        expect(at(400, 84)).toBe(true)
+        expect(at(400, 80)).toBe(false)
+        expect(at(400, 324)).toBe(true)
+        expect(at(400, 330)).toBe(false)
+        expect(at(10, 200)).toBe(true)
+        expect(at(10, 300)).toBe(false)
+        expect(at(790, 200)).toBe(true)
+        expect(at(790, 300)).toBe(false)
+        expect(at(-5, 200)).toBe(false)
+        expect(at(805, 200)).toBe(false)
+        // the same place in another view
+        expect(at(200, 160, { ...view, x: 0, y: 4, zoom: 0.5 })).toBe(true)
+        expect(at(200, 158, { ...view, x: 0, y: 4, zoom: 0.5 })).toBe(false)
+    })
+
+    test('freeSpot: the centre, below it, then right and left, and out of view only when all is full', () => {
+        const items: { x: number; y: number }[] = []
+        const add = () => {
+            const spot = freeSpot(
+                items.map((i) => ({ ...math, ...i })),
+                'math',
+                view
+            )
+            items.push(spot)
+            return spot
+        }
+        expect(add()).toEqual({ x: 400, y: 200 })
+        expect(add()).toEqual({ x: 400, y: 316 })
+        // the right column, from the toolbar down
+        expect(add()).toEqual({ x: 620, y: 84 })
+        expect(add()).toEqual({ x: 620, y: 200 })
+        expect(add()).toEqual({ x: 620, y: 316 })
+        expect(add()).toEqual({ x: 180, y: 84 })
+        while (inView(boxOf(items.at(-1)!), view)) {
+            add()
+            expect(items.length).toBeLessThan(30)
+        }
+        // no two of them cover each other
+        for (const a of items)
+            for (const b of items)
+                expect(a === b || Math.abs(a.x - b.x) >= 200 || Math.abs(a.y - b.y) >= itemSize(math).height).toBe(true)
+        const last = items.pop()!
+        expect(last.x).toBe(400)
+        expect(last.y).toBeGreaterThan(316)
+        expect(items.every((i) => inView(boxOf(i), view))).toBe(true)
+    })
 })
