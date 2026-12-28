@@ -67,7 +67,8 @@ export const warpNode = defineNode({
     category: 'pattern',
     inputs: [{ key: 'field', label: 'Field', type: 'field' }],
     output: 'field',
-    params: { warp: displaceSheet.warp },
+    // the hint of the sheet speaks of hills, but the input can be any pattern
+    params: { warp: { ...displaceSheet.warp, hint: 'How much the pattern twists and swirls.' } },
     lineArt({ warp }, _ctx, { field: input }) {
         if (warp === 0 || input === ZERO_FIELD) return input
         // the two noises and the pass

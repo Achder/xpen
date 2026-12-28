@@ -170,6 +170,17 @@ describe('the pattern of Lifted Rows', () => {
         expect(rowsOf(p, ZERO_FIELD)).toEqual(rowsOf({ ...p, amplitude: 0 }))
     })
 
+    it('without a pattern no area noise is calculated', () => {
+        const p = {
+            ...defaults(),
+            get areaScale(): number {
+                throw new Error('read')
+            },
+        }
+        expect(rowsOf(p, ZERO_FIELD)).toHaveLength(40)
+        expect(() => rowsOf(p, constant(1))).toThrow('read')
+    })
+
     it('Amplitude 0 reads no pattern', () => {
         const heavy: Field = {
             cost: () => Infinity,
@@ -226,9 +237,12 @@ describe('the Displace chain', () => {
         expect(Object.keys(liftedRowsNode.params)).toEqual(rowKeys.filter((key) => !moved.includes(key)))
         expect(Object.keys(displaceColoursNode.params)).toEqual(colourKeys)
         const sheet = displaceSheet as Record<string, unknown>
-        for (const { params } of [liftedRowsNode, hillsNode, warpNode]) {
+        for (const { params } of [liftedRowsNode, hillsNode]) {
             for (const [key, spec] of Object.entries(params)) expect(spec).toBe(sheet[key])
         }
+        // Warp takes any pattern: its hint names no hills
+        const { hint } = warpNode.params.warp
+        expect(warpNode.params.warp).toEqual({ ...displaceSheet.warp, hint })
         for (const [key, spec] of Object.entries(displaceColoursNode.params)) expect(spec).toBe(sheet[key])
     })
 

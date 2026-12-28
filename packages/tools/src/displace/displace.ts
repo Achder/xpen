@@ -3,7 +3,15 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
-import { FULL_TOLERANCE, sheetSize, toleranceFor, type Field, type Places, type Spend } from '../graph/field'
+import {
+    FULL_TOLERANCE,
+    sheetSize,
+    toleranceFor,
+    ZERO_FIELD,
+    type Field,
+    type Places,
+    type Spend,
+} from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
@@ -228,8 +236,8 @@ export function displaceRows(p: P, frame: Size, pattern: Field, spend: Spend): R
     const unit = Math.min(frame.w, frame.h)
     const area = areaOf(p, pattern.seed ?? 0)
 
-    // one unit of the pattern moves a point by `reach` mm; at 0 the pattern is not read
-    const reach = Math.abs(p.amplitude) * spacing
+    // one unit of the pattern moves a point by `reach` mm; at 0 neither the pattern nor the area noise is read
+    const reach = pattern === ZERO_FIELD ? 0 : Math.abs(p.amplitude) * spacing
     const values = new Float64Array(samples + 1)
     const xs = Float64Array.from(values, (_, k) => left + (k / samples) * width)
     const shortX = xs.map((x) => x / unit)
