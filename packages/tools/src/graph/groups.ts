@@ -9,6 +9,9 @@ import type { Graph, GraphGroup, GraphNode, NodeInput, NodeLookup, SocketType, W
 const COPY_OFFSET = 40
 /** The room between the content of an open group and the outside items. */
 const OUTSIDE_GAP = 240
+/** The height that an outside item is given: its title and gap, and each input. */
+const OUTSIDE_HEIGHT = 56
+const OUTSIDE_INPUT_HEIGHT = 24
 
 /** The groups that `group` is in, from the outermost, and the group itself; none for null or an unknown group. */
 export function groupPath(graph: Graph, group: string | null): GraphGroup[] {
@@ -117,7 +120,8 @@ export function groupItems(graph: Graph, ids: readonly string[], types: NodeLook
     const names = new Set(groups.map((g) => g.name))
     let name = 'Group'
     for (let n = 2; names.has(name); n++) name = `Group ${n}`
-    const mean = (axis: 'x' | 'y') => all.reduce((sum, item) => sum + item[axis], 0) / all.length
+    // divided first: the sum of far positions can be infinite
+    const mean = (axis: 'x' | 'y') => all.reduce((sum, item) => sum + item[axis] / all.length, 0)
     const group: GraphGroup = { id, name, x: mean('x'), y: mean('y'), inputs: [], outputs: [] }
     const next: Graph = {
         ...graph,
@@ -379,8 +383,7 @@ export function levelOf(
             inputs,
             outputs: used.outputs.size > 0 ? outputsOf(n.id) : [],
         })
-        // a line of the item for each input
-        next[side] += 56 + 24 * Math.max(1, inputs.length)
+        next[side] += OUTSIDE_HEIGHT + OUTSIDE_INPUT_HEIGHT * Math.max(1, inputs.length)
     }
     return { items, wires }
 }

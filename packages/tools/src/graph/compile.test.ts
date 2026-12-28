@@ -154,6 +154,24 @@ describe('compileGraph params', () => {
         expect(tool.flatKey('b', 'n')).toBe('b.n')
     })
 
+    it('gives a param the flat key and the look of the sheet; that key is free for no other node', () => {
+        const look = { label: 'Size', section: 'Shape', min: 0, max: 9, step: 3, visual: 'size' } as const
+        const tool = compileGraph(structureOf(S2), testTypes, {
+            // `a` is before `b` and has the keys `seed` and `n` too
+            specs: { 'b.n': { key: 'seed', ...look }, 'b.alpha': { key: 'fade' } },
+        })
+        const flats = Object.fromEntries(Object.entries(tool.owners).map(([k, o]) => [`${o.node}.${o.key}`, k]))
+        expect(flats).toMatchObject({ 'b.n': 'seed', 'b.alpha': 'fade', 'a.seed': 'a.seed', 'a.n': 'n' })
+        expect(flats['b.seed']).toBe('b.seed')
+        expect(tool.params.seed).toMatchObject(look)
+        expect(tool.flatKey('b', 'n')).toBe('seed')
+        const lines = tool.lineArt({ ...d(tool), n: 1, seed: 2 }, { frame }, undefined)
+        expect(lines.map((l) => l.points)).toEqual([
+            [0, 0, 100, 50],
+            [0, 0, 200, 50],
+        ])
+    })
+
     it('puts the params of an order first, in that order, then the others in node order', () => {
         const plain = Object.keys(compile(S2).params)
         const tool = compileGraph(structureOf(S2), testTypes, { order: ['b.seed', 'a.seed', 'zz.n', 'b.seed'] })

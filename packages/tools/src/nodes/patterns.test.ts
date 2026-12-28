@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from '../define'
 import { checkWork, ZERO_FIELD, type Field, type FieldContext, type Places } from '../graph/field'
-import { computeDisplacement, usefulOctaves, type GridNoise } from '../grid/field'
+import { usefulOctaves } from '../grid/field'
 import { gridSheet } from '../grid/grid'
 import { sanitizeParams } from '../params'
 import { frequencyNode, noiseNode, octavesNode } from './patterns'
 
 const ctx = {} as ToolContext
 
+type GridNoise = Record<
+    'xShapes' | 'yShapes' | 'noiseFreq' | 'lacunarity' | 'gain' | 'time' | 'seed' | 'octaves',
+    number
+>
 const defaults: GridNoise = {
     xShapes: gridSheet.xShapes.default,
     yShapes: gridSheet.yShapes.default,
@@ -18,7 +22,6 @@ const defaults: GridNoise = {
     seed: gridSheet.seed.default,
     octaves: gridSheet.octaves.default,
 }
-const other = { noiseFreq: 1.7, time: 0.3, octaves: 4, lacunarity: 1.6, gain: 0.6, seed: 0.77 }
 
 const noise = (seed: number, time: number) => noiseNode.lineArt({ seed, time }, ctx, {}, undefined)
 const octaves = (field: Field, count: number, lacunarity: number, gain: number) =>
@@ -43,7 +46,7 @@ function gridPlaces({ xShapes, yShapes }: GridNoise): Places {
     return at
 }
 
-/** (dx, dy) of each place, as `computeDisplacement` lays them out. */
+/** (dx, dy) of each place. */
 function displacement(field: Field, at: Places, tolerance: number): Float32Array {
     const out = new Float32Array(at.x.length * 2)
     const values = new Float64Array(at.x.length)
@@ -63,20 +66,12 @@ function firstDifference(a: Float32Array, b: Float32Array) {
 }
 
 describe('pattern nodes', () => {
-    it.each([
-        ['the Grid defaults', defaults],
-        ['other values', { ...defaults, ...other }],
-        ['gain 1', { ...defaults, ...other, gain: 1 }],
-    ])('gives computeDisplacement bit for bit: %s', (_name, n) => {
-        const expected = computeDisplacement(n, 0, n.yShapes)
-        expect(firstDifference(displacement(chain(n), gridPlaces(n), 1e-4), expected)).toBe(-1)
-    })
-
     it('a larger tolerance leaves out octaves', () => {
         const count = usefulOctaves(defaults, 0.01)
         expect(count).toBeLessThan(usefulOctaves(defaults))
-        const expected = computeDisplacement(defaults, 0, defaults.yShapes, count)
-        expect(firstDifference(displacement(chain(defaults), gridPlaces(defaults), 0.01), expected)).toBe(-1)
+        const at = gridPlaces(defaults)
+        const fewer = displacement(chain({ ...defaults, octaves: count }), at, 1e-4)
+        expect(firstDifference(displacement(chain(defaults), at, 0.01), fewer)).toBe(-1)
     })
 
     it('gives 0 when no octave counts and for an input with no wire', () => {

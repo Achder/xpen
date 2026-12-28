@@ -76,33 +76,6 @@ const atomValues = (p: Values): Values => Object.fromEntries(Object.entries(p).m
 const gridValues = (over: Values = {}): Values => ({ ...defaultParams(gridTool.params), ...over })
 
 const COLUMNS = { yStrokeWidth: 0.2 }
-const cases: { name: string; over: Values }[] = [
-    { name: 'default', over: {} },
-    { name: 'columns', over: COLUMNS },
-    { name: 'only columns', over: { xStrokeWidth: 0, yStrokeWidth: 0.2 } },
-    { name: 'widths 0', over: { xStrokeWidth: 0, yStrokeWidth: 0 } },
-    { name: 'moved', over: { ...COLUMNS, xOffset: 0.2, yOffset: -0.1, scale: 1.3, xAmp: -0.5, yAmp: 0.3 } },
-    {
-        name: 'noise changed',
-        over: { ...COLUMNS, noiseFreq: 1.7, time: 0.3, octaves: 4, lacunarity: 1.6, gain: 0.6, seed: 0.77 },
-    },
-    { name: 'xShapes 1', over: { ...COLUMNS, xShapes: 1 } },
-    { name: 'yShapes 1', over: { ...COLUMNS, yShapes: 1 } },
-    {
-        name: 'border place',
-        over: { ...COLUMNS, border: true, borderInset: 5, placeRotation: 30, placeScale: 150, placeX: 10 },
-    },
-]
-const compared = cases.flatMap((c) =>
-    [true, false].flatMap((fill) =>
-        [SMALL, BIG].map((frame) => ({
-            name: `${c.name}${fill ? '' : ' no fill'} ${frame.w}x${frame.h}`,
-            over: { ...c.over, fill },
-            frame,
-        }))
-    )
-)
-
 /** Everything that a tool gives for these values. */
 async function outputOf(tool: Tool<any, any>, p: Values, frame: Size, draft = false) {
     const run = () => tool.prepare!(p, { frame })
@@ -133,33 +106,24 @@ let keys = 0
 describe('the atoms of the grid', () => {
     const atoms = compileGraph(atomGraph())
 
-    it('has a param for each param of the Grid tool', () => {
-        expect(Object.keys(atoms.params).sort()).toEqual(Object.keys(gridTool.params).map(renamed).sort())
-    })
-
-    it.each(compared)('draws what Warped Grid draws: $name', { timeout: 60_000 }, async ({ over, frame }) => {
-        const p = gridValues(over)
-        const q = atomValues(p)
-        expect(await outputOf(atoms, q, frame)).toEqual(await outputOf(gridTool, p, frame))
-        const gestures = (tool: Tool<any, any>, values: Values) => tool.canvas!(values, frame, undefined)
-        const want = JSON.stringify(gestures(gridTool, p), (k, v) => (k === 'key' ? renamed(v) : v))
-        expect(JSON.stringify(gestures(atoms, q))).toBe(want)
-    })
-
-    it.each([0.1, 0.59, 1, 1.3, 2])(
-        'draws the draft that Warped Grid draws: scale %d',
-        { timeout: 60_000 },
-        async (scale) => {
-            for (const frame of [SMALL, BIG]) {
-                const p = gridValues({ ...COLUMNS, scale })
-                const q = atomValues(p)
-                const draft = await outputOf(atoms, q, frame, true)
-                expect(draft).toEqual(await outputOf(gridTool, p, frame, true))
-                expect(draft.lineArt).not.toBe((await outputOf(atoms, q, frame)).lineArt)
-                expect(draftPrepare(() => atoms.prepare!(q, { frame })).coarse).toBe(true)
-            }
+    // Recorded on 7b7b71b from the Warped Grid node: line art and colour in 100 x 150, then in 180 x 267.
+    it.each([
+        [0.1, ['3023cb48d0a8a9ce', '02b6f50f2e8b9b94', '0be795fbe22853a7', '01e711818b751a63']],
+        [0.59, ['8eebb394383fddfc', 'f9feb72dad954b5c', 'fbec6ff30ecf7016', 'c4439a4d8afdee79']],
+        [1, ['23cca775e9f9b7a3', 'c0d395c4c595bca8', 'cb9db1b1d0bad734', 'd1a84fdc3b12863d']],
+        [1.3, ['3f4035261fa03718', '22795d08960cc185', 'e2cecc1b6cdc88cd', '8a2d36525f3fde20']],
+        [2, ['9cd27396e138af45', '7323121d8ab68dc7', 'bbae1830e6c6b19d', '045da1f8ee438557']],
+    ])('draws the recorded draft: scale %d', { timeout: 60_000 }, async (scale, recorded) => {
+        const hashes: string[] = []
+        for (const frame of [SMALL, BIG]) {
+            const q = atomValues(gridValues({ ...COLUMNS, scale }))
+            const draft = await outputOf(atoms, q, frame, true)
+            hashes.push(draft.lineArt, draft.colour)
+            expect(draft.lineArt).not.toBe((await outputOf(atoms, q, frame)).lineArt)
+            expect(draftPrepare(() => atoms.prepare!(q, { frame })).coarse).toBe(true)
         }
-    )
+        expect(hashes).toEqual(recorded)
+    })
 
     it('prepares again for the scale of the points, also with no Hidden Lines', () => {
         const g = atomGraph()

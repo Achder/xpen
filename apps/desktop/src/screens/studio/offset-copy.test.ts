@@ -49,6 +49,22 @@ describe('offsetParams', () => {
     })
 })
 
+it('an offset copy of Grid is unchanged', () => {
+    const params = defaultParams(gridTool.params)
+    // recorded on 7b7b71b, where these were params of one node
+    expect(offsetParams(gridTool, params, 0.42)).toEqual({
+        ...params,
+        noiseFreq: 0.78746,
+        gain: 0.334,
+        xShapes: 126,
+        yShapes: 389,
+        xAmp: 0.891,
+        yAmp: 0.693,
+        xStrokeWidth: 0.185,
+        yStrokeWidth: 0.026,
+    })
+})
+
 describe('offset strength', () => {
     const tool = tools.find((t) => canOffset(t, defaultParams(t.params)))!
     const params = defaultParams(tool.params)

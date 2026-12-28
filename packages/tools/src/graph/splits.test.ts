@@ -11,16 +11,17 @@ import { swirlySheet } from '../swirly/swirly'
 import { orbSheet } from '../orb/orb'
 import { ribbonSheet } from '../ribbon/ribbon'
 import { getTemplate, splitTemplate } from '../templates'
-import { sharedSpecMismatches } from '../test-variants'
+import { hashOf, recordColor, sharedSpecMismatches } from '../test-variants'
 import { textSheet } from '../text/text'
 import { twistSheet } from '../twist/twist'
 import { wavesSheet } from '../waves/waves'
 import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
+import { groupPath, nodesIn } from './groups'
 import { getNodeType, nodeTypes } from './nodes'
-import { missingNodeTypes } from './panel'
-import { coreSplits, expandSplits, ringsChain, type SplitStep } from './splits'
+import { missingNodeTypes, panelSchema } from './panel'
+import { coreSplits, expandSplits, expandSubGraphs, gridChain, ringsChain, subGraphs, type SplitStep } from './splits'
 import { graphOf, testTypes } from './test-nodes'
 import { defineNode, type NodeLookup, type SpecOverride, type Template } from './types'
 import { toolOf, valuesOf } from './values'
@@ -386,17 +387,6 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['text', textSheet, []],
         ['city', citySheet, []],
     ] as const
-    const chainIds = new Set([
-        'core',
-        'core-fill',
-        'core-hatch',
-        'core-hidden',
-        'core-pens',
-        'core-connect',
-        'core-join',
-        'core-colours',
-        'core-bg',
-    ])
     /** The tools whose old graph has no Position. */
     const unplaced = new Set(['text', 'city'])
     /**
@@ -424,7 +414,8 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
             // the old core node had every key the chain nodes of the template pin
             exposed: getTemplate(id)!.graph.exposed.map((ref) => {
                 const [node, key] = ref.split('.')
-                return chainIds.has(node) ? `core.${key}` : ref
+                const old = getTemplate(id)!.specs?.[ref]?.key ?? key
+                return node === 'core' || node.startsWith('core-') ? `core.${old}` : ref
             }),
         }
     }
@@ -438,6 +429,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(g.nodes).toEqual(template.graph.nodes)
         expect(g.wires).toEqual(template.graph.wires)
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed))
+        expect(g.groups).toEqual(template.graph.groups)
         expect(toolOf(g).id).toBe(id)
     })
 
@@ -601,7 +593,10 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         old.exposed = old.exposed.filter((ref) => ref !== 'core.octaves' && ref !== 'core.columnPen')
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
-        expect(params('core')).toMatchObject({ yStrokeWidth: 0.2, fill: false, xShapes: 60 })
+        expect(params('core')).toEqual({ xStrokeWidth: 0.159, yStrokeWidth: 0.2, fill: false })
+        expect(params('core-points')).toEqual({ columns: 60, rows: 371, xOffset: 0, yOffset: 0 })
+        expect(params('core-freq')).toEqual({ frequency: 0.78821 })
+        expect(params('core-displace')).toEqual({ xAmount: 0.848, yAmount: 0.698 })
         expect(params('core-hidden')).toEqual({})
         expect(params('core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
         expect(params('core-join')).toEqual({})
@@ -609,7 +604,8 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(params('plot').penMode).toBe('multi')
         expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
         expect(g.wires).toEqual(template.graph.wires)
-        const unpinned = ['core.octaves', 'core-pens.columnPen']
+        expect(g.groups).toEqual(template.graph.groups)
+        const unpinned = ['core-octaves.octaves', 'core-pens.columnPen']
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('grid')
         expect(valuesOf(g)).toEqual({
@@ -703,5 +699,150 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('city')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, penMode: 'multi' })
+    })
+})
+
+describe('a graph with the Warped Grid node of an older build', () => {
+    const WARPED = Object.keys(subGraphs.get('warped-grid')!.keys)
+    const sheet = defaultParams(gridSheet)
+    type Stored = Record<string, any>
+    /** The Grid template as the builds before the atoms had it; `over`: values of Warped Grid. */
+    function warpedGraph(over: Stored = {}): Stored {
+        const ids = ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'border', 'plot']
+        const warped = { ...Object.fromEntries(WARPED.map((k) => [k, sheet[k]])), ...over }
+        const nodes: Stored[] = [...gridChain.map((s) => s.type), 'position', 'border', 'plot'].map((type, i) => ({
+            id: ids[i],
+            type,
+            x: 220 * i,
+            y: 0,
+            params: i === 0 ? warped : defaultParams(getNodeType(type)!.params),
+        }))
+        // Plot comes before Border
+        nodes.push(...nodes.splice(6, 1))
+        return {
+            version: 1,
+            nodes,
+            wires: ids.slice(1).map((to, i) => wire(ids[i], to, i < 4 ? 'shapes' : 'art')),
+            exposed: nodes.flatMap((n) => Object.keys(n.params).map((key) => `${n.id}.${key}`)),
+        }
+    }
+    const template = () => getTemplate('grid')!.graph
+    const atomIds = ['core', 'core-noise', 'core-octaves', 'core-freq', 'core-points', 'core-displace', 'core-scale']
+
+    it('a stored warped-grid graph loads as the same graph as the template', () => {
+        const g = sanitizeGraph(warpedGraph())!
+        expect({ ...g, exposed: new Set(g.exposed) }).toEqual({ ...template(), exposed: new Set(template().exposed) })
+        expect(g.groups).toEqual([{ id: 'core-group', name: 'Warped Grid', x: 0, y: 0, inputs: [], outputs: ['core'] }])
+        expect(nodesIn(g, 'core-group').sort()).toEqual([...atomIds].sort())
+        expect(toolOf(g).id).toBe('grid')
+    })
+
+    it('Review Focus 3: loads edited old graphs', async () => {
+        const old = warpedGraph({ xShapes: 20, yShapes: 30, yStrokeWidth: 0.2 })
+        const second = { ...old.nodes[0].params, seed: 0.77, scale: 0.4, fill: false }
+        const node = (id: string, type: string, params = {}) => ({ id, type, x: 0, y: 300, params })
+        // Warped Grid also goes straight into n3, and the second one into n2; both are behind the art
+        old.nodes.push(node('n1', 'warped-grid', second), node('n2', 'grid-colours'), node('n3', 'grid-colours'))
+        old.nodes.push(node('n4', 'merge'), node('n5', 'merge'))
+        old.wires = [
+            ...old.wires.filter((w: { from: string }) => w.from !== 'core-colours'),
+            wire('n1', 'n2', 'shapes'),
+            wire('core', 'n3', 'shapes'),
+            wire('n2', 'n4', 'back'),
+            wire('n3', 'n4', 'front'),
+            wire('n4', 'n5', 'back'),
+            wire('core-colours', 'n5', 'front'),
+            wire('n5', 'place', 'art'),
+        ]
+        old.exposed = [...old.exposed.filter((e: string) => e !== 'core.octaves'), 'n1.xShapes']
+        const g = sanitizeGraph(old, getNodeType, template())!
+
+        expect(g.groups!.map((x) => [x.id, x.name])).toEqual([
+            ['core-group', 'Warped Grid'],
+            ['n1-group', 'Warped Grid 2'],
+        ])
+        expect(g.exposed).not.toContain('core-octaves.octaves')
+        const sections = new Set(Object.values(panelSchema(g, null)).map((spec) => spec.section))
+        expect([...sections].filter((x) => x?.includes('Warped'))).toEqual([
+            'Noise · Warped Grid',
+            'Grid · Warped Grid',
+            'Stroke · Warped Grid',
+            'Grid · Warped Grid 2',
+        ])
+        expect(g.exposed).toContain('n1-points.columns')
+        expect(g.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden', 'n3'])
+        const tool = toolOf(g)
+        const frame = { w: 100, h: 150 }
+        const data = await tool.prepare!(valuesOf(g), { frame })
+        // Recorded on 7b7b71b from the same stored graph, with these four lines in a test in packages/tools/src:
+        // `mise exec -- pnpm --filter @xpen/tools exec vitest run src/record.test.ts --silent=false`
+        expect(hashOf(tool.lineArt(valuesOf(g), { frame }, data))).toBe('697320da2316af91')
+        expect(recordColor(tool, valuesOf(g), { frame }, data)).toBe('6dbea0ca62f20a44')
+    })
+
+    it('takes the place, the name and the group of the old node, and makes room right of it on that level', () => {
+        const old = warpedGraph()
+        old.groups = [{ id: 'g1', name: 'Mine', x: 10, y: 20, inputs: [], outputs: ['core'] }]
+        for (const n of old.nodes.slice(0, 2)) n.group = 'g1'
+        Object.assign(old.nodes[0], { x: 40, y: 50, label: 'Hills' })
+        const g = sanitizeGraph(old)!
+        expect(g.groups).toEqual([
+            { id: 'g1', name: 'Mine', x: 10, y: 20, inputs: [], outputs: ['core'] },
+            { id: 'core-group', name: 'Hills', x: 40, y: 50, parent: 'g1', inputs: [], outputs: ['core'] },
+        ])
+        expect(groupPath(g, 'core-group').map((x) => x.id)).toEqual(['g1', 'core-group'])
+        const at = (id: string) => g.nodes.find((n) => n.id === id)!
+        expect(at('core').label).toBeUndefined()
+        const right = Math.max(...atomIds.map((id) => at(id).x))
+        expect(at('core-hidden').x).toBe(right + 180)
+        expect(at('core-hidden').group).toBe('g1')
+        // another level: not moved
+        expect(at('core-pens').x).toBe(440)
+    })
+
+    it('makes a graph invalid when a new id is taken or too long', () => {
+        for (const id of ['core-group', 'core-displace']) {
+            const old = warpedGraph()
+            old.nodes.push({ id, type: 'merge', x: 0, y: 0, params: {} })
+            expect(sanitizeGraph(old), id).toBeNull()
+        }
+        const grouped = warpedGraph()
+        grouped.groups = [{ id: 'core-group', name: 'Mine', x: 0, y: 0, inputs: [], outputs: [] }]
+        expect(sanitizeGraph(grouped)).toBeNull()
+        const long = warpedGraph()
+        long.nodes[0].id = 'a'.repeat(32)
+        expect(sanitizeGraph(long)).toBeNull()
+    })
+
+    it('makes a graph invalid when the atoms make it too big', () => {
+        const old = warpedGraph()
+        const fill = (count: number) => ({
+            ...old,
+            nodes: [
+                ...old.nodes,
+                ...Array.from({ length: count }, (_, i) => ({ id: `m${i}`, type: 'merge', x: 0, y: 0, params: {} })),
+            ],
+        })
+        // 8 nodes, and 6 more from the atoms
+        expect(sanitizeGraph(fill(MAX_NODES - 14))!.nodes).toHaveLength(MAX_NODES)
+        expect(sanitizeGraph(fill(MAX_NODES - 13))).toBeNull()
+    })
+
+    it('reads own properties only, and returns other input as it is', () => {
+        const old = warpedGraph()
+        old.nodes[0].params = Object.create({ noiseFreq: 2 })
+        old.exposed = ['core.constructor', 'core.__proto__', 'core.noiseFreq', 'core.', 7]
+        const g = sanitizeGraph(old)!
+        expect(g.nodes.find((n) => n.id === 'core-freq')!.params.frequency).toBe(0.78821)
+        expect(g.exposed).toEqual(['core-freq.frequency'])
+        for (const raw of [null, 5, [old], { nodes: 3 }, template()]) expect(expandSubGraphs(raw)).toBe(raw)
+        for (const type of ['__proto__', 'constructor']) {
+            const raw = { ...old, nodes: old.nodes.map((n: Stored, i: number) => (i === 0 ? { ...n, type } : n)) }
+            expect(expandSubGraphs(raw)).toBe(raw)
+        }
+    })
+
+    it('missingNodeTypes does not list it', () => {
+        expect(missingNodeTypes(warpedGraph())).toEqual([])
     })
 })

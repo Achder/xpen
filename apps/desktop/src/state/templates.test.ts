@@ -270,10 +270,9 @@ test('a stored user template with an old Knot core and a Merge node loads; the M
 
 test('a stored user template with an old Grid core and a Merge node loads; the Merge wires come from core-colours', async () => {
     const t = await loadWithMerge('grid', { ...OLD_GRID_CORE, fill: false, columnPen: 3 }, OLD_GRID_PINNED)
-    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'n1', 'place', 'border', 'plot'].sort()
-    )
-    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('warped-grid')
+    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual([...grid.nodes.map((n) => n.id), 'n1'].sort())
+    expect(t.graph.groups).toEqual(grid.groups)
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('grid-lines')
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.fill).toBe(false)
     expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.columnPen).toBe(3)
     expect(

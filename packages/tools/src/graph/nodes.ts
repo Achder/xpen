@@ -2,7 +2,7 @@ import { borderNode, plotNode } from '../border'
 import { cityColoursNode, cityMapNode, cityPensNode } from '../city/city'
 import { displaceColoursNode, displacedRowsNode } from '../displace/displace'
 import { fabricColoursNode, fabricPensNode, fabricSheetNode } from '../fabric/fabric'
-import { gridColoursNode, warpedGridNode } from '../grid/grid'
+import { gridColoursNode } from '../grid/grid'
 import { importNode } from '../import/tool'
 import { knotColoursNode, knotPensNode, knotTubeNode } from '../knot/knot'
 import { orbColoursNode, orbSlicesNode } from '../orb/orb'
@@ -84,7 +84,6 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         fabricSheetNode,
         fabricPensNode,
         fabricColoursNode,
-        warpedGridNode,
         gridColoursNode,
         ribbonBandsNode,
         ribbonColoursNode,

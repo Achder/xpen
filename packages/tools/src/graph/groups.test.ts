@@ -91,6 +91,12 @@ describe('groupItems and ungroup', () => {
         expect(ungroup(outer, 'g2')).toStrictEqual(one)
     })
 
+    it('gives a group of far away items a finite position', () => {
+        const far = grid().nodes.map((n) => ({ ...n, x: 1.7e308, y: -1.7e308 }))
+        const [group] = groupItems({ ...grid(), nodes: far }, ATOMS).groups!
+        expect([group.x, group.y].every(Number.isFinite)).toBe(true)
+    })
+
     it('refuses items that cannot be one group', () => {
         const g = grouped()
         for (const ids of [
@@ -273,6 +279,21 @@ describe('levelOf', () => {
             wire(4, 'displace', 'out', 'lines', 'points'),
             wire(5, 'lines', 'out', 'out:hidden', 'shapes'),
         ])
+    })
+
+    it('a wire between groups in two groups shows on each level', () => {
+        // g1 (lines) in g2, g3 (hidden) in g4
+        let g = groupItems(groupItems(grid(), ['lines']), ['g1', 'displace'])
+        g = groupItems(groupItems(g, ['hidden']), ['g3', 'pens'])
+        const at = (open: string | null) =>
+            levelOf(g, open)
+                .wires.filter((w) => w.wire.from === 'lines')
+                .map((w) => [w.source, w.sourceHandle, w.target, w.targetHandle])
+        expect(at(null)).toEqual([['g2', 'lines', 'g4', 'hidden.shapes']])
+        expect(at('g2')).toEqual([['g1', 'lines', 'out:hidden', 'shapes']])
+        expect(at('g1')).toEqual([['lines', 'out', 'out:hidden', 'shapes']])
+        expect(at('g4')).toEqual([['out:lines', 'out', 'g3', 'hidden.shapes']])
+        expect(at('g3')).toEqual([['out:lines', 'out', 'hidden', 'shapes']])
     })
 
     it('an outside node that is source and target is one item, and outside items do not overlap', () => {

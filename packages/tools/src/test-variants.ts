@@ -5,7 +5,7 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { isMulti } from './border'
 import type { ParamSchema, ParamSpec, ParamValue, Tool } from './define'
 import { getNodeType } from './graph/nodes'
-import type { SplitStep } from './graph/splits'
+import { paramKeys, type SplitStep } from './graph/splits'
 import type { NodeLookup } from './graph/types'
 import { defaultParams } from './params'
 
@@ -134,11 +134,12 @@ export function sharedSpecMismatches(
     chain: readonly SplitStep[],
     types: NodeLookup = getNodeType
 ): { checked: number; mismatches: string[] } {
-    const [source, ...shared] = chain.map((step) => types(step.type)!.params as ParamSchema)
+    const source = paramKeys(chain[0].type, types)
+    const shared = chain.slice(1).map((step) => types(step.type)!.params as ParamSchema)
     const mismatches: string[] = []
     let checked = 0
     for (const [key, spec] of Object.entries<ParamSpec>(sheet)) {
-        if (Object.hasOwn(source, key)) continue
+        if (source.includes(key)) continue
         const params = shared.find((p) => Object.hasOwn(p, key))
         if (!params) {
             mismatches.push(key)

@@ -2,7 +2,7 @@ import type { ParamSchema, ParamSpec, ParamValue } from '../define'
 import { sanitizeParams } from '../params'
 import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
-import { coreSplits, expandSplits, own } from './splits'
+import { coreSplits, expandSplits, expandSubGraphs, own } from './splits'
 import type { AnyNodeType, Graph, GraphGroup, GraphNode, GraphStructure, NodeLookup, Wire } from './types'
 
 export { MAX_NODES }
@@ -10,10 +10,10 @@ const ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 /** Characters of a node label and of a group name. */
 export const MAX_NAME = 40
 
-/** The name of a node in the UI. */
+/** The name of a node or a group in the UI. */
 export function nodeName(graph: Graph, id: string, types: NodeLookup = getNodeType): string {
     const node = graph.nodes.find((n) => n.id === id)
-    if (!node) return id
+    if (!node) return graph.groups?.find((g) => g.id === id)?.name ?? id
     if (node.label !== undefined) return node.label
     const name = types(node.type)?.name ?? node.type
     const same = graph.nodes.filter((n) => n.type === node.type)
@@ -174,13 +174,14 @@ function sanitizeGroups(
 
 /**
  * Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved. A split core node
- * (an older build stored it) is replaced by its chain first.
+ * (an older build stored it) is replaced by its chain first, a node of an old type by its group.
  * With a `template`, a node whose id and type match a template node takes the template's value for a param that it
  * lacks or whose value is invalid, and a param that it lacks (a later build added it) is pinned when the template pins
  * it.
  */
 export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, template?: Graph): Graph | null {
-    const raw = expandSplits(stored, coreSplits, types)
+    // in this order: a chain can have a node of an old type
+    const raw = expandSubGraphs(expandSplits(stored, coreSplits, types))
     if (!isRecord(raw) || !Array.isArray(raw.nodes) || raw.nodes.length > MAX_NODES || !raw.nodes.every(isRecord)) {
         return null
     }

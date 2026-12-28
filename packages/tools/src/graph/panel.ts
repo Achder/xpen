@@ -1,7 +1,8 @@
 import type { ParamSchema } from '../define'
 import { MAX_NODES, nodeName } from './graph'
+import { groupPath, nodesIn } from './groups'
 import { getNodeType } from './nodes'
-import { coreSplits } from './splits'
+import { coreSplits, subGraphs } from './splits'
 import type { Graph, NodeLookup } from './types'
 import { toolOf } from './values'
 
@@ -10,49 +11,72 @@ export { nodeName }
 const MAX_MISSING = 5
 const MAX_TYPE_LENGTH = 40
 
-/** The params the panel shows, with flat keys, in the order of the tool: the exposed ones, or all of one node. */
+/**
+ * The params the panel shows, with flat keys, in the order of the tool: the exposed ones, all of one selected node, or
+ * the exposed ones in a selected group.
+ */
 export function panelSchema(graph: Graph, selected: string | null): ParamSchema {
     const { params, owners } = toolOf(graph)
     const all = selected !== null && graph.nodes.some((n) => n.id === selected)
+    const inside =
+        selected !== null && graph.groups?.some((g) => g.id === selected) ? new Set(nodesIn(graph, selected)) : null
     const exposed = new Set(graph.exposed)
-    const keys = Object.keys(params).filter((flat) =>
-        all ? owners[flat].node === selected : exposed.has(`${owners[flat].node}.${owners[flat].key}`)
-    )
+    const keys = Object.keys(params).filter((flat) => {
+        const { node, key } = owners[flat]
+        return all ? node === selected : (!inside || inside.has(node)) && exposed.has(`${node}.${key}`)
+    })
     // A node gets its name in all its sections when another node of its type shows params, or when it is a source (no
     // inputs) and another source shows params: sources share sections and labels ("Background", "Bg Angle"). A section
     // alone gets the name when another node shows a param with the same section and label.
+    // The nodes of an outermost group count as one source, and the name is the one of the group. Two of its nodes that
+    // share a type or a label get their own names.
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
-    const isSource = (type: string) => getNodeType(type)?.inputs.length === 0
+    /** Node id → its outermost group, else the node itself. */
+    const unitOf = new Map(graph.nodes.map((n) => [n.id, groupPath(graph, n.group ?? null)[0]?.id ?? n.id]))
+    const sourceUnits = new Set(
+        graph.nodes.filter((n) => getNodeType(n.type)?.inputs.length === 0).map((n) => unitOf.get(n.id)!)
+    )
     const shownOf = new Map<string, Set<string>>()
     const shownSources = new Set<string>()
-    const sectionOf = (flat: string) => (params[flat] as { section?: string }).section ?? 'Parameters'
+    const sectionOf = (flat: string) => params[flat].section ?? 'Parameters'
+    const labelOf = (flat: string) => `${sectionOf(flat)}\0${params[flat].label}`
     const nodesOfLabel = new Map<string, Set<string>>()
     for (const flat of keys) {
         const id = owners[flat].node
         const type = typeOf.get(id)!
         shownOf.set(type, (shownOf.get(type) ?? new Set()).add(id))
-        if (isSource(type)) shownSources.add(id)
-        const label = `${sectionOf(flat)}\0${params[flat].label}`
-        nodesOfLabel.set(label, (nodesOfLabel.get(label) ?? new Set()).add(id))
+        if (sourceUnits.has(unitOf.get(id)!)) shownSources.add(unitOf.get(id)!)
+        nodesOfLabel.set(labelOf(flat), (nodesOfLabel.get(labelOf(flat)) ?? new Set()).add(id))
     }
-    // `<node id>\0<section>` of the sections that share a label with another node
-    const clashing = new Set<string>()
+    /** What `<node id>\0<section>` is named after because of a label that another node shows too: a node or group id. */
+    const clashing = new Map<string, string>()
+    /** The id that names `id` apart from `others`: the node in one group with them, else its group; undefined: none. */
+    const nameOf = (id: string, others: Set<string>) => {
+        const units = [...others].filter((other) => other !== id).map((other) => unitOf.get(other)!)
+        if (units.length === 0) return undefined
+        return units.includes(unitOf.get(id)!) ? id : unitOf.get(id)!
+    }
     for (const flat of keys) {
-        if (nodesOfLabel.get(`${sectionOf(flat)}\0${params[flat].label}`)!.size > 1) {
-            clashing.add(`${owners[flat].node}\0${sectionOf(flat)}`)
-        }
+        const { node: id } = owners[flat]
+        const at = `${id}\0${sectionOf(flat)}`
+        const name = nameOf(id, nodesOfLabel.get(labelOf(flat))!)
+        if (name !== undefined && clashing.get(at) !== id) clashing.set(at, name)
     }
     const out: ParamSchema = {}
     for (const flat of keys) {
         const { node: id } = owners[flat]
-        const type = typeOf.get(id)!
-        const named = shownOf.get(type)!.size > 1 || (shownSources.has(id) && shownSources.size > 1)
-        if (!named && !clashing.has(`${id}\0${sectionOf(flat)}`)) {
-            out[flat] = params[flat]
-        } else {
-            const spec = params[flat]
-            out[flat] = { ...spec, section: `${spec.section ?? 'Parameters'} · ${nodeName(graph, id)}` }
-        }
+        const unit = unitOf.get(id)!
+        const names = [
+            nameOf(id, shownOf.get(typeOf.get(id)!)!),
+            clashing.get(`${id}\0${sectionOf(flat)}`),
+            shownSources.has(unit) && shownSources.size > 1 ? unit : undefined,
+        ]
+        // the name of the node says more than the one of its group
+        const name = names.includes(id) ? id : names.find((n) => n !== undefined)
+        out[flat] =
+            name === undefined
+                ? params[flat]
+                : { ...params[flat], section: `${sectionOf(flat)} · ${nodeName(graph, name)}` }
     }
     return out
 }
@@ -64,15 +88,15 @@ export function exposedKey(graph: Graph, flatKey: string): string | null {
 }
 
 /**
- * The node types of a stored graph that this build does not have, not counting split core types: at most 5, each cut
- * to 40 characters.
+ * The node types of a stored graph that this build does not have, not counting old types that are replaced: at most
+ * 5, each cut to 40 characters.
  */
 export function missingNodeTypes(raw: unknown, types: NodeLookup = getNodeType): string[] {
     if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { nodes?: unknown }).nodes)) return []
     const missing = new Set<string>()
     for (const node of (raw as { nodes: unknown[] }).nodes.slice(0, MAX_NODES)) {
         const type = typeof node === 'object' && node !== null ? (node as { type?: unknown }).type : undefined
-        if (typeof type === 'string' && !types(type) && !coreSplits.has(type))
+        if (typeof type === 'string' && !types(type) && !coreSplits.has(type) && !subGraphs.has(type))
             missing.add(type.slice(0, MAX_TYPE_LENGTH))
         if (missing.size >= MAX_MISSING) break
     }

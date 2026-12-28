@@ -78,13 +78,22 @@ export function compileGraph(
         ])
     )
 
-    // Flat keys: the first node with a key keeps it bare; a later one gets `<nodeId>.<key>`.
+    const sheet = opts.specs ?? {}
+    const overOf = (id: string, key: string): SpecOverride =>
+        Object.hasOwn(sheet, `${id}.${key}`) ? sheet[`${id}.${key}`] : {}
+
+    // Flat keys: the ones that the sheet gives go first. Of the other params, the first node with a key keeps it bare;
+    // a later one gets `<nodeId>.<key>`.
+    const reserved = new Set(
+        structure.nodes.flatMap(({ id }) => Object.keys(node(id).params).flatMap((key) => overOf(id, key).key ?? []))
+    )
     const owners: Record<string, { node: string; key: string }> = {}
     const flatKeys = new Map<string, Map<string, string>>()
     for (const { id } of structure.nodes) {
         const keys = new Map<string, string>()
         for (const key of Object.keys(node(id).params)) {
-            const flat = Object.hasOwn(owners, key) ? `${id}.${key}` : key
+            const taken = Object.hasOwn(owners, key) || reserved.has(key)
+            const flat = overOf(id, key).key ?? (taken ? `${id}.${key}` : key)
             owners[flat] = { node: id, key }
             keys.set(key, flat)
         }
@@ -118,23 +127,26 @@ export function compileGraph(
 
     // The params: the `order` entries first, in that order; then the others in node order.
     const params: ParamSchema = {}
-    const sheet = opts.specs ?? {}
     const flatOf = (ref: string) =>
         Object.keys(owners).find((flat) => `${owners[flat].node}.${owners[flat].key}` === ref)
     const flats = [...(opts.order ?? []).flatMap((ref) => flatOf(ref) ?? []), ...Object.keys(owners)]
     for (const flat of new Set(flats)) {
         const { node: id, key } = owners[flat]
-        params[flat] = flatSpec(
-            node(id).params[key],
-            id,
-            Object.hasOwn(sheet, `${id}.${key}`) ? sheet[`${id}.${key}`] : {}
-        )
+        params[flat] = flatSpec(node(id).params[key], id, overOf(id, key))
     }
     function flatSpec(spec: ParamSpec, id: string, over: SpecOverride): ParamSpec {
         const out: ParamSpec = { ...spec }
         if (over.default !== undefined && 'default' in out) (out as { default: ParamValue }).default = over.default
-        if (over.reset !== undefined && out.kind === 'number') out.reset = over.reset
+        if (over.label !== undefined) out.label = over.label
+        if (over.section !== undefined) out.section = over.section
         if (over.hint !== undefined) out.hint = over.hint
+        if (out.kind === 'number') {
+            if (over.reset !== undefined) out.reset = over.reset
+            if (over.min !== undefined) out.min = over.min
+            if (over.max !== undefined) out.max = over.max
+            if (over.step !== undefined) out.step = over.step
+            if (over.visual !== undefined) out.visual = over.visual
+        }
         if (out.kind === 'number' && out.tint) out.tint = out.tint.map((k) => flatKey(id, k))
         if (out.kind === 'number' && out.pair) out.pair = { ...out.pair, y: flatKey(id, out.pair.y) }
         // the rule of a sheet reads the flat values of the tool; the node's own rule reads the values of the node

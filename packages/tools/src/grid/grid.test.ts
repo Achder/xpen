@@ -1,26 +1,20 @@
 import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { draftPrepare } from '../draft'
-import { computeDisplacement } from './field'
 import type { ParamSchema, ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
-import { structureOf } from '../graph/graph'
-import { gridChain } from '../graph/splits'
-import type { GraphStructure, ShapeLines, Wire } from '../graph/types'
+import { sanitizeGraph, structureOf } from '../graph/graph'
+import { gridChain, subGraphs } from '../graph/splits'
+import type { GraphStructure, Wire } from '../graph/types'
+import { gridLinesNode, gridPointsNode } from '../nodes/points'
 import type { PackedParts } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
 import { gridTool, toolFor, tools } from '../registry'
 import { getTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
 import { colorRamp } from '../color/mix'
-import { gridColoursNode, gridSheet, warpedGridNode } from './grid'
-
-// counts the noise computations; the real function still runs
-vi.mock('./field', async (importOriginal) => {
-    const field = await importOriginal<typeof import('./field')>()
-    return { ...field, computeDisplacement: vi.fn(field.computeDisplacement) }
-})
+import { gridColoursNode, gridSheet } from './grid'
 
 type Params = Parameters<typeof gridTool.lineArt>[0]
 
@@ -34,26 +28,8 @@ const frame = { w: 100, h: 150 }
 const dataOf = (data: unknown, id: string) => (data as Record<string, unknown>)[id]
 const length = (g: { points: number[] }[]) => g.reduce((n, l) => n + polylineLength(l.points), 0)
 
-describe('grid noise cache', () => {
-    it('keeps a draft field and a full field, so a drag on a param that is not noise computes no noise', () => {
-        // a seed no other test uses, so nothing is cached yet
-        const p = defaults({ seed: 0.1234 })
-        const ctx = { frame }
-        vi.mocked(computeDisplacement).mockClear()
-        for (const xOffset of [0, 0.01, 0.02]) {
-            const q = { ...p, xOffset }
-            draftPrepare(() => gridTool.prepare!(q, ctx))
-            gridTool.prepare!(q, ctx)
-        }
-        const octaves = vi.mocked(computeDisplacement).mock.calls.map((c) => c[3])
-        // the draft leaves out fine octaves, so the two fields differ, and each is computed once
-        expect(octaves).toHaveLength(2)
-        expect(octaves[0]).toBeLessThan(octaves[1]!)
-    })
-})
-
-describe('computeDisplacement', () => {
-    it('keeps the recorded field', () => {
+describe('the displacement of the points', () => {
+    it('keeps the recorded field', async () => {
         const noise = {
             xShapes: 4,
             yShapes: 3,
@@ -71,7 +47,8 @@ describe('computeDisplacement', () => {
             0.065397948, 0.050836917, 0.220821768, 0.00778382691, 0.41601634, -0.0731379613, 0.255815476, -0.0733236149,
             -0.00430717692,
         ]
-        const out = computeDisplacement(noise, 0, 3)
+        const data = await gridTool.prepare!(defaults(noise), { frame })
+        const out = (dataOf(data, 'core-displace') as { displacement: Float32Array }).displacement
         expect(out).toHaveLength(expected.length)
         expected.forEach((v, i) => expect(out[i]).toBeCloseTo(v, 6))
     })
@@ -223,19 +200,22 @@ describe('gridTool pens', () => {
 describe('the Grid chain', () => {
     const sourceKeys = Object.keys(gridSheet).slice(0, 16)
     const colourKeys = ['gridAngle', 'gridStart', 'gridEnd', 'bgAngle', 'bgStart', 'bgEnd']
-    const sourceLines = (over: Record<string, ParamValue>): ShapeLines => {
-        const p = { ...defaultParams(warpedGridNode.params), ...over } as never
-        return warpedGridNode.lineArt(p, { frame }, {}, warpedGridNode.prepare!(p, { frame }, {}, () => '') as never)
+    /** What Grid Lines gives for 4 x 3 points. */
+    const sourceLines = (fill: boolean) => {
+        const grid = { columns: 4, rows: 3, xOffset: 0, yOffset: 0 }
+        const points = gridPointsNode.lineArt(grid, { frame }, {}, undefined)
+        const p = { fill, xStrokeWidth: 0.2, yStrokeWidth: 0.2 }
+        return gridLinesNode.lineArt(p, { frame }, { points }, undefined)
     }
 
-    it('Warped Grid has the 16 noise, grid and stroke keys of the sheet, Grid Colours the 6 colour keys, same specs', () => {
+    it('the atoms have the 16 noise, grid and stroke keys of the sheet, Grid Colours the 6 colour keys, same specs', () => {
         expect(sourceKeys[0]).toBe('noiseFreq')
         expect(sourceKeys[15]).toBe('yStrokeWidth')
-        expect(Object.keys(warpedGridNode.params)).toEqual(sourceKeys)
+        expect(Object.keys(subGraphs.get('warped-grid')!.keys)).toEqual(sourceKeys)
         expect(Object.keys(gridColoursNode.params)).toEqual(colourKeys)
         expect(Object.keys(gridSheet)).toEqual([...sourceKeys, ...colourKeys, 'rowPen', 'columnPen'])
         const sheet = gridSheet as ParamSchema
-        for (const [key, spec] of Object.entries(warpedGridNode.params)) expect(spec).toBe(sheet[key])
+        for (const key of sourceKeys) expect(gridTool.params[key]).toEqual(sheet[key])
         for (const [key, spec] of Object.entries(gridColoursNode.params)) expect(spec).toBe(sheet[key])
     })
 
@@ -247,10 +227,10 @@ describe('the Grid chain', () => {
         expect(gridTool.worker).toBe(true)
     })
 
-    it('prepares the noise in Warped Grid; with Fill off Hidden Lines keeps no copy of the lines', async () => {
+    it('prepares the noise in Displace Points; with Fill off Hidden Lines keeps no copy of the lines', async () => {
         const data = await gridTool.prepare!(defaults({ fill: false }), { frame })
-        expect(Object.keys(data as object)).toEqual(['core', 'core-hidden'])
-        expect(Object.keys(dataOf(data, 'core') as object)).toEqual(['displacement'])
+        expect(Object.keys(data as object)).toEqual(['core-displace', 'core-hidden'])
+        expect(Object.keys(dataOf(data, 'core-displace') as object)).toEqual(['displacement'])
         expect(dataOf(data, 'core-hidden')).toBeNull()
         expect(dataOf(await gridTool.prepare!(defaults(), { frame }), 'core-hidden')).toMatchObject({ cut: true })
     })
@@ -265,7 +245,7 @@ describe('the Grid chain', () => {
     })
 
     it('with Fill on each band is a shape: its row, then its column pieces, and its cells hide', () => {
-        const v = sourceLines({ xShapes: 4, yShapes: 3, yStrokeWidth: 0.2 })
+        const v = sourceLines(true)
         expect(v).toMatchObject({ count: 2, shapeCount: 3, hides: true, prepared: true })
         expect(v.whole).toBeUndefined()
         // a row and 4 column pieces for each band; the last band has its row only
@@ -279,7 +259,7 @@ describe('the Grid chain', () => {
     })
 
     it('with Fill off the lines are whole rows, then whole columns, with no shapes', () => {
-        const v = sourceLines({ xShapes: 4, yShapes: 3, yStrokeWidth: 0.2, fill: false })
+        const v = sourceLines(false)
         expect(v).toMatchObject({ count: 2, hides: false, prepared: true, whole: true })
         expect(v.shapeCount).toBeUndefined()
         expect(v.fills).toBeUndefined()
@@ -353,14 +333,17 @@ describe('the Grid nodes in odd graphs', () => {
             calls,
         }
     }
-    /** Nodes (id = type) wired in a line, in order, then Position, Border and Plot. */
+    /** Nodes (id = type) wired in a line, in order, then Position, Border and Plot; `warped-grid`: its atoms. */
     function chain(...types: string[]) {
         const all = [...types, 'position', 'border', 'plot']
-        return compileGraph({
-            nodes: all.map((t) => ({ id: t, type: t })),
+        const stored = {
+            nodes: all.map((t) => ({ id: t, type: t, params: {} })),
             wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: i + 1 < types.length ? 'shapes' : 'art' })),
-        })
+        }
+        return compileGraph(structureOf(sanitizeGraph(stored)!))
     }
+    /** `small` for a graph with no sheet: the keys of the atoms. */
+    const smallAtoms = { columns: 20, rows: 30, yStrokeWidth: 0.2 }
     /** The Grid template with the node `id` and its wires removed and `wires` added. */
     function without(id: string, wires: Wire[]): GraphStructure {
         const s = structureOf(getTemplate('grid')!.graph)
@@ -374,7 +357,7 @@ describe('the Grid nodes in odd graphs', () => {
 
     it('Review Focus 3: runs Warped Grid straight into Grid Colours: every line of the source on pen 1', async () => {
         for (const fill of [true, false]) {
-            const { counts, pens, kinds } = await run(chain('warped-grid', 'grid-colours'), { ...small, fill })
+            const { counts, pens, kinds } = await run(chain('warped-grid', 'grid-colours'), { ...smallAtoms, fill })
             expect(counts).toEqual([sourceCount(fill), sourceCount(fill)])
             expect(pens).toEqual([new Set([1]), new Set([1])])
             expect(kinds).toEqual(['rect', 'path', 'path'])
@@ -427,9 +410,8 @@ describe('the Grid nodes in odd graphs', () => {
         const ramp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd] as string[], p.colorSpace as string)
         expect(p.strokeAlpha).toBeLessThan(1)
         for (const fill of [true, false]) {
-            const over = { ...small, fill }
-            const { counts, pens, calls } = await run(tool, over)
-            expect(counts).toEqual((await run(gridTool, over)).counts)
+            const { counts, pens, calls } = await run(tool, { ...smallAtoms, fill })
+            expect(counts).toEqual((await run(gridTool, { ...small, fill })).counts)
             expect(pens).toEqual([new Set([1]), new Set([2, 3])])
             expect(calls.map((c) => c.kind)).toEqual(['path', 'path'])
             // the widths stay those of the source (0.159 and 0.2, times 1 % of the frame width)

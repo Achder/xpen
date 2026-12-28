@@ -12,6 +12,7 @@ import {
     templates,
     toolOf,
     valuesOf,
+    withValue,
     type AnyNodeType,
     type Graph,
     type Template,
@@ -469,7 +470,7 @@ test('a stored graph that cannot be used loads as the template graph; the others
     localStorage.setItem(
         KEY,
         JSON.stringify({
-            state: { templateId: 'swirly', graphs: { swirly: bad, grid: presetGraph('grid', { xShapes: 7 }) } },
+            state: { templateId: 'swirly', graphs: { swirly: bad, grid: withValue(gridGraph, 'xShapes', 7) } },
             version: 2,
         })
     )
@@ -563,7 +564,7 @@ test('selecting a user template adds no undo step; no undo or redo leaves it wit
     const user = userTemplate()
     s().selectTemplate(user)
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
-    s().addNode(USER_ID, 'warped-grid', { x: 0, y: 200 })
+    s().addNode(USER_ID, 'swirly-rings', { x: 0, y: 200 })
     undo()
     // The first undo removes only the edit.
     expect(graph(USER_ID)).toBe(user.graph)
@@ -586,8 +587,8 @@ test('selecting a user template adds no undo step; no undo or redo leaves it wit
 test('addNode then undo removes the node; moves in a gesture are one undo step', () => {
     vi.useFakeTimers()
     const s = () => useStudio.getState()
-    s().addNode('grid', 'warped-grid', { x: 10, y: 20 })
-    expect(node('grid', 'n1')).toMatchObject({ type: 'warped-grid', x: 10, y: 20 })
+    s().addNode('grid', 'grid-points', { x: 10, y: 20 })
+    expect(node('grid', 'n1')).toMatchObject({ type: 'grid-points', x: 10, y: 20 })
     undo()
     expect(node('grid', 'n1')).toBeUndefined()
     s().addNode('grid', 'nope', { x: 0, y: 0 })
@@ -608,14 +609,14 @@ test('addNode then undo removes the node; moves in a gesture are one undo step',
 
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
-    s().setTemplate('grid')
-    s().addNode('grid', 'warped-grid', { x: 0, y: 200 })
-    s().setParam('grid', 'n1.xShapes', 90)
-    expect(node('grid', 'n1')!.params.xShapes).toBe(90)
-    expect(node('grid', 'core')!.params.xShapes).toBe(gridTool.params.xShapes.default)
-    s().setParam('grid', 'xShapes', 10)
-    expect(node('grid', 'core')!.params.xShapes).toBe(10)
-    expect(node('grid', 'n1')!.params.xShapes).toBe(90)
+    s().setTemplate('swirly')
+    s().addNode('swirly', 'swirly-rings', { x: 0, y: 200 })
+    s().setParam('swirly', 'n1.stride', 0.3)
+    expect(node('swirly', 'n1')!.params.stride).toBe(0.3)
+    expect(node('swirly', 'core')!.params.stride).toBe(swirlyTool.params.stride.default)
+    s().setParam('swirly', 'stride', 0.4)
+    expect(node('swirly', 'core')!.params.stride).toBe(0.4)
+    expect(node('swirly', 'n1')!.params.stride).toBe(0.3)
 })
 
 test('an added node keeps the sheet of the template: the defaults stay those of Squaddle', () => {
@@ -677,6 +678,12 @@ test('connect replaces the wire into a socket; removeElements never removes the 
     expect(node('grid', 'plot')).toBeDefined()
     expect(node('grid', 'n1')).toBeUndefined()
     expect(graph('grid').wires).toEqual([
+        { from: 'core-noise', to: 'core-octaves', input: 'field' },
+        { from: 'core-octaves', to: 'core-freq', input: 'field' },
+        { from: 'core-freq', to: 'core-displace', input: 'x' },
+        { from: 'core-points', to: 'core-displace', input: 'points' },
+        { from: 'core-displace', to: 'core-scale', input: 'points' },
+        { from: 'core-scale', to: 'core', input: 'points' },
         { from: 'core', to: 'core-hidden', input: 'shapes' },
         { from: 'core-hidden', to: 'core-pens', input: 'shapes' },
         { from: 'core-pens', to: 'core-join', input: 'shapes' },
@@ -690,9 +697,9 @@ test('connect replaces the wire into a socket; removeElements never removes the 
 })
 
 test('setExposed is one undo step', () => {
-    useStudio.getState().setExposed('grid', ['core.xShapes', 'core.octaves'], false)
-    expect(graph('grid').exposed).not.toContain('core.xShapes')
-    expect(graph('grid').exposed).not.toContain('core.octaves')
+    useStudio.getState().setExposed('grid', ['core-points.columns', 'core.fill'], false)
+    expect(graph('grid').exposed).not.toContain('core-points.columns')
+    expect(graph('grid').exposed).not.toContain('core.fill')
     expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
     undo()
     expect(graph('grid')).toBe(gridGraph)
@@ -704,7 +711,7 @@ test('applyPreset tells the node types this build lacks; a usable graph is appli
     const future = { ...gridGraph, nodes: gridGraph.nodes.map((n) => (n.id === 'core' ? { ...n, type: 'future' } : n)) }
     expect(s().applyPreset('grid', future)).toEqual({ applied: false, missing: ['future'] })
     expect(s().graphs).toBe(before)
-    expect(s().applyPreset('grid', presetGraph('grid', { xShapes: 7 }))).toEqual({ applied: true })
+    expect(s().applyPreset('grid', withValue(gridGraph, 'xShapes', 7))).toEqual({ applied: true })
     expect(values('grid').xShapes).toBe(7)
 })
 
@@ -720,7 +727,7 @@ test('dropTemplate removes a user template graph and its copies, selects the fir
     const s = () => useStudio.getState()
     s().selectTemplate(userTemplate())
     s().newOffsetCopy(USER_ID, 0)
-    s().addNode(USER_ID, 'warped-grid', { x: 0, y: 0 })
+    s().addNode(USER_ID, 'swirly-rings', { x: 0, y: 0 })
     s().dropTemplate('grid')
     expect(graph('grid')).toBe(gridGraph)
     s().dropTemplate(USER_ID)
@@ -1081,7 +1088,7 @@ const structure = (g: Graph, without?: string) => ({
     exposed: g.exposed.filter((pin) => pin !== without).sort(),
 })
 
-test('a stored Grid graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+test('a stored Grid graph of one core node loads as the nodes and the group of the template, with its values', async () => {
     const core = {
         ...OLD_GRID_CORE,
         xShapes: 40,
@@ -1097,24 +1104,31 @@ test('a stored Grid graph of one core node loads as the 8 nodes of the template,
     storeOld('grid', multiPens(oldCoreGraph('grid', core, OLD_GRID_PINNED)))
     await useStudio.persist.rehydrate()
     const g = graph('grid')
-    expect(g.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'border', 'plot'].sort()
-    )
+    expect(g.nodes.map((n) => n.id)).toEqual(getTemplate('grid')!.graph.nodes.map((n) => n.id))
+    expect(g.groups).toEqual(getTemplate('grid')!.graph.groups)
     expect(typesOf('grid')).toMatchObject({
-        core: 'warped-grid',
+        'core-noise': 'noise',
+        'core-octaves': 'octaves',
+        'core-freq': 'frequency',
+        'core-points': 'grid-points',
+        'core-displace': 'displace-points',
+        'core-scale': 'scale-points',
+        core: 'grid-lines',
         'core-hidden': 'hidden-lines',
         'core-pens': 'fabric-pens',
         'core-join': 'join-edges',
         'core-colours': 'grid-colours',
     })
-    expect(paramsOf('grid', 'core')).toMatchObject({ xShapes: 40, time: 1.5, fill: false, yStrokeWidth: 0.2 })
+    expect(paramsOf('grid', 'core')).toMatchObject({ fill: false, yStrokeWidth: 0.2 })
+    expect(paramsOf('grid', 'core-points')).toMatchObject({ columns: 40 })
+    expect(paramsOf('grid', 'core-noise')).toMatchObject({ time: 1.5 })
     expect(paramsOf('grid', 'core-hidden')).toEqual({})
     expect(paramsOf('grid', 'core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
     expect(paramsOf('grid', 'core-join')).toEqual({})
     expect(paramsOf('grid', 'core-colours')).toMatchObject({ gridAngle: 45, gridEnd: '#123456', bgStart: '#222222' })
     expect(values('grid')).toMatchObject(core)
     for (const pin of [
-        'core.xShapes',
+        'core-points.columns',
         'core.fill',
         'core.yStrokeWidth',
         'core-pens.rowPen',

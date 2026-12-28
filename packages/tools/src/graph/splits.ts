@@ -1,4 +1,4 @@
-import { MAX_EXPOSED, MAX_NODES, MAX_WIRES } from './limits'
+import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import type { NodeLookup } from './types'
 
@@ -99,6 +99,7 @@ export const fabricChain: readonly SplitStep[] = [
 /**
  * Grid: warped grid → `hidden` (hidden-lines) → `pens` (fabric-pens) → `join` (join-edges) → `colours` (grid-colours),
  * which draws the background itself: a gradient of two plain stops.
+ * `warped-grid` is an old type: `subGraphs` replaces it in turn.
  */
 export const gridChain: readonly SplitStep[] = [
     { suffix: '', type: 'warped-grid', input: '' },
@@ -154,8 +155,73 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
     ['city', cityChain],
 ])
 
+/** What replaces a node of an old type: a small graph in a group of its own. */
+export interface SubGraph {
+    /** The name of the group. */
+    name: string
+    /** `x`, `y`: from the old node. The node with `suffix: ''` keeps the old id and is the output. */
+    nodes: readonly { suffix: string; type: string; x: number; y: number }[]
+    /** Between these nodes, by suffix. */
+    wires: readonly { from: string; to: string; input: string }[]
+    /** Param key of the old node → its new place. */
+    keys: Readonly<Record<string, { suffix: string; key: string }>>
+}
+
 /** The room between two nodes of a chain. */
 const STEP_X = 220
+
+/** Old node type → the graph that replaces it. A `Map`, as `coreSplits`. */
+export const subGraphs = new Map<string, SubGraph>([
+    [
+        'warped-grid',
+        {
+            name: 'Warped Grid',
+            nodes: [
+                { suffix: 'noise', type: 'noise', x: 0, y: 0 },
+                { suffix: 'octaves', type: 'octaves', x: STEP_X, y: 0 },
+                { suffix: 'freq', type: 'frequency', x: 2 * STEP_X, y: 0 },
+                { suffix: 'points', type: 'grid-points', x: 2 * STEP_X, y: 140 },
+                { suffix: 'displace', type: 'displace-points', x: 3 * STEP_X, y: 0 },
+                { suffix: 'scale', type: 'scale-points', x: 4 * STEP_X, y: 0 },
+                { suffix: '', type: 'grid-lines', x: 5 * STEP_X, y: 0 },
+            ],
+            wires: [
+                { from: 'noise', to: 'octaves', input: 'field' },
+                { from: 'octaves', to: 'freq', input: 'field' },
+                { from: 'freq', to: 'displace', input: 'x' },
+                { from: 'points', to: 'displace', input: 'points' },
+                { from: 'displace', to: 'scale', input: 'points' },
+                { from: 'scale', to: '', input: 'points' },
+            ],
+            // in the order of the old node
+            keys: {
+                noiseFreq: { suffix: 'freq', key: 'frequency' },
+                time: { suffix: 'noise', key: 'time' },
+                octaves: { suffix: 'octaves', key: 'octaves' },
+                lacunarity: { suffix: 'octaves', key: 'lacunarity' },
+                gain: { suffix: 'octaves', key: 'gain' },
+                seed: { suffix: 'noise', key: 'seed' },
+                xShapes: { suffix: 'points', key: 'columns' },
+                yShapes: { suffix: 'points', key: 'rows' },
+                xAmp: { suffix: 'displace', key: 'xAmount' },
+                yAmp: { suffix: 'displace', key: 'yAmount' },
+                xOffset: { suffix: 'points', key: 'xOffset' },
+                yOffset: { suffix: 'points', key: 'yOffset' },
+                scale: { suffix: 'scale', key: 'scale' },
+                fill: { suffix: '', key: 'fill' },
+                xStrokeWidth: { suffix: '', key: 'xStrokeWidth' },
+                yStrokeWidth: { suffix: '', key: 'yStrokeWidth' },
+            },
+        },
+    ],
+])
+
+/** The id of a node that replaces the node `id`. */
+export const partId = (id: string, suffix: string) => (suffix === '' ? id : `${id}-${suffix}`)
+
+/** The param keys of a node type, also of an old type that a sub graph replaces. */
+export const paramKeys = (type: string, types: NodeLookup = getNodeType) =>
+    Object.keys(types(type)?.params ?? subGraphs.get(type)?.keys ?? {})
 
 type Rec = Record<string, unknown>
 const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -195,10 +261,10 @@ export function expandSplits(
         const type = own(node, 'type')
         const steps = typeof type === 'string' ? splits.get(type) : undefined
         if (typeof id !== 'string' || !steps || found.has(id)) continue
-        const ids = steps.map((step, i) => (i === 0 ? id : `${id}-${step.suffix}`))
+        const ids = steps.map((step) => partId(id, step.suffix))
         const owner = new Map<string, string>()
         steps.forEach((step, i) => {
-            for (const key of Object.keys(types(step.type)?.params ?? {})) if (!owner.has(key)) owner.set(key, ids[i])
+            for (const key of paramKeys(step.type, types)) if (!owner.has(key)) owner.set(key, ids[i])
         })
         const x = own(node, 'x')
         found.set(id, { node, x: finite(x) ? x : 0, steps, ids, owner })
@@ -226,7 +292,7 @@ export function expandSplits(
         split.steps.forEach((step, i) => {
             // a stored value goes to the first chain node with the key, as its pin does
             const params: Rec = {}
-            for (const key of Object.keys(types(step.type)?.params ?? {})) {
+            for (const key of paramKeys(step.type, types)) {
                 if (Object.hasOwn(old, key) && split.owner.get(key) === split.ids[i]) params[key] = old[key]
             }
             const next: Rec = { id: split.ids[i], type: step.type, x: x + STEP_X * i, y: own(node, 'y'), params }
@@ -258,4 +324,110 @@ export function expandSplits(
         return owner === undefined ? e : `${owner}.${key}`
     })
     return { ...raw, nodes: out, wires, exposed }
+}
+
+interface Replaced {
+    node: Rec
+    sub: SubGraph
+    group: string
+    name: string
+    /** The group that the old node is in. */
+    level: unknown
+    x: number
+    y: number
+}
+
+/**
+ * An untrusted stored graph with each node of an old type (`subGraphs`) replaced by its sub graph in a group at the
+ * place of the node; the rest follows the rules of `expandSplits`. The nodes and groups right of it on its level move,
+ * so that there is room when the group is dissolved. null when the id of a new group is taken: the graph is invalid, as
+ * with the id of a new node.
+ */
+export function expandSubGraphs(raw: unknown): unknown {
+    if (!isRecord(raw)) return raw
+    const nodes = own(raw, 'nodes')
+    if (!Array.isArray(nodes) || nodes.length > MAX_NODES) return raw
+    const storedGroups = own(raw, 'groups')
+    const groups: unknown[] = Array.isArray(storedGroups) ? storedGroups.slice(0, MAX_GROUPS) : []
+
+    const found = new Map<string, Replaced>()
+    const names = new Set(groups.map((g) => (isRecord(g) ? own(g, 'name') : undefined)))
+    for (const node of nodes) {
+        if (!isRecord(node)) continue
+        const id = own(node, 'id')
+        const type = own(node, 'type')
+        const sub = typeof type === 'string' ? subGraphs.get(type) : undefined
+        if (typeof id !== 'string' || !sub || found.has(id)) continue
+        const label = own(node, 'label')
+        let name = typeof label === 'string' ? label : sub.name
+        // numbered as the nodes of one type are, or the panel shows two groups as one
+        if (typeof label !== 'string') for (let n = 2; names.has(name); n++) name = `${sub.name} ${n}`
+        names.add(name)
+        const [x, y] = [own(node, 'x'), own(node, 'y')]
+        const level = own(node, 'group')
+        found.set(id, { node, sub, group: `${id}-group`, name, level, x: finite(x) ? x : 0, y: finite(y) ? y : 0 })
+    }
+    if (found.size === 0) return raw
+
+    const taken = new Set([...nodes, ...groups].map((item) => (isRecord(item) ? own(item, 'id') : undefined)))
+    for (const r of found.values()) {
+        if (taken.has(r.group)) return null
+        taken.add(r.group)
+    }
+
+    /** How far an item at `x` of a level moves right: the room of the sub graphs left of it. */
+    const shift = (x: number, level: unknown) => {
+        let by = 0
+        for (const r of found.values()) {
+            if (r.level === level && x > r.x) by += Math.max(...r.sub.nodes.map((n) => n.x))
+        }
+        return by
+    }
+    const moved = (item: unknown, levelKey: 'group' | 'parent') => {
+        const x = isRecord(item) ? own(item, 'x') : undefined
+        if (!isRecord(item) || !finite(x)) return item
+        const by = shift(x, own(item, levelKey))
+        return by > 0 ? { ...item, x: x + by } : item
+    }
+
+    const out: unknown[] = []
+    const newGroups: Rec[] = []
+    const wires: unknown[] = []
+    for (const node of nodes) {
+        const id = isRecord(node) ? own(node, 'id') : undefined
+        const r = typeof id === 'string' ? found.get(id) : undefined
+        if (typeof id !== 'string' || !r || r.node !== node) {
+            out.push(moved(node, 'group'))
+            continue
+        }
+        const stored = own(r.node, 'params')
+        const old = isRecord(stored) ? stored : {}
+        const x = r.x + shift(r.x, r.level)
+        for (const n of r.sub.nodes) {
+            const params: Rec = {}
+            for (const [key, to] of Object.entries(r.sub.keys)) {
+                if (to.suffix === n.suffix && Object.hasOwn(old, key)) params[to.key] = old[key]
+            }
+            out.push({ id: partId(id, n.suffix), type: n.type, x: x + n.x, y: r.y + n.y, group: r.group, params })
+        }
+        const group: Rec = { id: r.group, name: r.name, x, y: r.y, inputs: [], outputs: [id] }
+        if (r.level !== undefined) group.parent = r.level
+        newGroups.push(group)
+        for (const w of r.sub.wires) wires.push({ from: partId(id, w.from), to: partId(id, w.to), input: w.input })
+    }
+
+    // The new wires come first, as in `expandSplits`. The output keeps the old id, so the stored wires stay.
+    const storedWires = own(raw, 'wires')
+    if (Array.isArray(storedWires)) wires.push(...storedWires.slice(0, MAX_WIRES))
+
+    const storedExposed = own(raw, 'exposed')
+    const exposed = (Array.isArray(storedExposed) ? storedExposed.slice(0, MAX_EXPOSED) : []).map((e: unknown) => {
+        if (typeof e !== 'string') return e
+        const dot = e.indexOf('.')
+        const id = e.slice(0, dot)
+        const key = e.slice(dot + 1)
+        const keys = dot > 0 ? found.get(id)?.sub.keys : undefined
+        return keys && Object.hasOwn(keys, key) ? `${partId(id, keys[key].suffix)}.${keys[key].key}` : e
+    })
+    return { ...raw, nodes: out, wires, exposed, groups: [...groups.map((g) => moved(g, 'parent')), ...newGroups] }
 }

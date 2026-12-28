@@ -9,6 +9,7 @@ import type {
     Tool,
     ToolContext,
     ToolMessage,
+    Visual,
 } from '../define'
 import type { Field, Points } from './field'
 
@@ -233,9 +234,18 @@ export interface GraphStructure {
 }
 /** What a built-in template changes in the spec of a param of its tool. */
 export interface SpecOverride {
+    /** The flat key of the param in the tool; absent: by the rule of `compileGraph`. */
+    key?: string
+    label?: string
+    section?: string
     default?: ParamValue
     reset?: number
     hint?: string
+    /** Of a number; loading a graph still uses the range of the node type. */
+    min?: number
+    max?: number
+    step?: number
+    visual?: Visual
     /** Reads the flat values of the tool (not the values of the node). */
     visibleWhen?: (values: Record<string, ParamValue>) => boolean
 }

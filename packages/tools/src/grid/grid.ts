@@ -1,12 +1,9 @@
 import type { LinearGradient, Size } from '@xpen/vector/types'
-import type { ParamValue, ParamValues } from '../define'
+import type { ParamValue } from '../define'
 import { isMulti } from '../border'
-import { defineNode, type ShapeLines, type StrokeStyle } from '../graph/types'
+import { defineNode, type StrokeStyle } from '../graph/types'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { gradientLine } from '../paint'
-import { isDraft } from '../draft'
-import { computeDisplacement, usefulOctaves } from './field'
-import { gridMessages, gridPaints, gridShapes } from './grid-lines'
 
 const noise = 'Noise'
 const grid = 'Grid'
@@ -273,57 +270,6 @@ export const gridSheet = {
     },
 } as const
 
-/** The params of the warped grid: the noise, grid and stroke keys of the sheet, with the same specs. */
-const warpedParams = {
-    noiseFreq: gridSheet.noiseFreq,
-    time: gridSheet.time,
-    octaves: gridSheet.octaves,
-    lacunarity: gridSheet.lacunarity,
-    gain: gridSheet.gain,
-    seed: gridSheet.seed,
-    xShapes: gridSheet.xShapes,
-    yShapes: gridSheet.yShapes,
-    xAmp: gridSheet.xAmp,
-    yAmp: gridSheet.yAmp,
-    xOffset: gridSheet.xOffset,
-    yOffset: gridSheet.yOffset,
-    scale: gridSheet.scale,
-    fill: gridSheet.fill,
-    xStrokeWidth: gridSheet.xStrokeWidth,
-    yStrokeWidth: gridSheet.yStrokeWidth,
-}
-
-type P = ParamValues<typeof warpedParams>
-/** The noise: (dx, dy) of each point, row by row. */
-type Data = { displacement: Float32Array }
-
-const NOISE_DEPS = ['xShapes', 'yShapes', 'noiseFreq', 'lacunarity', 'gain', 'time', 'seed', 'octaves'] as const
-
-/** A draft leaves out the noise octaves that together move a point by less than this (mm). */
-const DRAFT_NOISE_MM = 0.5
-
-// The last noise field of a draft and of a full prepare: Hidden Lines makes every grid param a prepare dep, and
-// most of them do not change the noise. A drag runs a draft and then a full prepare for each step, so each keeps its own.
-const lastNoise: Record<'draft' | 'full', { key: string; displacement: Float32Array } | null> = {
-    draft: null,
-    full: null,
-}
-
-function noiseField(p: P, size: Size): Float32Array {
-    // one unit of displacement moves a point by up to `reach` mm (see `warp`)
-    const reach = Math.max(Math.abs(p.xAmp) * size.w, Math.abs(p.yAmp) * size.h) * p.scale
-    const slot = isDraft() ? 'draft' : 'full'
-    const octaves = slot === 'draft' ? usefulOctaves(p, DRAFT_NOISE_MM / reach) : usefulOctaves(p)
-    const key = JSON.stringify([...NOISE_DEPS.map((k) => p[k]), octaves])
-    let last = lastNoise[slot]
-    if (last?.key !== key) {
-        last = { key, displacement: computeDisplacement(p, 0, p.yShapes, octaves) }
-        lastNoise[slot] = last
-    }
-    // a copy: the result's buffers are transferred out of the worker
-    return last.displacement.slice()
-}
-
 // two-color gradient across the frame, mixed in srgb
 function gradient(size: Size, angle: number, start: string, end: string): LinearGradient {
     return {
@@ -334,71 +280,6 @@ function gradient(size: Size, angle: number, start: string, end: string): Linear
         ],
     }
 }
-
-// warp the grid and scale it around the center; rows are xShapes points, columns yShapes points
-function warp(p: P, size: Size, displacement: Float32Array) {
-    const { xShapes, yShapes, scale } = p
-    const xOffset = p.xOffset * size.w
-    const yOffset = p.yOffset * size.h
-    const xAmp = p.xAmp * size.w
-    const yAmp = p.yAmp * size.h
-    const rows = new Float32Array(xShapes * yShapes * 2)
-    const columns = new Float32Array(xShapes * yShapes * 2)
-
-    const cx = size.w / 2
-    const cy = size.h / 2
-    for (let y = 0; y < yShapes; y++) {
-        for (let x = 0; x < xShapes; x++) {
-            const k = (y * xShapes + x) * 2
-            const px = (xOffset + (x / xShapes) * size.w + displacement[k] * xAmp - cx) * scale + cx
-            const py = (yOffset + (y / yShapes) * size.h + displacement[k + 1] * yAmp - cy) * scale + cy
-
-            rows[k] = px
-            rows[k + 1] = py
-
-            const c = (x * yShapes + y) * 2
-            columns[c] = px
-            columns[c + 1] = py
-        }
-    }
-    return { rows, columns }
-}
-
-/** A grid of rows (part 0) and columns (part 1), bent by noise; with Fill on its bands of cells hide each other. */
-export const warpedGridNode = defineNode({
-    type: 'warped-grid',
-    name: 'Warped Grid',
-    category: 'source',
-    inputs: [],
-    output: 'shapes',
-    params: warpedParams,
-    // Offsets are parts of the frame size, and the grid is scaled about the center after the offset.
-    canvas: (p, frame) => [
-        {
-            kind: 'drag',
-            label: 'Move the grid',
-            x: { key: 'xOffset', per: 1 / (frame.w * p.scale) },
-            y: { key: 'yOffset', per: 1 / (frame.h * p.scale) },
-        },
-        { kind: 'scale', label: 'Grid scale', key: 'scale' },
-    ],
-    worker: true,
-    // a draft reads the amplitudes and the scale too: they decide which octaves show
-    prepareDeps: [...NOISE_DEPS, 'xAmp', 'yAmp', 'scale'],
-    prepareUsesFrame: true,
-
-    prepare: (p, { frame }): Data => ({ displacement: noiseField(p, frame) }),
-
-    lineArt(p, { frame }, _inputs, { displacement }): ShapeLines {
-        return gridShapes(p, () => warp(p, frame, displacement))
-    },
-
-    paints(p, { frame }, _inputs, { displacement }) {
-        return gridPaints(p, frame, warp(p, frame, displacement))
-    },
-
-    messages: gridMessages,
-})
 
 /**
  * Draws a gradient background, then the lines of the shapes in one gradient across the frame, with no fill. A source
@@ -426,7 +307,7 @@ export const gridColoursNode = defineNode({
         const grid = gradient(frame, p.gridAngle, p.gridStart, p.gridEnd)
         const background = gradient(frame, p.bgAngle, p.bgStart, p.bgEnd)
         target.rect(0, 0, frame.w, frame.h, { fill: background })
-        // Warped Grid has its own stroke widths; the shapes of another source get a thin line
+        // Grid Lines has its own stroke widths; the shapes of another source get a thin line
         const stroke: StrokeStyle = { stroke: grid, strokeOpacity: 1, strokeWidth: 0.2 * v.strokeUnit }
         for (const s of v.shapes) s.paint(target, { fill: p.bgStart, fillOpacity: 0 }, stroke)
     },
