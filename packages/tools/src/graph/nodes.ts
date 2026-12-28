@@ -35,7 +35,7 @@ import { squaddleShapesNode } from '../squaddle/squaddle'
 import { swirlyRingsNode } from '../swirly/swirly'
 import { textBlocksNode, textColoursNode, textPensNode } from '../text/text'
 import { twistColoursNode, twistStackNode } from '../twist/twist'
-import { waveColoursNode, waveRowsNode } from '../waves/waves'
+import { waveColoursNode, waveLinesNode } from '../waves/waves'
 import { wordyCopiesNode } from '../wordy/wordy'
 import { defineNode, type AnyNodeType, type NodeLookup } from './types'
 
@@ -89,7 +89,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,
-        waveRowsNode,
+        waveLinesNode,
         waveColoursNode,
         displacedRowsNode,
         displaceColoursNode,

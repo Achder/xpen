@@ -425,8 +425,8 @@ describe('the Ribbon nodes in odd graphs', () => {
         expect(calls.some((c) => c.style.fill === '#abcdef')).toBe(false)
     })
 
-    it('Review Focus 4: runs Wave Rows into Ribbon Colours', async () => {
-        const tool = chain('wave-rows', 'fill-below', 'hidden-lines', 'spread-pens', 'ribbon-colours')
+    it('Review Focus 4: runs Wave Lines into Ribbon Colours', async () => {
+        const tool = chain('wave-lines', 'fill-below', 'hidden-lines', 'spread-pens', 'ribbon-colours')
         const { arts, calls } = await run(tool)
         for (const art of arts) expect(art.length).toBeGreaterThan(0)
         expect(calls[0].kind).toBe('rect')

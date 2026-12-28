@@ -240,8 +240,8 @@ describe('the Displace nodes in odd graphs', () => {
         expect(calls).toEqual(Array.from({ length: 20 }, () => ['area', 'stroke']).flat())
     })
 
-    it('runs Wave Rows into Displace Colours: an area and a stroke per row', async () => {
-        const { counts, calls } = await run(chain('wave-rows', 'displace-colours'), { rows: 12 })
+    it('runs Wave Lines into Displace Colours: an area and a stroke per row', async () => {
+        const { counts, calls } = await run(chain('wave-lines', 'displace-colours'), { rows: 12 })
         expect(counts).toEqual([12, 12])
         expect(calls).toEqual(Array.from({ length: 12 }, () => ['area', 'stroke']).flat())
     })

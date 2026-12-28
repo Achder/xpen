@@ -704,6 +704,49 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
     })
 })
 
+describe('a graph with the Wave Rows node of an older build', () => {
+    it('a stored wave-rows graph loads as the graph of the template', () => {
+        const template = getTemplate('waves')!.graph
+        const changed = { rows: 33, noiseAmp: 2.5, noiseScale: 7, seed: 0.77 }
+        const noise = template.nodes.find((n) => n.id === 'core-noise')!
+        const unpinned = ['core.rows', 'core-noise.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const number = { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 4 } }
+        const old = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => n !== noise)
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...noise.params, ...n.params, ...changed }
+                        return { id: 'core', type: 'wave-rows', x: 0, y: 0, params, sockets: ['noiseScale'] }
+                    }),
+                number,
+            ],
+            wires: [...template.wires.filter((w) => w.from !== 'core-noise'), wire('n1', 'core', 'noiseScale')],
+            exposed: pins.map((ref) => ref.replace('core-noise.', 'core.')),
+        }
+        const g = sanitizeGraph(old, getNodeType, template)!
+        const { rows, noiseAmp, noiseScale, seed } = changed
+        const want = template.nodes.map((n) => {
+            if (n.id === 'core') return { ...n, params: { ...n.params, rows, noiseAmp } }
+            if (n !== noise) return n
+            return { ...n, params: { ...n.params, noiseScale, seed }, sockets: ['noiseScale'] }
+        })
+        expect(g.nodes.slice(0, -1)).toEqual(want)
+        const key = (w: { to: string; input: string }) => `${w.to}.${w.input}`
+        const wires = [...template.wires, wire('n1', 'core-noise', 'noiseScale')]
+        expect(new Map(g.wires.map((w) => [key(w), w.from]))).toEqual(new Map(wires.map((w) => [key(w), w.from])))
+        expect(new Set(g.exposed)).toEqual(new Set(pins))
+        const inputs = [{ node: 'core-noise', input: 'noiseScale' }]
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Wave Rows', outputs: ['core'] }])
+        expect(g.groups).toEqual([{ ...template.groups![0], inputs }])
+        const tool = toolOf(g)
+        expect(tool.resolve(valuesOf(g)).noiseScale).toBe(4)
+    })
+})
+
 describe('a graph with the Warped Grid node of an older build', () => {
     const WARPED = Object.keys(subGraphs.get('warped-grid')!.keys)
     const sheet = defaultParams(gridSheet)

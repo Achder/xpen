@@ -1,5 +1,6 @@
 import type { ParamSchema } from '../define'
 import { gridSheet } from '../grid/grid'
+import { wavesSheet } from '../waves/waves'
 import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_SOCKETS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import type { NodeLookup } from './types'
@@ -26,6 +27,7 @@ export function ringsChain(sourceType: string): readonly SplitStep[] {
 /**
  * Waves: rows → `fill` (fill-below) → `hidden` (hidden-lines) → `pens` (spread-pens) → `connect` (connect-rows) →
  * `colours` (wave-colours) → `bg` (background).
+ * `wave-rows` is an old type: `subGraphs` replaces it in turn.
  */
 export const wavesChain: readonly SplitStep[] = [
     { suffix: '', type: 'wave-rows', input: '' },
@@ -218,6 +220,46 @@ export const subGraphs = new Map<string, SubGraph>([
                 fill: { suffix: '', key: 'fill' },
                 xStrokeWidth: { suffix: '', key: 'xStrokeWidth' },
                 yStrokeWidth: { suffix: '', key: 'yStrokeWidth' },
+            },
+        },
+    ],
+    [
+        'wave-rows',
+        {
+            name: 'Wave Rows',
+            sheet: wavesSheet,
+            nodes: [
+                { suffix: 'noise', type: 'row-noise', x: 0, y: 0 },
+                { suffix: '', type: 'wave-lines', x: 180, y: 0 },
+            ],
+            wires: [{ from: 'noise', to: '', input: 'pattern' }],
+            // in the order of the old node
+            keys: {
+                rows: { suffix: '', key: 'rows' },
+                detail: { suffix: '', key: 'detail' },
+                marginX: { suffix: '', key: 'marginX' },
+                marginY: { suffix: '', key: 'marginY' },
+                fill: { suffix: '', key: 'fill' },
+                shape: { suffix: '', key: 'shape' },
+                amplitude: { suffix: '', key: 'amplitude' },
+                frequency: { suffix: '', key: 'frequency' },
+                phase: { suffix: '', key: 'phase' },
+                harmonicAmp: { suffix: '', key: 'harmonicAmp' },
+                harmonicRatio: { suffix: '', key: 'harmonicRatio' },
+                harmonicPhaseStep: { suffix: '', key: 'harmonicPhaseStep' },
+                phaseStep: { suffix: '', key: 'phaseStep' },
+                freqMorph: { suffix: '', key: 'freqMorph' },
+                ampMorph: { suffix: '', key: 'ampMorph' },
+                swell: { suffix: '', key: 'swell' },
+                tilt: { suffix: '', key: 'tilt' },
+                fan: { suffix: '', key: 'fan' },
+                noiseAmp: { suffix: '', key: 'noiseAmp' },
+                noiseScale: { suffix: 'noise', key: 'noiseScale' },
+                noiseMorph: { suffix: 'noise', key: 'noiseMorph' },
+                seed: { suffix: 'noise', key: 'seed' },
+                taper: { suffix: '', key: 'taper' },
+                focus: { suffix: '', key: 'focus' },
+                focusCenter: { suffix: '', key: 'focusCenter' },
             },
         },
     ],

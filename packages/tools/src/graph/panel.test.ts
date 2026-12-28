@@ -72,7 +72,7 @@ describe('panelSchema', () => {
         const g = setExposed(addNode(getTemplate('waves')!.graph, 'swirly-rings', { x: 0, y: 0 }), ['n1.stride'], true)
         const schema = panelSchema(g, null)
         const { params, owners } = toolOf(g)
-        const names: Record<string, string> = { core: 'Wave Rows', n1: 'Swirly Rings' }
+        const names: Record<string, string> = { 'core-noise': 'Wave Rows', core: 'Wave Rows', n1: 'Swirly Rings' }
         for (const key of Object.keys(schema)) {
             const section = (params[key] as { section?: string }).section ?? 'Parameters'
             const name = names[owners[key].node]

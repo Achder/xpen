@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
 import type { ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
+import { ZERO_FIELD } from '../graph/field'
 import { structureOf } from '../graph/graph'
 import { knotChain } from '../graph/splits'
 import { noRun } from '../graph/test-nodes'
@@ -13,7 +14,7 @@ import { defaultParams, visibleParams } from '../params'
 import { knotTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
-import { waveRowsNode } from '../waves/waves'
+import { waveLinesNode } from '../waves/waves'
 import { knotColoursNode, knotCurves, knotPensNode, knotSheet, knotTubeNode } from './knot'
 
 type Params = Parameters<typeof knotTool.lineArt>[0]
@@ -378,14 +379,14 @@ describe('the Knot nodes in odd graphs', () => {
         }
     })
 
-    it('Review Focus 4: runs Wave Rows into Knot Colours: no depth, no fog, each fill the ramp colour of its t', async () => {
-        const tool = chain('wave-rows', 'fill-below', 'hidden-lines', 'spread-pens', 'knot-colours')
+    it('Review Focus 4: runs Wave Lines into Knot Colours: no depth, no fog, each fill the ramp colour of its t', async () => {
+        const tool = chain('wave-lines', 'fill-below', 'hidden-lines', 'spread-pens', 'knot-colours')
         for (const fill of [true, false]) {
             const { counts, calls } = await run(tool, { fill })
             expect(counts[0]).toBeGreaterThan(0)
             const p: Record<string, ParamValue> = { ...defaultParams(tool.params), fill }
-            const data = await waveRowsNode.prepare!(p as never, ctx, {}, noRun)
-            const ts = waveRowsNode.paints!(p as never, ctx, {}, data).shapes.map((s) => s.t)
+            const data = await waveLinesNode.prepare!(p as never, ctx, { pattern: ZERO_FIELD }, noRun)
+            const ts = waveLinesNode.paints!(p as never, ctx, { pattern: ZERO_FIELD }, data).shapes.map((s) => s.t)
             const shade = colorRamp([p.shadow, p.mid, p.highlight] as string[], p.colorSpace as string)
             expect(calls[0].kind).toBe('rect')
             const fills = calls.slice(1).filter((c) => c.style.fillOpacity !== undefined)

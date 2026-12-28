@@ -640,6 +640,21 @@ test('adding a Warped Grid is one undo step and two have different seeds', () =>
     expect(graph('swirly')).toBe(before)
 })
 
+test('adding Wave Rows from the menu is one undo step', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25)
+    const before = graph('swirly')
+    useStudio.getState().addNode('swirly', 'wave-rows', { x: 0, y: 200 })
+    random.mockRestore()
+    const added = graph('swirly').nodes.filter((n) => n.group === 'n1-group')
+    expect(added.map((n) => n.type).sort()).toEqual(['row-noise', 'wave-lines'])
+    expect(graph('swirly').nodes).toHaveLength(before.nodes.length + 2)
+    expect(graph('swirly').groups!.map((g) => g.name)).toEqual(['Wave Rows'])
+    expect(node('swirly', 'n1-noise')!.params.seed).toBe(0.25)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+    undo()
+    expect(graph('swirly')).toBe(before)
+})
+
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
     s().setTemplate('swirly')
@@ -1014,13 +1029,14 @@ test('a stored Wordy graph keeps the pin and the value of fillAlphaScale', async
 
 const ROW_IDS = ['core', 'core-fill', 'core-hidden', 'core-pens', 'core-colours', 'core-bg', 'place', 'plot', 'border']
 
-test('a stored Waves graph of one core node loads as the 10 nodes of the template, with its values', async () => {
+test('a stored Waves graph of one core node loads as the 11 nodes of the template, with its values', async () => {
     const core = { ...OLD_WAVES_CORE, amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5], taper: 0.6 }
     storeOld('waves', oldCoreGraph('waves', core, OLD_WAVES_PINNED))
     await useStudio.persist.rehydrate()
     const g = graph('waves')
-    expect(g.nodes.map((n) => n.id).sort()).toEqual([...ROW_IDS, 'core-connect'].sort())
-    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wave-rows')
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...ROW_IDS, 'core-noise', 'core-connect'].sort())
+    expect(g.groups!.map((x) => x.name)).toEqual(['Wave Rows'])
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wave-lines')
     expect(g.nodes.find((n) => n.id === 'core-colours')!.type).toBe('wave-colours')
     expect(g.nodes.find((n) => n.id === 'core-bg')!.type).toBe('background')
     expect(values('waves')).toMatchObject({ amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5] })

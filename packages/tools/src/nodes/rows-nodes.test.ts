@@ -11,7 +11,7 @@ import { defineNode, type AnyNodeType, type NodeLookup, type ShapeLines } from '
 import { joinByPen, occludeGeometry, packLines, packParts } from '../occlude'
 import { defaultParams } from '../params'
 import { edgesBelow } from '../rows'
-import { waveRowsNode, wavesSheet } from '../waves/waves'
+import { waveLinesNode, wavesSheet } from '../waves/waves'
 import { connectRowsNode } from './connect-rows'
 import { fillBelowNode } from './fill-below'
 import { hiddenLinesNode } from './hidden-lines'
@@ -435,7 +435,7 @@ describe('the row nodes in odd graphs', () => {
     })
 
     it('drops the pens of Spread Pens before Hidden Lines with Fill on and with Fill off', () => {
-        const tool = chain('wave-rows', 'fill-below', 'spread-pens', 'hidden-lines', 'wave-colours')
+        const tool = chain('wave-lines', 'fill-below', 'spread-pens', 'hidden-lines', 'wave-colours')
         for (const fill of [true, false]) {
             const p = params(tool, { fill, penMode: 'multi', pens: [2, 5], rows: 10, detail: 20 })
             const pens = new Set(tool.lineArt(p, ctx, tool.prepare!(p, ctx)).map((l) => l.pen))
@@ -469,7 +469,7 @@ describe('the prepared row sources', () => {
         }
     }
     const sources: [string, AnyNodeType, (rows: unknown) => unknown][] = [
-        ['Wave Rows', waveRowsNode, (rows) => ({ rows, t: Float64Array.of(0, 1) })],
+        ['Wave Lines', waveLinesNode, (rows) => ({ rows, t: Float64Array.of(0, 1) })],
         ['Displaced Rows', displacedRowsNode, (rows) => ({ rows, pieces: rows, pieceRow: Uint32Array.of(0, 1) })],
     ]
     it.each(sources)(
