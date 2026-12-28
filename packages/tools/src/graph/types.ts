@@ -134,8 +134,8 @@ export interface NodeType<
     /**
      * The heavy step (see `Tool.prepare`). `inputs`: the line art of the inputs, for the frame of this node; the nodes
      * upstream get the frame and the point scale only (no placement) and the data prepared before. Every param of a
-     * node upstream that is not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream
-     * of a heavy node must not depend on `penMode`.
+     * node upstream that is not `only: 'color'` is a prepare dep, except one that only sets an end of a slider;
+     * `penMode` is not, so the line art of a node upstream of a heavy node must not depend on `penMode`.
      * `run.keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
      * have the same types, wiring and values; `''` with no wire. It does not name the frame.
      * `run.spend`: counts work on the one budget of the whole prepare. Call it before a cache is asked, so that the

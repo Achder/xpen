@@ -197,15 +197,15 @@ export function sectionItems(
 
 /**
  * The schema with each pair that has a wired half as two single params: one ball cannot show a half that does not turn,
- * and the help of the other half is about that one only.
+ * and the help of the other half is about that one only. With no such pair it is the schema itself.
  */
 function splitPairs(schema: ParamSchema, isWired: (key: string) => boolean): ParamSchema {
-    const out = { ...schema }
+    const split: ParamSchema = {}
     for (const [key, spec] of Object.entries(schema)) {
         if (spec.kind === 'number' && spec.pair && (isWired(key) || isWired(spec.pair.y)))
-            out[key] = { ...spec, pair: undefined }
+            split[key] = { ...spec, pair: undefined }
     }
-    return out
+    return Object.keys(split).length === 0 ? schema : { ...schema, ...split }
 }
 
 /** A palette label without the section's name: "Start" for "Fill Start" in the Fill section. */

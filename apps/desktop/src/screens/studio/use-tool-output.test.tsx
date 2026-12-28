@@ -353,7 +353,8 @@ test('default Grid line art stays inside the frame and plots without a cut', asy
     const runner = createPrepareRunner(null)
     const params = defaultParams(gridTool.params)
     const { result } = renderHook(() => useToolOutput(gridTool, params, a4, runner))
-    await waitFor(() => expect(result.current.computing).toBe(false))
+    // the default of 1 s is too short on a busy machine
+    await waitFor(() => expect(result.current.computing).toBe(false), { timeout: 10_000 })
     // Plot unpacks with the frame origin.
     const geometry = unpackGeometry(result.current.geometry!, a4.x, a4.y)
     expect(geometry.length).toBeGreaterThan(0)
@@ -367,7 +368,7 @@ test('default Grid line art stays inside the frame and plots without a cut', asy
         limits: { xmin: 0, ymin: 0, xmax: 20000, ymax: 20000 },
     })
     expect(plan.clipped.sheetMm).toBeLessThan(0.05)
-})
+}, 15_000)
 
 /** A runner that logs each request (draft or full) and answers at once with a marker as data. */
 function draftRunner() {

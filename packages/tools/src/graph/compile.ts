@@ -31,18 +31,16 @@ type Values = Record<string, ParamValue>
 type Data = Record<string, unknown> | undefined
 type Contexts = Map<string, ToolContext>
 
-/** The value of an input with no wire. */
+/** The value of an input with no wire. No input has the type `number`: such a wire goes into a param. */
 function emptyLine(type: SocketType): LineValues[SocketType] {
     if (type === 'field') return ZERO_FIELD
     if (type === 'points') return NO_POINTS
-    if (type === 'number') return 0
     return type === 'art' ? [] : { count: 0, lines: [], hides: false }
 }
 const noPaints = (): ShapePaints => ({ strokeUnit: 0, shapes: [] })
 function emptyColor(type: SocketType): ColorValues[SocketType] {
     if (type === 'field') return ZERO_FIELD
     if (type === 'points') return NO_POINTS
-    if (type === 'number') return 0
     return type === 'art' ? () => {} : noPaints()
 }
 /** The socket types that are drawn; the others are only read. */
