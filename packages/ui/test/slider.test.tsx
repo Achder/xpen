@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 import { Slider } from '../src'
@@ -130,4 +131,18 @@ test('a cancelled press and a press that moved the slider do not set the end', (
     fireEvent.input(input, { target: { value: '0.5' } })
     fireEvent.pointerUp(window)
     expect(calls.slice(2)).toEqual(['start', 'change 0.5', 'end'])
+})
+
+test('a value field that is left unchanged sets nothing; a typed value goes to the step', async () => {
+    const onChange = vi.fn()
+    render(<Slider {...base} value={0.7234567891234} onChange={onChange} />)
+    const field = () => screen.getByRole('button', { name: 'Type Scale' })
+    await userEvent.click(field())
+    await userEvent.tab()
+    await userEvent.click(field())
+    await userEvent.keyboard('{Enter}')
+    expect(onChange).not.toHaveBeenCalled()
+    await userEvent.click(field())
+    await userEvent.keyboard('0.12345{Enter}')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(0.123)
 })

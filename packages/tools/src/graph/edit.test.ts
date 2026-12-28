@@ -272,6 +272,17 @@ describe('connectWithValue', () => {
         60_000
     )
 
+    it.each(['number', 'math'])('a new %s node keeps every digit of a seed, also when the graph is loaded', (type) => {
+        const seed = 0.7234567891234
+        const start = grid()
+        const nodes = start.nodes.map((n) => (n.id === 'core-noise' ? { ...n, params: { ...n.params, seed } } : n))
+        const g = addNode({ ...start, nodes }, type, at)
+        const next = connectWithValue(g, { from: 'n1', to: 'core-noise', input: 'seed' })
+        expect(next.wires).toHaveLength(g.wires.length + 1)
+        expect(drawn(next, 'core-noise', 'seed')).toBe(seed)
+        expect(drawn(sanitizeGraph(JSON.parse(JSON.stringify(next)))!, 'core-noise', 'seed')).toBe(seed)
+    })
+
     it('Number gets the slider range of the sheet', () => {
         const g = addNode(grid(), 'number', at)
         const { params, owners } = toolOf(g)

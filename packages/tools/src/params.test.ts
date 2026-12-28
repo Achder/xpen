@@ -22,6 +22,18 @@ const schema = {
     l: { kind: 'checklist', label: 'L', default: ['x'] },
 } as const satisfies ParamSchema
 
+it('an exact number keeps all its digits in its range; the step is only for the controls', () => {
+    const exact = { n: { ...schema.n, exact: true } } as const
+    for (const [raw, want] of [
+        [2.123456789, 2.123456789],
+        [99, 10],
+        [-1, 1],
+        [NaN, 5],
+    ])
+        expect(sanitizeParams(exact, { n: raw }).n).toBe(want)
+    expect(sanitizeParams(schema, { n: 2.123456789 }).n).toBe(2)
+})
+
 describe('defaultParams', () => {
     it('returns each default, null for file', () => {
         expect(defaultParams(schema)).toEqual({

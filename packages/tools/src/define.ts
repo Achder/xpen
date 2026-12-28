@@ -73,6 +73,8 @@ export type ParamSpec =
           min: number
           max: number
           step: number
+          /** The value is kept as it is inside `min` and `max`: `step` is only for the controls. */
+          exact?: true
           default: number
           reset?: number
           /**

@@ -70,7 +70,7 @@ function sanitizeOne(spec: ParamSpec, raw: unknown): ParamValue {
     switch (spec.kind) {
         case 'number':
             if (typeof raw !== 'number' || !Number.isFinite(raw)) return spec.default
-            return snapToStep(spec, raw)
+            return spec.exact ? clamp(raw, spec.min, spec.max) : snapToStep(spec, raw)
         case 'seed':
             return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw < 1 ? raw : spec.default
         case 'color':

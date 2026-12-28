@@ -20,6 +20,8 @@ export function ValueField({ label, value, unit, min, max, step, onChange, class
         if (draft === null) return
         const n = Number(draft.replace('−', '-').replace(',', '.'))
         setDraft(null)
+        // only clicked: the value can have more digits than the step
+        if (draft === String(value)) return
         if (draft.trim() !== '' && Number.isFinite(n)) onChange(snap({ min, max, step }, n))
     }
 
