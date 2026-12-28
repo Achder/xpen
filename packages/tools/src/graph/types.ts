@@ -194,6 +194,8 @@ export interface GraphNode {
     x: number
     y: number
     label?: string
+    /** The group that the node is in; absent: the top level. */
+    group?: string
     params: Record<string, ParamValue>
 }
 /** The output of `from` goes to the input socket `input` of `to`. */
@@ -202,12 +204,27 @@ export interface Wire {
     to: string
     input: string
 }
+/** Nodes and groups that the editor shows as one node. Ids share the name space of the nodes. */
+export interface GraphGroup {
+    id: string
+    name: string
+    x: number
+    y: number
+    /** The group that this one is in; absent: the top level. */
+    parent?: string
+    /** The sockets on the border, of nodes in the group; a wire that crosses the border shows its socket anyway. */
+    inputs: { node: string; input: string }[]
+    /** Node ids. */
+    outputs: string[]
+}
 export interface Graph {
     version: 1
     nodes: GraphNode[]
     wires: Wire[]
     /** `<nodeId>.<paramKey>` */
     exposed: string[]
+    /** Absent when there is none. */
+    groups?: GraphGroup[]
 }
 /** What decides the compiled tool: no values, no positions. */
 export interface GraphStructure {

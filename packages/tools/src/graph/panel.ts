@@ -1,22 +1,14 @@
 import type { ParamSchema } from '../define'
-import { MAX_NODES } from './graph'
+import { MAX_NODES, nodeName } from './graph'
 import { getNodeType } from './nodes'
 import { coreSplits } from './splits'
 import type { Graph, NodeLookup } from './types'
 import { toolOf } from './values'
 
+export { nodeName }
+
 const MAX_MISSING = 5
 const MAX_TYPE_LENGTH = 40
-
-/** The name of a node in the UI. */
-export function nodeName(graph: Graph, id: string, types: NodeLookup = getNodeType): string {
-    const node = graph.nodes.find((n) => n.id === id)
-    if (!node) return id
-    if (node.label !== undefined) return node.label
-    const name = types(node.type)?.name ?? node.type
-    const same = graph.nodes.filter((n) => n.type === node.type)
-    return same[0] === node ? name : `${name} ${same.indexOf(node) + 1}`
-}
 
 /** The params the panel shows, with flat keys, in the order of the tool: the exposed ones, or all of one node. */
 export function panelSchema(graph: Graph, selected: string | null): ParamSchema {

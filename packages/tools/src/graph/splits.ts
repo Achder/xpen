@@ -160,7 +160,7 @@ const STEP_X = 220
 type Rec = Record<string, unknown>
 const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
 /** An own property, never an inherited one. */
-const own = (o: Rec, key: string): unknown => (Object.hasOwn(o, key) ? o[key] : undefined)
+export const own = (o: Rec, key: string): unknown => (Object.hasOwn(o, key) ? o[key] : undefined)
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 interface Split {

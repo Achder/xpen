@@ -1,13 +1,24 @@
 import type { ParamSchema, ParamSpec, ParamValue } from '../define'
 import { sanitizeParams } from '../params'
-import { MAX_EXPOSED, MAX_NODES, MAX_WIRES } from './limits'
+import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
-import { coreSplits, expandSplits } from './splits'
-import type { Graph, GraphNode, GraphStructure, NodeLookup, Wire } from './types'
+import { coreSplits, expandSplits, own } from './splits'
+import type { AnyNodeType, Graph, GraphGroup, GraphNode, GraphStructure, NodeLookup, Wire } from './types'
 
 export { MAX_NODES }
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
-const MAX_LABEL = 40
+/** Characters of a node label and of a group name. */
+export const MAX_NAME = 40
+
+/** The name of a node in the UI. */
+export function nodeName(graph: Graph, id: string, types: NodeLookup = getNodeType): string {
+    const node = graph.nodes.find((n) => n.id === id)
+    if (!node) return id
+    if (node.label !== undefined) return node.label
+    const name = types(node.type)?.name ?? node.type
+    const same = graph.nodes.filter((n) => n.type === node.type)
+    return same[0] === node ? name : `${name} ${same.indexOf(node) + 1}`
+}
 
 export function structureOf(graph: Graph): GraphStructure {
     return {
@@ -77,6 +88,90 @@ function withDefaults(schema: ParamSchema, values: Record<string, ParamValue>): 
     return out
 }
 
+/** The parents of `groups` with no unknown one, no cycle and no nesting over the limit, in linear time. */
+function repairParents(groups: Map<string, GraphGroup>): void {
+    /** Group id → how deep it is, from 1; 0 while its parents are followed. */
+    const depth = new Map<string, number>()
+    for (const start of groups.values()) {
+        const path: GraphGroup[] = []
+        let at: GraphGroup | undefined = start
+        while (at && !depth.has(at.id)) {
+            depth.set(at.id, 0)
+            path.push(at)
+            at = at.parent === undefined ? undefined : groups.get(at.parent)
+            if (!at) delete path[path.length - 1].parent
+        }
+        // back on this path: each group of the cycle loses its parent
+        if (at && depth.get(at.id) === 0) for (const g of path.slice(path.indexOf(at))) delete g.parent
+        for (const g of path.reverse()) {
+            const above = g.parent === undefined ? 0 : depth.get(g.parent)!
+            if (above >= MAX_GROUP_DEPTH) delete g.parent
+            depth.set(g.id, g.parent === undefined ? 1 : above + 1)
+        }
+    }
+}
+
+/** The valid groups of an untrusted list; the nodes in `out` get their group from the stored nodes `rawNodes`. */
+function sanitizeGroups(
+    raw: unknown,
+    rawNodes: readonly Record<string, unknown>[],
+    out: readonly GraphNode[],
+    types: NodeLookup
+): GraphGroup[] {
+    const nodeIds = new Set(out.map((n) => n.id))
+    const groups = new Map<string, GraphGroup>()
+    const borders = new Map<string, { inputs: unknown[]; outputs: unknown[] }>()
+    const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v.slice(0, MAX_WIRES) : [])
+    const finite = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+    for (const g of Array.isArray(raw) ? raw.slice(0, MAX_GROUPS) : []) {
+        if (!isRecord(g)) continue
+        const id = own(g, 'id')
+        if (typeof id !== 'string' || !ID.test(id) || nodeIds.has(id) || groups.has(id)) continue
+        const name = own(g, 'name')
+        const group: GraphGroup = {
+            id,
+            name: (typeof name === 'string' && name.trim().slice(0, MAX_NAME).trimEnd()) || 'Group',
+            x: finite(own(g, 'x')),
+            y: finite(own(g, 'y')),
+            inputs: [],
+            outputs: [],
+        }
+        const parent = own(g, 'parent')
+        if (typeof parent === 'string') group.parent = parent
+        groups.set(id, group)
+        borders.set(id, { inputs: listOf(own(g, 'inputs')), outputs: listOf(own(g, 'outputs')) })
+    }
+    repairParents(groups)
+
+    /** Node id → its type and the groups that it is in. */
+    const inside = new Map<string, { type: AnyNodeType; groups: Set<string> }>()
+    out.forEach((node, i) => {
+        const type = types(node.type)!
+        const stored = own(rawNodes[i], 'group')
+        if (typeof stored !== 'string' || !groups.has(stored) || type.output === null) return
+        node.group = stored
+        const all = new Set<string>()
+        for (let g = groups.get(stored); g; g = groups.get(g.parent ?? '')) all.add(g.id)
+        inside.set(node.id, { type, groups: all })
+    })
+    for (const [id, border] of borders) {
+        const group = groups.get(id)!
+        const seen = new Set<string>()
+        for (const s of border.inputs) {
+            const node = isRecord(s) ? own(s, 'node') : undefined
+            const input = isRecord(s) ? own(s, 'input') : undefined
+            if (typeof node !== 'string' || typeof input !== 'string' || seen.has(`${node}.${input}`)) continue
+            const at = inside.get(node)
+            if (!at?.groups.has(id) || !at.type.inputs.some((i) => i.key === input)) continue
+            seen.add(`${node}.${input}`)
+            group.inputs.push({ node, input })
+        }
+        const outputs = border.outputs.filter((n): n is string => typeof n === 'string')
+        group.outputs = [...new Set(outputs)].filter((n) => inside.get(n)?.groups.has(id))
+    }
+    return [...groups.values()]
+}
+
 /**
  * Coerces an untrusted graph (from storage) to a valid one, or null when its nodes cannot be saved. A split core node
  * (an older build stored it) is replaced by its chain first.
@@ -116,7 +211,7 @@ export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, 
             y: typeof n.y === 'number' && Number.isFinite(n.y) ? n.y : 0,
             params: sanitizeParams(bases[i] ? withDefaults(schema, bases[i].params) : schema, n.params),
         }
-        if (typeof n.label === 'string') node.label = n.label.slice(0, MAX_LABEL)
+        if (typeof n.label === 'string') node.label = n.label.slice(0, MAX_NAME)
         return node
     })
 
@@ -138,7 +233,8 @@ export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, 
             }
         })
     }
-    return { version: 1, nodes: out, wires, exposed: [...exposed] }
+    const groups = sanitizeGroups(own(raw, 'groups'), nodes, out, types)
+    return { version: 1, nodes: out, wires, exposed: [...exposed], ...(groups.length > 0 && { groups }) }
 }
 
 /** The graph with every `file` and `image` value null: those are never saved. */

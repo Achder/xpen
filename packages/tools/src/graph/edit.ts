@@ -1,53 +1,77 @@
 import { defaultParams } from '../params'
 import { checkStructure, MAX_NODES, structureOf } from './graph'
+import { freeId, groupsIn, idsOf, withBorders, withGroups } from './groups'
 import { getNodeType } from './nodes'
 import type { Graph, NodeLookup, Wire } from './types'
 
 const sameWire = (a: Wire, b: Wire) => a.from === b.from && a.to === b.to && a.input === b.input
 const sameSocket = (a: Wire, b: Wire) => a.to === b.to && a.input === b.input
 
-/** The graph with a new node of `type` at `at`; the graph itself for an unknown type, the output type or no room. */
+/**
+ * The graph with a new node of `type` at `at`, in `group` (none: the top level); the graph itself for an unknown type
+ * or group, the output type or no room.
+ */
 export function addNode(
     graph: Graph,
     type: string,
     at: { x: number; y: number },
-    types: NodeLookup = getNodeType
+    types: NodeLookup = getNodeType,
+    group?: string | null
 ): Graph {
     const nodeType = types(type)
     if (!nodeType || nodeType.output === null || graph.nodes.length >= MAX_NODES) return graph
     if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return graph
-    const ids = new Set(graph.nodes.map((n) => n.id))
-    let n = 1
-    while (ids.has(`n${n}`)) n++
-    const node = { id: `n${n}`, type, x: at.x, y: at.y, params: defaultParams(nodeType.params) }
+    const inGroup = typeof group === 'string'
+    if (inGroup && !graph.groups?.some((g) => g.id === group)) return graph
+    const id = freeId(idsOf(graph), 'n')
+    const node = { id, type, x: at.x, y: at.y, ...(inGroup && { group }), params: defaultParams(nodeType.params) }
     return { ...graph, nodes: [...graph.nodes, node] }
 }
 
-/** The graph without the nodes `ids`, their wires and pins; the output node stays. */
+/**
+ * The graph without the nodes and groups `ids`, the content of these groups, and the wires, pins and border sockets of
+ * the nodes; the output node stays.
+ */
 export function removeNodes(graph: Graph, ids: readonly string[], types: NodeLookup = getNodeType): Graph {
+    const goneGroups = new Set(groupsIn(graph, new Set(ids)).map((g) => g.id))
     const gone = new Set(
-        graph.nodes.filter((n) => ids.includes(n.id) && types(n.type)?.output !== null).map((n) => n.id)
+        graph.nodes
+            .filter((n) => (ids.includes(n.id) || goneGroups.has(n.group ?? '')) && types(n.type)?.output !== null)
+            .map((n) => n.id)
     )
-    if (gone.size === 0) return graph
-    return {
+    if (gone.size + goneGroups.size === 0) return graph
+    const next = {
         ...graph,
         nodes: graph.nodes.filter((n) => !gone.has(n.id)),
         wires: graph.wires.filter((w) => !gone.has(w.from) && !gone.has(w.to)),
         exposed: graph.exposed.filter((e) => !gone.has(e.slice(0, e.indexOf('.')))),
     }
+    if (!graph.groups) return next
+    return withGroups(
+        next,
+        graph.groups
+            .filter((g) => !goneGroups.has(g.id))
+            .map((g) => ({
+                ...g,
+                inputs: g.inputs.filter((s) => !gone.has(s.node)),
+                outputs: g.outputs.filter((id) => !gone.has(id)),
+            }))
+    )
 }
 
-/** The graph with nodes moved; the graph itself when no position changes. */
+/** The graph with nodes and groups moved; the graph itself when no position changes. */
 export function moveNodes(graph: Graph, moves: readonly { id: string; x: number; y: number }[]): Graph {
     const to = new Map(moves.filter((m) => Number.isFinite(m.x) && Number.isFinite(m.y)).map((m) => [m.id, m]))
     let changed = false
-    const nodes = graph.nodes.map((n) => {
+    const move = <T extends { id: string; x: number; y: number }>(n: T): T => {
         const m = to.get(n.id)
         if (!m || (m.x === n.x && m.y === n.y)) return n
         changed = true
         return { ...n, x: m.x, y: m.y }
-    })
-    return changed ? { ...graph, nodes } : graph
+    }
+    const next = { ...graph, nodes: graph.nodes.map(move) }
+    if (graph.groups) next.groups = graph.groups.map(move)
+    return changed ? next : graph
 }
 
 /** The graph's wires with `wire` in place of the one into the same socket. */
@@ -58,11 +82,14 @@ export function canConnect(graph: Graph, wire: Wire, types: NodeLookup = getNode
     return checkStructure({ ...structureOf(graph), wires: rewired(graph, wire) }, types) === null
 }
 
-/** The graph with `wire`; it replaces the wire into the same socket. The graph itself when it cannot be added. */
+/**
+ * The graph with `wire`; it replaces the wire into the same socket, and each group border that it crosses keeps its
+ * socket. The graph itself when it cannot be added.
+ */
 export function connect(graph: Graph, wire: Wire, types: NodeLookup = getNodeType): Graph {
     if (graph.wires.some((w) => sameWire(w, wire)) || !canConnect(graph, wire, types)) return graph
-    const { from, to, input } = wire
-    return { ...graph, wires: rewired(graph, { from, to, input }) }
+    const added = { from: wire.from, to: wire.to, input: wire.input }
+    return withBorders({ ...graph, wires: rewired(graph, added) }, [added])
 }
 
 /** The graph without the wires equal to `wires`. */

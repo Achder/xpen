@@ -5,6 +5,18 @@ export * from './registry'
 export * from './graph/types'
 export { addNode, canConnect, connect, moveNodes, removeNodes, removeWires, setExposed } from './graph/edit'
 export { MAX_NODES, checkStructure, sanitizeGraph, structureKey, structureOf, withoutFiles } from './graph/graph'
+export {
+    duplicateItems,
+    groupItems,
+    groupPath,
+    levelOf,
+    nodesIn,
+    renameGroup,
+    showOnGroup,
+    ungroup,
+    type LevelItem,
+    type LevelWire,
+} from './graph/groups'
 export { getNodeType, nodeTypes } from './graph/nodes'
 export { exposedKey, missingNodeTypes, nodeName, panelSchema } from './graph/panel'
 export { graphFromValues, toolOf, valuesOf, withValue } from './graph/values'
