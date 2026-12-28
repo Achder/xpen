@@ -18,7 +18,7 @@ import { reachablePolygon, type Matrix } from '@xpen/plot'
 import { EMPTY_GEOMETRY } from '@xpen/vector/packed'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { Rect } from '@xpen/vector/geometry'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
@@ -172,6 +172,11 @@ export function StudioScreen({
         setOpenPath(pathNow)
         if (open !== openPath.at(-1)) setSelected(null)
     }
+    // It reads the graph when it is called: a new function for each graph would render every node of the editor again.
+    const openGroup = useCallback((id: string | null) => {
+        setOpenPath(groupPath(currentGraph(useStudio.getState()), id).map((g) => g.id))
+        setSelected(null)
+    }, [])
     const level = open ?? undefined
     const selectedNode = graph.nodes.some((n) => n.id === selected && n.group === level) ? selected : null
     const selectedItem = graph.groups?.some((g) => g.id === selected && g.parent === level) ? selected : selectedNode
@@ -418,10 +423,7 @@ export function StudioScreen({
                                     selected={selectedItem}
                                     onSelect={setSelected}
                                     open={open}
-                                    onOpen={(id) => {
-                                        setOpenPath(groupPath(graph, id).map((g) => g.id))
-                                        setSelected(null)
-                                    }}
+                                    onOpen={openGroup}
                                 />
                             </Suspense>
                         </section>

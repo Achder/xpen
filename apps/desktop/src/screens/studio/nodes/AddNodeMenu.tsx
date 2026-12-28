@@ -41,7 +41,8 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
         close()
     }
 
-    // The search field has the focus on open; a click outside closes.
+    // The search field has the focus on open; a click outside closes. So does Escape, wherever the focus is: the open
+    // menu takes the key before anything else sees it, so that the editor does not leave the group too.
     useEffect(() => {
         if (!open) return
         root.current?.querySelector('input')?.focus()
@@ -51,21 +52,22 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
                 setQuery('')
             }
         }
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return
+            e.stopPropagation()
+            setOpen(false)
+            setQuery('')
+        }
         document.addEventListener('pointerdown', onDown)
-        return () => document.removeEventListener('pointerdown', onDown)
+        document.addEventListener('keydown', onKey, true)
+        return () => {
+            document.removeEventListener('pointerdown', onDown)
+            document.removeEventListener('keydown', onKey, true)
+        }
     }, [open])
 
     return (
-        <div
-            ref={root}
-            className="relative"
-            onKeyDown={(e) => {
-                // an open menu takes the key, also with the focus on its button: the editor must not leave the group
-                if (!open || e.key !== 'Escape') return
-                e.stopPropagation()
-                close()
-            }}
-        >
+        <div ref={root} className="relative">
             <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
                 Add node
             </Button>

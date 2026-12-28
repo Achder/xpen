@@ -32,6 +32,7 @@ export interface NodeEditorProps {
     onSelect(id: string | null): void
     /** The group whose content shows; null for the top level. */
     open: string | null
+    /** Keep it the same between renders: see `openLevel`. */
     onOpen(id: string | null): void
 }
 
@@ -95,14 +96,18 @@ const inTextField = (target: Element) => target.matches('input, textarea, select
  * Double-click or Enter on a group opens it, Escape goes one level up.
  */
 export default function NodeEditor(props: NodeEditorProps) {
-    const { graph, open, onOpen } = props
+    const { templateId, graph, open, onOpen } = props
     const container = useRef<HTMLDivElement>(null)
 
     // The item with the focus goes away with its level: the editor itself takes the focus, so that its keys still work.
-    function openLevel(id: string | null) {
-        container.current?.focus({ preventScroll: true })
-        onOpen(id)
-    }
+    // The same function until `onOpen` changes: the library passes it to every node, and a new one renders them all.
+    const openLevel = useCallback(
+        (id: string | null) => {
+            container.current?.focus({ preventScroll: true })
+            onOpen(id)
+        },
+        [onOpen]
+    )
 
     function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
         // React also reports the keys of a dialog that is opened from here but sits elsewhere in the document.
@@ -121,11 +126,15 @@ export default function NodeEditor(props: NodeEditorProps) {
         <div
             ref={container}
             tabIndex={-1}
-            className="size-full [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            className="relative size-full [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onKeyDown={onKeyDown}
         >
             {/* A new flow for each level: it measures the items and fits the view as on opening the editor. */}
             <LevelFlow key={open ?? ''} {...props} onOpen={openLevel} containerRef={container} />
+            {/* Not part of the level: a name typed here stays when another level opens. Above the panels of the flow. */}
+            <Panel position="top-right" className="z-10">
+                <TemplateActions templateId={templateId} graph={graph} />
+            </Panel>
         </div>
     )
 }
@@ -239,7 +248,6 @@ function LevelFlow({
         ({ nodes: picked }) => onSelect(picked.length === 1 ? picked[0].id : null),
         [onSelect]
     )
-    // No zoom with it: the library ignores a double-click on an item that can be dragged.
     const onNodeDoubleClick = useCallback<NodeMouseHandler<FlowNode>>(
         (_event, node) => {
             if (node.data.kind === 'group') onOpen(node.id)
@@ -261,6 +269,8 @@ function LevelFlow({
             onConnect={onConnect}
             onBeforeDelete={onBeforeDelete}
             deleteKeyCode={DELETE_KEYS}
+            // a double-click opens a group: it must not zoom beside one
+            zoomOnDoubleClick={false}
             onSelectionChange={onSelectionChange}
             fitView
             fitViewOptions={FIT_VIEW_OPTIONS}
@@ -284,9 +294,6 @@ function LevelFlow({
                     path={groupPath(graph, open)}
                     onOpen={onOpen}
                 />
-            </Panel>
-            <Panel position="top-right" className="z-10">
-                <TemplateActions templateId={templateId} graph={graph} />
             </Panel>
             <Background />
             <Controls showInteractive={false} />

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { groupItems } from '@xpen/tools'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { currentGraph, resetStudioStore, useStudio } from '../../../state/studio'
 import NodeEditor from './NodeEditor'
@@ -25,6 +25,10 @@ function Editor({ start }: { start: string | null }) {
     useEffect(() => {
         view = { open, selected }
     })
+    const onOpen = useCallback((id: string | null) => {
+        setOpen(id)
+        setSelected(null)
+    }, [])
     return (
         <NodeEditor
             templateId="grid"
@@ -32,10 +36,7 @@ function Editor({ start }: { start: string | null }) {
             selected={selected}
             onSelect={setSelected}
             open={open}
-            onOpen={(id) => {
-                setOpen(id)
-                setSelected(null)
-            }}
+            onOpen={onOpen}
         />
     )
 }
@@ -90,11 +91,14 @@ test('Escape in the add menu, in a text field or outside the editor stays in the
     await userEvent.click(add)
     await key('Escape')
     expect(screen.queryByRole('dialog')).toBeNull()
-    // the menu is open, but its button has the focus
-    await userEvent.click(add)
-    act(() => add.focus())
-    await key('Escape')
-    expect(screen.queryByRole('dialog')).toBeNull()
+    // the menu is open, but the focus is on its button or on a node
+    for (const other of [add, item('core-freq')]) {
+        await userEvent.click(add)
+        act(() => other.focus())
+        await key('Escape')
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(view.open).toBe('core-group')
+    }
 
     await userEvent.click(screen.getByRole('button', { name: 'Save as template…' }))
     await key('Escape')
@@ -141,4 +145,36 @@ test('arrow keys move a group like a node', async () => {
     act(() => item('core-group').focus())
     await key('ArrowRight')
     expect(x()).toBe(before + 5)
+})
+
+/** The props that React last gave to the library's element of each item: a new object for each render of the item. */
+function itemProps() {
+    return screen.getAllByTestId(/^rf__node-/).map((element) => {
+        const key = Object.keys(element).find((k) => k.startsWith('__reactProps$'))
+        expect(key).toBeDefined()
+        return (element as unknown as Record<string, unknown>)[key!]
+    })
+}
+
+test('a param change renders no item again', () => {
+    render(<Editor start={null} />)
+    const before = itemProps()
+    expect(before).toHaveLength(8)
+    const again = () => itemProps().filter((p, i) => p !== before[i]).length
+    for (const value of [20, 21, 22]) {
+        act(() => useStudio.getState().setParam('grid', 'xShapes', value))
+        expect(again()).toBe(0)
+    }
+    // the count does see a render: this item moves
+    act(() => useStudio.getState().moveNodes('grid', [{ id: 'plot', x: 5, y: 5 }]))
+    expect(again()).toBe(1)
+})
+
+test('the name of a template to save stays when the level changes', async () => {
+    render(<Editor start="core-group" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Save as template…' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Template name' }), 'Hills')
+    await userEvent.click(screen.getByRole('button', { name: 'Grid' }))
+    expect(view.open).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Template name' })).toHaveValue('Hills')
 })

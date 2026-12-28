@@ -370,6 +370,15 @@ test('an open group shows its pinned params, a selected node in it all its param
     expect(controls().getByLabelText('Noise Freq')).toBeInTheDocument()
 })
 
+test('a param change gives the editor no new callback: it would render every node again', async () => {
+    await withEditor()
+    const { graph, onOpen, onSelect } = editor!
+    act(() => useStudio.getState().setParam('grid', 'xShapes', 5))
+    expect(editor!.graph).not.toBe(graph)
+    expect(editor!.onOpen).toBe(onOpen)
+    expect(editor!.onSelect).toBe(onSelect)
+})
+
 test('a template change and a closed editor go back to the top level', async () => {
     const e = await withEditor()
     e.open('core-group')
