@@ -1,5 +1,5 @@
 import { MAX_NAME, MAX_NODES, nodeName, shownInputs } from './graph'
-import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
+import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import type { Graph, GraphGroup, GraphNode, NodeLookup, SocketType, Wire } from './types'
 
@@ -70,7 +70,10 @@ const inParent = (g: GraphGroup, parent: string | undefined): GraphGroup => {
 const sameInput = (a: { node: string; input: string }, b: { node: string; input: string }) =>
     a.node === b.node && a.input === b.input
 
-/** The graph with the sockets of `wires` stored on every border that they cross. */
+/**
+ * The graph with the sockets of `wires` stored on every border that they cross. A full border stores no more: the socket
+ * then shows only as long as it has the wire.
+ */
 export function withBorders(graph: Graph, wires: readonly Wire[]): Graph {
     if (!graph.groups) return graph
     const groupsOf = groupsOfNodes(graph)
@@ -81,7 +84,8 @@ export function withBorders(graph: Graph, wires: readonly Wire[]): Graph {
             const from = groupsOf.get(w.from)!.includes(g.id)
             const to = groupsOf.get(w.to)!.includes(g.id)
             const socket = { node: w.to, input: w.input }
-            if (to && !from && !inputs.some((s) => sameInput(s, socket))) inputs.push(socket)
+            const isNew = to && !from && !inputs.some((s) => sameInput(s, socket))
+            if (isNew && inputs.length < MAX_WIRES) inputs.push(socket)
             if (from && !to && !outputs.includes(w.from)) outputs.push(w.from)
         }
         const same = inputs.length === g.inputs.length && outputs.length === g.outputs.length
@@ -240,8 +244,8 @@ export function renameGroup(graph: Graph, id: string, name: string): Graph {
 /**
  * The graph with a socket (`input`, or the output when absent) stored on the border of `group` or taken away. The node
  * is in `group` itself, or the socket already shows on the border of the group in `group` that the node is in. The
- * graph itself for any other socket (also of a param whose socket does not show), and for hiding a socket whose wire
- * crosses the border.
+ * graph itself for any other socket (also of a param whose socket does not show), for an input on a full border, and
+ * for hiding a socket whose wire crosses the border.
  */
 export function showOnGroup(
     graph: Graph,
@@ -275,6 +279,7 @@ export function showOnGroup(
         )
     if (isStored(target) === on) return graph
     if (!on && isWired(group)) return graph
+    if (on && input !== undefined && target.inputs.length >= MAX_WIRES) return graph
     if (on && level > 0) {
         const inner = path[level - 1]
         if (!isStored(graph.groups!.find((g) => g.id === inner)!) && !isWired(inner)) return graph
@@ -314,6 +319,13 @@ export function duplicateItems(graph: Graph, ids: readonly string[], types: Node
     const wires = graph.wires
         .filter((w) => newId.has(w.to))
         .map((w) => ({ from: to(w.from), to: to(w.to), input: w.input }))
+    const exposed = graph.exposed.flatMap((e) => {
+        const dot = e.indexOf('.')
+        const id = newId.get(e.slice(0, dot))
+        return id === undefined ? [] : [id + e.slice(dot)]
+    })
+    if (graph.wires.length + wires.length > MAX_WIRES) return graph
+    if (graph.exposed.length + exposed.length > MAX_EXPOSED) return graph
     const next: Graph = {
         ...graph,
         nodes: [
@@ -321,14 +333,7 @@ export function duplicateItems(graph: Graph, ids: readonly string[], types: Node
             ...nodes.map((n) => inGroup({ ...n, id: to(n.id), params: { ...n.params } }, n.group && to(n.group))),
         ],
         wires: [...graph.wires, ...wires],
-        exposed: [
-            ...graph.exposed,
-            ...graph.exposed.flatMap((e) => {
-                const dot = e.indexOf('.')
-                const id = newId.get(e.slice(0, dot))
-                return id === undefined ? [] : [id + e.slice(dot)]
-            }),
-        ],
+        exposed: [...graph.exposed, ...exposed],
     }
     // the copies that show on the level: not the content of a copied group
     const top = [

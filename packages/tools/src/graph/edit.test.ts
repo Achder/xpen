@@ -15,10 +15,10 @@ import {
     setExposed,
     showSocket,
 } from './edit'
-import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
-import { groupPath, nodesIn } from './groups'
-import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_WIRES } from './limits'
-import { getNodeType } from './nodes'
+import { MAX_NODES, sanitizeGraph, socketType, structureKey, structureOf } from './graph'
+import { duplicateItems, groupItems, groupPath, nodesIn, showOnGroup } from './groups'
+import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_SOCKETS, MAX_WIRES } from './limits'
+import { getNodeType, nodeTypes } from './nodes'
 import { graphOf, testTypes } from './test-nodes'
 import type { Graph } from './types'
 import { toolOf, valuesOf } from './values'
@@ -416,5 +416,82 @@ describe('showSocket', () => {
         expect(socketsOf(wired, 'n2')).toEqual(['seed'])
         expect(socketsOf(removeWires(wired, [wire]), 'n2')).toEqual(['seed'])
         expect(socketsOf(connect(removeWires(g, g.wires), G().wires[0], types), 'i')).toBeUndefined()
+    })
+})
+
+describe('no edit makes a graph that a reload cuts', () => {
+    const type = getNodeType('wave-lines')!
+    const params = Object.keys(type.params)
+    const inputs = params.filter((key) => socketType(type, key) === 'number')
+    const rows = Array.from({ length: Math.ceil(MAX_WIRES / inputs.length) + 1 }, (_, i) => `r${i}`)
+    /** Each number socket of the rows; more than `MAX_WIRES`. */
+    const sockets = rows.flatMap((node) => inputs.map((input) => ({ node, input })))
+    /** Swirly, many Wave Lines with all sockets shown and two Number nodes with no wire. */
+    const base = (): Graph => {
+        const swirly = getTemplate('swirly')!.graph
+        const [number] = addNode(swirly, 'number', { x: 0, y: 0 }).nodes.slice(-1)
+        const [row] = addNode(swirly, 'wave-lines', { x: 0, y: 0 }).nodes.slice(-1)
+        return {
+            ...swirly,
+            nodes: [
+                ...swirly.nodes,
+                { ...number, id: 'a' },
+                { ...number, id: 'b' },
+                ...rows.map((id) => ({ ...row, id, sockets: inputs })),
+            ],
+        }
+    }
+    const wireTo = (at: { node: string; input: string }, from = 'a') => ({ from, to: at.node, input: at.input })
+    const reloads = (g: Graph) => expect(sanitizeGraph(g)).toEqual(g)
+
+    it('wires', () => {
+        const start = base()
+        const count = MAX_WIRES - start.wires.length
+        const full = { ...start, wires: [...start.wires, ...sockets.slice(0, count).map((s) => wireTo(s))] }
+        reloads(full)
+        const more = wireTo(sockets[count])
+        expect(canConnect(full, more)).toBe(false)
+        expect(connect(full, more)).toBe(full)
+        expect(duplicateItems(full, ['r0'])).toBe(full)
+
+        const replaced = connect(full, wireTo(sockets[0], 'b'))
+        expect(replaced.wires).toHaveLength(MAX_WIRES)
+        expect(replaced.wires.at(-1)!.from).toBe('b')
+        reloads(replaced)
+        // edits that add no wire
+        expect(duplicateItems(full, ['a']).nodes).toHaveLength(full.nodes.length + 1)
+        const last = connect(removeWires(full, [wireTo(sockets[0])]), more)
+        expect(last.wires).toHaveLength(MAX_WIRES)
+        reloads(last)
+    })
+
+    it('pins', () => {
+        const pins = rows.flatMap((id) => params.map((key) => `${id}.${key}`))
+        const almost = { ...base(), exposed: pins.slice(0, MAX_EXPOSED - 1) }
+        expect(setExposed(almost, pins.slice(MAX_EXPOSED - 1, MAX_EXPOSED + 1), true)).toBe(almost)
+        const full = setExposed(almost, [pins[MAX_EXPOSED - 1]], true)
+        expect(full.exposed).toHaveLength(MAX_EXPOSED)
+        reloads(full)
+        expect(setExposed(full, [pins[MAX_EXPOSED]], true)).toBe(full)
+        expect(duplicateItems(full, ['r0'])).toBe(full)
+        expect(setExposed(full, [pins[0]], false).exposed).toHaveLength(MAX_EXPOSED - 1)
+        expect(duplicateItems(full, ['a']).nodes).toHaveLength(full.nodes.length + 1)
+    })
+
+    it('sockets on the border of a group', () => {
+        const grouped = groupItems(base(), rows)
+        const [group] = grouped.groups!
+        const full = { ...grouped, groups: [{ ...group, inputs: sockets.slice(0, MAX_WIRES) }] }
+        reloads(full)
+        expect(showOnGroup(full, group.id, sockets[MAX_WIRES], true)).toBe(full)
+        // the socket of a wire shows without a place on the border
+        const wired = connect(full, wireTo(sockets[MAX_WIRES]))
+        expect(wired.wires).toHaveLength(full.wires.length + 1)
+        reloads(wired)
+        expect(showOnGroup(full, group.id, sockets[0], false).groups![0].inputs).toHaveLength(MAX_WIRES - 1)
+    })
+
+    it('no node type has more sockets than a reload reads', () => {
+        for (const { params } of nodeTypes.values()) expect(Object.keys(params).length).toBeLessThanOrEqual(MAX_SOCKETS)
     })
 })

@@ -3,7 +3,7 @@
 export const MAX_NODES = 200
 /**
  * Raw wires read from storage; later ones are ignored. The usual graph has far fewer, but one with a number wire into
- * almost every param of many nodes can have more.
+ * almost every param of many nodes can have more. Also the limit of the sockets on each side of a group border.
  */
 export const MAX_WIRES = 2000
 /** Raw exposed entries read from storage; later ones are ignored. */

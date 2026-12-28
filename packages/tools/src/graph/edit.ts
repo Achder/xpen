@@ -125,9 +125,13 @@ export function moveNodes(graph: Graph, moves: readonly { id: string; x: number;
 /** The graph's wires with `wire` in place of the one into the same socket. */
 const rewired = (graph: Graph, wire: Wire): Wire[] => [...graph.wires.filter((w) => !sameSocket(w, wire)), wire]
 
-/** Whether the graph stays valid with `wire`, replacing the wire into the same socket. */
+/**
+ * Whether the graph stays valid with `wire`, replacing the wire into the same socket, and keeps all its wires in
+ * storage.
+ */
 export function canConnect(graph: Graph, wire: Wire, types: NodeLookup = getNodeType): boolean {
-    return checkStructure({ ...structureOf(graph), wires: rewired(graph, wire) }, types) === null
+    const wires = rewired(graph, wire)
+    return wires.length <= MAX_WIRES && checkStructure({ ...structureOf(graph), wires }, types) === null
 }
 
 /**
@@ -197,7 +201,10 @@ export function showSocket(
     return { ...next, groups }
 }
 
-/** The graph with `keys` (`<nodeId>.<paramKey>`) pinned or unpinned; unknown keys are ignored when pinning. */
+/**
+ * The graph with `keys` (`<nodeId>.<paramKey>`) pinned or unpinned; unknown keys are ignored when pinning. The graph
+ * itself when not all of them have room.
+ */
 export function setExposed(graph: Graph, keys: readonly string[], on: boolean, types: NodeLookup = getNodeType): Graph {
     const known = (key: string) => {
         const dot = key.indexOf('.')
@@ -207,5 +214,6 @@ export function setExposed(graph: Graph, keys: readonly string[], on: boolean, t
     const exposed = on
         ? [...new Set([...graph.exposed, ...keys.filter(known)])]
         : graph.exposed.filter((e) => !keys.includes(e))
+    if (on && exposed.length > MAX_EXPOSED) return graph
     return exposed.length === graph.exposed.length ? graph : { ...graph, exposed }
 }
