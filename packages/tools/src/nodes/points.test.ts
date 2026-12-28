@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ParamValue, Tool, ToolContext } from '../define'
 import { draftPrepare } from '../draft'
 import { compileGraph } from '../graph/compile'
-import { ZERO_FIELD, type Field, type FieldContext, type Points } from '../graph/field'
+import { workBudget, ZERO_FIELD, type Field, type FieldContext, type Points } from '../graph/field'
 import { subGraphs } from '../graph/splits'
 import { allPoints } from '../graph/test-nodes'
 import type { GraphStructure } from '../graph/types'
 import { defaultParams } from '../params'
 import { gridTool } from '../registry'
 import { hashOf, recordColor } from '../test-variants'
+import { noiseNode, octavesNode } from './patterns'
 import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } from './points'
 
 // counts the noise calculations; the real function still runs
@@ -93,8 +94,11 @@ const displace = (inputs: Partial<{ points: Points; x: Field; y: Field }>, p = a
         p,
         ctx,
         { points: pointsOf(2, 2), x: ZERO_FIELD, y: ZERO_FIELD, ...inputs },
-        // a new key for each call: no cache answers
-        (input) => (Object.hasOwn(inputs, input) ? `${input}${keys++}` : '')
+        {
+            // a new key for each call: no cache answers
+            keyOf: (input) => (Object.hasOwn(inputs, input) ? `${input}${keys++}` : ''),
+            spend: workBudget(),
+        }
     ) as { displacement: Float32Array }
 let keys = 0
 
@@ -306,6 +310,26 @@ describe('Displace Points', () => {
         expect(() => displace({ x: heavy })).toThrow(refused)
         expect(() => displace({ x: heavy, y: heavy })).toThrow(refused)
         expect(() => displace({ y: heavy })).toThrow('sampled')
+    })
+
+    it('blocks give the same values as one call', () => {
+        const pattern = octavesNode.lineArt(
+            { octaves: 5, lacunarity: 2.2, gain: 0.5 },
+            ctx,
+            { field: noiseNode.lineArt({ seed: 0.4, time: 0.9 }, ctx, {}, undefined) },
+            undefined
+        )
+        const sizes: number[] = []
+        const x: Field = { ...pattern, sample: (at, c, out) => (sizes.push(at.x.length), pattern.sample(at, c, out)) }
+        const points = pointsOf(100, 100)
+        const { displacement } = displace({ points, x })
+        for (const variant of [0, 1] as const) {
+            const whole = new Float64Array(10_000)
+            pattern.sample(points.home, { scale: 1, shift: 0, variant, tolerance: 1e-4 }, whole)
+            expect(displacement.filter((_, i) => i % 2 === variant)).toEqual(Float32Array.from(whole))
+        }
+        // a chain of nodes keeps an array of this length for each node
+        expect(Math.max(...sizes)).toBeLessThanOrEqual(4096)
     })
 
     it('takes a value that is not finite as 0', () => {

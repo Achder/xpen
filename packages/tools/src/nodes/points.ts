@@ -1,6 +1,6 @@
 import type { GestureAxis } from '../define'
 import { isDraft } from '../draft'
-import { checkWork, type Field, type Places, type Points } from '../graph/field'
+import type { Field, Places, Points } from '../graph/field'
 import { defineNode } from '../graph/types'
 import { gridSheet } from '../grid/grid'
 import { gridMessages, gridPaints, gridShapes, type GridLook, type GridPlaces } from '../grid/grid-lines'
@@ -94,17 +94,26 @@ const KEPT = 4
 type Kept = { key: string; displacement: Float32Array }[]
 const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
+/** The places of one `sample` call: each node of a chain keeps an array of this length, not one for all places. */
+const BLOCK = 4096
+
 /** The values of the two fields at the homes of the points; a value that is not finite counts as 0. */
 function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number): Float32Array {
     const n = points.rows * points.columns
     const out = new Float32Array(n * 2)
-    const values = new Float64Array(n)
+    const { x: hx, y: hy, z: hz } = points.home
+    const block = new Float64Array(Math.min(n, BLOCK))
     const read = (field: Field, variant: 0 | 1, axis: 0 | 1) => {
-        field.sample(points.home, { scale: 1, shift: 0, variant, tolerance }, values)
-        for (let i = 0, k: number = axis; i < n; i++, k += 2) {
-            out[k] = values[i]
-            // after the store: a large value is infinite only in 32 bits
-            if (!Number.isFinite(out[k])) out[k] = 0
+        for (let start = 0; start < n; start += BLOCK) {
+            const end = Math.min(n, start + BLOCK)
+            const at = { x: hx.subarray(start, end), y: hy.subarray(start, end), z: hz.subarray(start, end) }
+            const values = block.subarray(0, end - start)
+            field.sample(at, { scale: 1, shift: 0, variant, tolerance }, values)
+            for (let i = 0, k = start * 2 + axis; i < values.length; i++, k += 2) {
+                out[k] = values[i]
+                // after the store: a large value is infinite only in 32 bits
+                if (!Number.isFinite(out[k])) out[k] = 0
+            }
         }
     }
     read(x, 0, 0)
@@ -133,7 +142,7 @@ export const displacePointsNode = defineNode({
     prepareDeps: ['xAmount', 'yAmount'],
     prepareUsesFrame: true,
 
-    prepare({ xAmount, yAmount }, { frame, pointScale = 1 }, inputs, keyOf): Displacement {
+    prepare({ xAmount, yAmount }, { frame, pointScale = 1 }, inputs, { keyOf, spend }): Displacement {
         const { points, x } = inputs
         const { rows, columns } = points
         const yKey = keyOf('y')
@@ -144,7 +153,8 @@ export const displacePointsNode = defineNode({
         const tolerance = slot === 'draft' ? DRAFT_MM / reach : FULL_TOLERANCE
         const xCost = x.cost(tolerance)
         const yCost = y.cost(tolerance)
-        checkWork(xCost + yCost, rows * columns)
+        // also when a kept result answers: the same graph is always refused or never
+        spend(xCost + yCost, rows * columns)
         // The costs stand for the tolerance: with the same nodes upstream, an equal cost means that the same octaves
         // count, so a small step of an amount or the scale calculates nothing. The homes:
         // see `Points.home`.

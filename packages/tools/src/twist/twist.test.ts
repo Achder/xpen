@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
 import { twistChain } from '../graph/splits'
+import { noRun } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
 import { defaultParams } from '../params'
 import { twistTool } from '../registry'
@@ -235,7 +236,7 @@ describe('the Twist chain', () => {
     it('numbers the outlines in paint order as shapes, and their parts by the layer up the stack', async () => {
         for (const tilt of [0.3, -0.3]) {
             const p = stack(defaults({ ...plain, count: 7, tilt }))
-            const data = await twistStackNode.prepare!(p, { frame }, {}, () => '')
+            const data = await twistStackNode.prepare!(p, { frame }, {}, noRun)
             const v: ShapeLines = twistStackNode.lineArt(p, { frame }, {}, data)
             expect(v.count).toBe(7)
             expect(v.shapeCount).toBe(7)

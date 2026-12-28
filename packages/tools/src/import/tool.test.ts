@@ -3,6 +3,7 @@ import { geometryBounds } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { sanitizeGraph, structureOf, withoutFiles } from '../graph/graph'
 import { getNodeType } from '../graph/nodes'
+import { noRun } from '../graph/test-nodes'
 import { valuesOf } from '../graph/values'
 import { defaultParams } from '../params'
 import { getTool, gridTool, toolFor } from '../registry'
@@ -23,7 +24,7 @@ const twoLayers =
 
 async function run(over: Record<string, unknown>) {
     const p = { ...defaultParams(importNode.params), ...over } as P
-    const data = await importNode.prepare!(p, ctx, {}, () => '')
+    const data = await importNode.prepare!(p, ctx, {}, noRun)
     return {
         data,
         lineArt: importNode.lineArt(p, ctx, {}, data),

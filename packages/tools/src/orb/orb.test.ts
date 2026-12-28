@@ -2,6 +2,7 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { orbChain } from '../graph/splits'
+import { noRun } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
 import type { PackedLines, PackedParts } from '../occlude'
 import { orbTool } from '../registry'
@@ -233,7 +234,7 @@ describe('the Orb chain', () => {
 
     it('numbers the outlines back to front as shapes, and their parts by the slice index', async () => {
         const p = slices(defaults(mixed))
-        const data = await orbSlicesNode.prepare!(p, { frame }, {}, () => '')
+        const data = await orbSlicesNode.prepare!(p, { frame }, {}, noRun)
         const v: ShapeLines = orbSlicesNode.lineArt(p, { frame }, {}, data)
         expect(v.count).toBe(160)
         expect(v.shapeCount).toBe(160)

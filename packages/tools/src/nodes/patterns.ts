@@ -1,5 +1,5 @@
 import { defineNode } from '../graph/types'
-import { MAX_COST, type Field } from '../graph/field'
+import { MAX_COST, PASS_COST, type Field } from '../graph/field'
 import { gridSheet } from '../grid/grid'
 import { simplex3 } from '../noise'
 
@@ -43,8 +43,8 @@ export function usefulOctaves({ octaves, gain }: { octaves: number; gain: number
 }
 
 /**
- * The cost of the octaves that count at a tolerance. Bounded for a chain of these nodes: it stops above `MAX_COST` and
- * at the first octave with no pattern left (the later ones have none either), and `sample` asks again for free.
+ * The cost of the octaves that count at a tolerance. Bounded for a chain of these nodes: each octave costs at least one
+ * pass, and it stops above `MAX_COST`.
  */
 function octavesCost(octaves: number, gain: number, input: Field): Field['cost'] {
     const known = new Map<number, number>()
@@ -55,9 +55,7 @@ function octavesCost(octaves: number, gain: number, input: Field): Field['cost']
         let sum = 0
         let amp = 0.5
         for (let o = 0; o < count && sum <= MAX_COST; o++) {
-            const cost = input.cost(tolerance / amp)
-            if (cost === 0) break
-            sum += cost
+            sum += input.cost(tolerance / amp) + PASS_COST
             amp *= gain
         }
         const cost = sum <= MAX_COST ? sum : Infinity
@@ -83,15 +81,9 @@ export const octavesNode = defineNode({
             const { variant, tolerance } = ctx
             let { scale, shift } = ctx
             let amp = 0.5
-            // An input of cost 0 has no pattern (left), so it is the same for each octave after this one. Sampled each
-            // time, a chain of these nodes would take 16 times longer per node, and the work limit would not stop it.
-            let flat = false
             out.fill(0, 0, n)
             for (let o = 0; o < count; o++) {
-                if (!flat) {
-                    flat = input.cost(tolerance / amp) === 0
-                    input.sample(at, { scale, shift, variant, tolerance: tolerance / amp }, one)
-                }
+                input.sample(at, { scale, shift, variant, tolerance: tolerance / amp }, one)
                 for (let i = 0; i < n; i++) out[i] += amp * one[i]
                 scale *= lacunarity
                 shift *= lacunarity
@@ -114,7 +106,7 @@ export const frequencyNode = defineNode({
         frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50, reset: 1, usualRange: 2.9 },
     },
     lineArt: ({ frequency }, _ctx, { field: input }) => ({
-        cost: input.cost,
+        cost: (tolerance) => input.cost(tolerance) + PASS_COST,
         sample(at, ctx, out) {
             input.sample(at, { ...ctx, scale: ctx.scale * frequency, shift: ctx.shift * frequency }, out)
         },

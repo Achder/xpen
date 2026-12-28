@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ParamSchema, ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
 import { ribbonChain } from '../graph/splits'
+import { noRun } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
 import { defaultParams } from '../params'
 import { ribbonTool } from '../registry'
@@ -334,7 +335,7 @@ describe('the Ribbon chain', () => {
 
     it('gives lines that are pieces and do not hide, each on the course of its part', () => {
         const p = params({ generations: 5 })
-        const data = ribbonBandsNode.prepare!(p, ctx, {}, () => '')
+        const data = ribbonBandsNode.prepare!(p, ctx, {}, noRun)
         const v = ribbonBandsNode.lineArt(p, ctx, {}, data as never) as ShapeLines
         expect(v).toMatchObject({ count: 5, hides: false, cut: true, prepared: true })
         expect(v.shapeCount).toBeUndefined()

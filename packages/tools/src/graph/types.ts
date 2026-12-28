@@ -11,7 +11,7 @@ import type {
     ToolMessage,
     Visual,
 } from '../define'
-import type { Field, Points } from './field'
+import type { Field, Points, Spend } from './field'
 
 export type { Field, FieldContext, Places, Points } from './field'
 
@@ -128,14 +128,16 @@ export interface NodeType<
      * upstream get the frame and the point scale only (no placement) and the data prepared before. Every param of a
      * node upstream that is not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream
      * of a heavy node must not depend on `penMode`.
-     * `keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
+     * `run.keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
      * have the same types, wiring and values; `''` with no wire. It does not name the frame.
+     * `run.spend`: counts work on the one budget of the whole prepare. Call it before a cache is asked, so that the
+     * same graph is always refused or never.
      */
     prepare?: (
         p: ParamValues<S>,
         ctx: ToolContext,
         inputs: InputValues<In, LineValues>,
-        keyOf: (input: string) => string
+        run: { keyOf(input: string): string; spend: Spend }
     ) => D | Promise<D>
     lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: InputValues<In, LineValues>, data: D) => LineValues[O]
     /** Output `art` (and Plot). Absent: the `art` inputs are drawn unchanged, in input order. */

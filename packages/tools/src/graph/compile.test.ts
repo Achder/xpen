@@ -5,6 +5,7 @@ import { draftPrepare } from '../draft'
 import { defaultParams, visibleParams } from '../params'
 import { compileGraph } from './compile'
 import { checkStructure, structureKey, structureOf } from './graph'
+import { getNodeType } from './nodes'
 import { dotsCalls, graphOf, prepared, testTypes } from './test-nodes'
 import { defineNode, type Graph, type NodeLookup } from './types'
 
@@ -875,7 +876,7 @@ describe('keyOf', () => {
     it('refuses an input that the node does not have', () => {
         const wrong = {
             ...testTypes('keyed')!,
-            prepare: (_p: unknown, _c: unknown, _i: unknown, keyOf: any) => keyOf('c'),
+            prepare: (_p: unknown, _c: unknown, _i: unknown, run: any) => run.keyOf('c'),
         }
         const s = structureOf(graphOf(nodes, [['q', 'o', 'art']]))
         const tool = compileGraph(s, (t) => (t === 'keyed' ? wrong : testTypes(t)))
@@ -899,5 +900,57 @@ describe('keyOf', () => {
         const data = tool.prepare!(d(tool), { frame }) as Record<string, { a: string }>
         expect(data.q.a.length).toBeGreaterThan(0)
         expect(data.q.a.length).toBeLessThan(20_000)
+    })
+})
+
+describe('the work of a prepare', () => {
+    /** Runs `count` Displace Points in a row, each with 20,000,000 calculations to pay for, half of the limit. */
+    const displaced = (count: number) => {
+        let samples = 0
+        const heavy = defineNode({
+            type: 'heavy-field',
+            name: 'Heavy Field',
+            category: 'pattern',
+            inputs: [],
+            output: 'field',
+            params: {},
+            // for each of 4 points and 2 directions
+            lineArt: () => ({ cost: () => 2_500_000, sample: (_at, _ctx, out) => (samples++, void out.fill(0)) }),
+        })
+        const row = ['p', ...Array.from({ length: count }, (_, i) => `d${i}`), 'l']
+        const structure = {
+            nodes: [
+                { id: 'f', type: 'heavy-field' },
+                { id: 'p', type: 'grid-points' },
+                ...row.slice(1, -1).map((id) => ({ id, type: 'displace-points' })),
+                { id: 'l', type: 'points-lines' },
+                { id: 'k', type: 'ink' },
+                { id: 'o', type: 'out' },
+            ],
+            wires: [
+                ...row.slice(1).map((to, i) => ({ from: row[i], to, input: 'points' })),
+                ...row.slice(1, -1).map((to) => ({ from: 'f', to, input: 'x' })),
+                { from: 'l', to: 'k', input: 'shapes' },
+                { from: 'k', to: 'o', input: 'art' },
+            ],
+        }
+        const tool = compileGraph(structure, (t) => (t === 'heavy-field' ? heavy : (testTypes(t) ?? getNodeType(t))))
+        const p = { ...d(tool), columns: 2, rows: 2 }
+        return { prepare: () => tool.prepare!(p, { frame }), samples: () => samples }
+    }
+    const refused = 'This pattern needs too much calculation. Use fewer octaves or fewer points.'
+
+    it('all heavy nodes of a graph share one budget', () => {
+        expect(displaced(1).prepare).not.toThrow()
+        expect(displaced(2).prepare).not.toThrow()
+        const three = displaced(3)
+        expect(three.prepare).toThrow(refused)
+        // the kept result of the first run answers all of them: they count all the same
+        expect(three.samples()).toBe(0)
+    })
+
+    it('the budget starts again for the next prepare', () => {
+        const { prepare } = displaced(2)
+        for (let i = 0; i < 3; i++) expect(prepare).not.toThrow()
     })
 })

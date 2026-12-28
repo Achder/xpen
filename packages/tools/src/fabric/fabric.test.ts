@@ -7,6 +7,7 @@ import { compileGraph } from '../graph/compile'
 import { structureOf } from '../graph/graph'
 import { getNodeType } from '../graph/nodes'
 import { fabricChain } from '../graph/splits'
+import { noRun } from '../graph/test-nodes'
 import type { AnyNodeType, ShapeLines } from '../graph/types'
 import type { PackedParts } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
@@ -282,7 +283,7 @@ describe('the Fabric chain', () => {
         for (const fill of [true, false]) {
             for (const lines of ['rows', 'both', 'columns']) {
                 const p = defaults({ fill, lines, rows: 60 })
-                const data = (await fabricSheetNode.prepare!(sheetParams(p), { frame }, {}, () => '')) as Core
+                const data = (await fabricSheetNode.prepare!(sheetParams(p), { frame }, {}, noRun)) as Core
                 const v: ShapeLines = fabricSheetNode.lineArt(sheetParams(p), { frame }, {}, data as never)
                 expect(v.count).toBe(2)
                 expect(v.shapeCount).toBe(data.order.length)

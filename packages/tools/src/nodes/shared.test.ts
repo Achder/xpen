@@ -6,6 +6,7 @@ import { getNodeType } from '../graph/nodes'
 import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
 import { seesaw } from '../form'
 import type { ParamValue } from '../define'
+import { noRun } from '../graph/test-nodes'
 import { defaultParams } from '../params'
 import { occludeGeometry, packParts, unpackParts, unpackPieces, type PackedParts } from '../occlude'
 import { backgroundNode } from './background'
@@ -218,7 +219,7 @@ describe('hidden lines', () => {
         ...over,
     })
     const run = (v: ShapeLines) => {
-        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v }, () => '')
+        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v }, noRun)
         return { data, out: hiddenLinesNode.lineArt({} as never, { frame }, { shapes: v }, data as never) }
     }
 

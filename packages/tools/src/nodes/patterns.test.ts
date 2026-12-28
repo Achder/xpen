@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from '../define'
-import { checkWork, ZERO_FIELD, type Field, type FieldContext, type Places } from '../graph/field'
+import { PASS_COST, workBudget, ZERO_FIELD, type Field, type FieldContext, type Places } from '../graph/field'
 import { gridSheet } from '../grid/grid'
 import { sanitizeParams } from '../params'
 import { frequencyNode, noiseNode, octavesNode, usefulOctaves } from './patterns'
@@ -103,47 +103,47 @@ describe('pattern nodes', () => {
         expect(seen.map((s) => [s.scale, s.shift])).toEqual([[12, 20]])
     })
 
-    // the work limit cannot stop this chain: its cost is 0, but 8 nodes of 16 octaves are 4e9 samples
-    it('Octaves samples an input with no pattern one time', () => {
+    // Each octave reads all places again, also of an input with no pattern. A stored graph can hold such a chain.
+    it.each<[string, boolean, (i: number) => number]>([
+        ['a field of cost 0', true, () => 1],
+        ['no wire into the first one', false, () => 1],
+        ['180 different gains', true, (i) => 1 - i * 0.001],
+    ])('a chain of 180 Octaves of 16 octaves with no pattern is refused: %s', (_name, wired, gain) => {
         let calls = 0
-        let field: Field = {
-            cost: () => 0,
-            sample: (at, c, out) => {
-                // stops a broken chain early, so that the test fails and does not hang
-                if (++calls > 1) throw new Error('sampled again')
-                ZERO_FIELD.sample(at, c, out)
-            },
-        }
-        for (let i = 0; i < 8; i++) field = octaves(field, 16, 2, 1)
-        checkWork(field.cost(0), 500_000)
-        const at = gridPlaces({ ...defaults, xShapes: 3, yShapes: 2 })
-        field.sample(at, { scale: 1, shift: 0, variant: 0, tolerance: 0 }, new Float64Array(6))
-        expect(calls).toBe(1)
+        let field: Field = wired ? { ...ZERO_FIELD, cost: () => (calls++, 0) } : ZERO_FIELD
+        for (let i = 0; i < 180; i++) field = octaves(field, 16, 2, gain(i))
+        expect(() => workBudget()(field.cost(1e-4), 1)).toThrow('too much calculation')
+        expect(calls).toBeLessThan(200_000)
     })
 
     it('Review Focus 2: three Octaves of 16 in a row are refused for 50,000 places', () => {
         let field = noise(0.4, 0.9)
         for (let i = 0; i < 3; i++) field = octaves(field, 16, 2, 1)
         const refused = 'This pattern needs too much calculation. Use fewer octaves or fewer points.'
-        expect(() => checkWork(field.cost(1e-4), 50_000)).toThrow(refused)
-        expect(() => checkWork(chain({ ...defaults, octaves: 16, gain: 1 }).cost(1e-4), 500 * 500 * 2)).not.toThrow()
-        expect(() => checkWork(Infinity, 0)).toThrow(refused)
+        expect(() => workBudget()(field.cost(1e-4), 50_000)).toThrow(refused)
+        const largest = chain({ ...defaults, octaves: 16, gain: 1 })
+        expect(() => workBudget()(largest.cost(1e-4), 500 * 500 * 2)).not.toThrow()
+        expect(() => workBudget()(Infinity, 0)).toThrow(refused)
     })
 
-    it('the cost is the number of calculations that sample makes', () => {
+    it('the cost is the calculations and the passes that sample makes', () => {
         const at = gridPlaces({ ...defaults, xShapes: 1, yShapes: 1 })
         let calls = 0
+        let passes = 0
         const input: Field = { cost: () => 1, sample: (_at, _c, out) => (calls++, void out.fill(1)) }
-        const field = frequency(octaves(octaves(input, 16, 2, 0.5), 7, 2, 0.4), 3)
+        /** Counts each time that the next node reads the field. */
+        const read = (f: Field): Field => ({ ...f, sample: (...args) => (passes++, f.sample(...args)) })
+        const field = frequency(read(octaves(read(octaves(read(input), 16, 2, 0.5)), 7, 2, 0.4)), 3)
         const costs = [1e-4, 0.01, 0.1, 0.9, 5].map((tolerance) => {
-            calls = 0
+            calls = passes = 0
             field.sample(at, { scale: 1, shift: 0, variant: 0, tolerance }, new Float64Array(1))
-            expect(field.cost(tolerance)).toBe(calls)
-            return calls
+            expect(field.cost(tolerance)).toBeCloseTo(calls + PASS_COST * passes, 9)
+            return field.cost(tolerance)
         })
         expect(costs).toEqual([...costs].sort((a, b) => b - a))
         expect(costs[0]).toBeGreaterThan(costs[1])
-        expect(costs.at(-1)).toBe(0)
+        // Frequency reads its input also when no octave counts
+        expect(costs.at(-1)).toBe(PASS_COST)
     })
 
     it('an octave with no pattern left does not take the values of the octave before it', () => {
@@ -157,24 +157,18 @@ describe('pattern nodes', () => {
     })
 
     // a stored graph can hold such chains: 16^n steps without a bound, also where every octave is too small to count
-    it.each<[string, (i: number) => number, number[]]>([
-        ['gain 1', () => 1, [1e-4, 0.005]],
-        ['a gain just under 1', () => 0.99, []],
-        ['another gain for each node', (i) => 0.9 + i * 0.0004, []],
+    it.each<[string, (i: number) => number]>([
+        ['gain 1', () => 1],
+        ['a gain just under 1', () => 0.99],
+        ['another gain for each node', (i) => 0.9 + i * 0.0004],
         // 0.005 doubles with each of the 12 nodes, and then no octave counts
-        ['gain 1 under 12 nodes of other gains', (i) => (i < 188 ? 1 : 0.9 + (i - 188) * 0.008), [1e-4]],
-        ['a small gain under gain 1', (i) => (i < 100 ? 0.5 : 1), []],
-    ])('the cost and the sampling of 200 Octaves of 16 are bounded: %s', (_name, gain, refused) => {
+        ['gain 1 under 12 nodes of other gains', (i) => (i < 188 ? 1 : 0.9 + (i - 188) * 0.008)],
+        ['a small gain under gain 1', (i) => (i < 100 ? 0.5 : 1)],
+    ])('200 Octaves of 16 are refused in bounded time: %s', (_name, gain) => {
         let field = noise(0.4, 0.9)
         for (let i = 0; i < 200; i++) field = octaves(field, 16, 2, gain(i))
-        const at = gridPlaces({ ...defaults, xShapes: 1, yShapes: 1 })
         for (const tolerance of [1e-4, 0.005]) {
-            const run = () => {
-                checkWork(field.cost(tolerance), 1)
-                field.sample(at, { scale: 1, shift: 0, variant: 0, tolerance }, new Float64Array(1))
-            }
-            if (refused.includes(tolerance)) expect(run).toThrow('too much calculation')
-            else run()
+            expect(() => workBudget()(field.cost(tolerance), 1)).toThrow('too much calculation')
         }
     })
 

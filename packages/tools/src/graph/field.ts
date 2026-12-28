@@ -17,8 +17,8 @@ export interface Places {
 /** What a `field` wire carries: a value for each place. */
 export interface Field {
     /**
-     * Pattern calculations for one place at this tolerance; it never rises with the tolerance. Infinity: more than
-     * `MAX_COST`. 0: at this tolerance and above, the field has the same values for every scale, shift and variant.
+     * Pattern calculations for one place at this tolerance, with `PASS_COST` for each time that a node reads its
+     * input; it never rises with the tolerance. Infinity: more than `MAX_COST`.
      */
     cost(tolerance: number): number
     /** Writes one value for each place into `out`. */
@@ -27,7 +27,7 @@ export interface Field {
 /** The field of an input with no wire. */
 export const ZERO_FIELD: Field = { cost: () => 0, sample: (at, _ctx, out) => void out.fill(0, 0, at.x.length) }
 
-/** The pattern calculations that one `prepare` of one node may need. */
+/** The pattern calculations that one `prepare` of a whole graph may need. */
 const MAX_WORK = 40_000_000
 
 /**
@@ -36,11 +36,24 @@ const MAX_WORK = 40_000_000
  */
 export const MAX_COST = 10_000
 
-/** Throws when `cost` pattern calculations for each of `places` places are over the work limit. */
-export function checkWork(cost: number, places: number): void {
-    // written so that NaN and Infinity are refused too
-    if (!(cost * places <= MAX_WORK)) {
-        throw new Error('This pattern needs too much calculation. Use fewer octaves or fewer points.')
+/**
+ * What one pass over the places costs, in pattern calculations. Without it, a chain of nodes that repeat an input with
+ * no pattern would count as no work.
+ */
+export const PASS_COST = 0.1
+
+/** Counts `cost` pattern calculations for each of `places` places; throws when the sum of all calls is over the limit. */
+export type Spend = (cost: number, places: number) => void
+
+/** The work of one `prepare`: one budget for all its nodes, as a graph can hold many heavy ones. */
+export function workBudget(): Spend {
+    let work = 0
+    return (cost, places) => {
+        work += cost * places
+        // written so that NaN and Infinity are refused too
+        if (!(work <= MAX_WORK)) {
+            throw new Error('This pattern needs too much calculation. Use fewer octaves or fewer points.')
+        }
     }
 }
 

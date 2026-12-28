@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { ParamValue } from '../define'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
-import { testTypes } from '../graph/test-nodes'
+import { noRun, testTypes } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
 import { joinByPen, packParts, unpackParts } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
@@ -206,7 +206,7 @@ describe('whole lines', () => {
 
     it('are no longer marked in the result of Hidden Lines from its data', () => {
         const v = shapes({ lines: PIECES, hides: true, whole: true })
-        const data = hiddenLinesNode.prepare!({} as never, ctx, { shapes: v }, () => '')
+        const data = hiddenLinesNode.prepare!({} as never, ctx, { shapes: v }, noRun)
         expect(data).not.toBeNull()
         const out = hiddenLinesNode.lineArt({} as never, ctx, { shapes: v }, data as never)
         expect(out).not.toHaveProperty('whole')

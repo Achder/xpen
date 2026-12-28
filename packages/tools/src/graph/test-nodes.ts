@@ -195,6 +195,9 @@ export const ink = defineNode({
     },
 })
 
+/** The last argument of `prepare` for a node that a test calls without a graph: no cache keys, no work limit. */
+export const noRun = { keyOf: () => '', spend: () => {} }
+
 const pointsIn = { key: 'points', label: 'Points', type: 'points' } as const
 
 /** The value `level` at every place. */
@@ -294,7 +297,7 @@ export const keyed = defineNode({
     inputs: twoFields,
     output: 'art',
     params: {},
-    prepare: (_p, _c, _inputs, keyOf) => ({ a: keyOf('a'), b: keyOf('b') }),
+    prepare: (_p, _c, _inputs, { keyOf }) => ({ a: keyOf('a'), b: keyOf('b') }),
     lineArt: () => [],
 })
 
