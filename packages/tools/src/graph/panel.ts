@@ -2,8 +2,8 @@ import type { ParamSchema } from '../define'
 import { MAX_NODES, nodeName } from './graph'
 import { groupPath, levelOf, nodesIn } from './groups'
 import { getNodeType } from './nodes'
-import { coreSplits, subGraphs } from './splits'
-import type { Graph, NodeLookup } from './types'
+import { coreSplits, partId, subGraphs } from './splits'
+import type { CompiledTool, Graph, NodeLookup } from './types'
 import { toolOf } from './values'
 
 export { nodeName }
@@ -12,19 +12,43 @@ const MAX_MISSING = 5
 const MAX_TYPE_LENGTH = 40
 
 /**
- * The params the panel shows, with flat keys, in the order of the tool: the exposed ones, all of one selected node, or
+ * `keys` with those of each complete sub graph (`subGraphs`) in the order of the old node, in the places that they have
+ * in the list; the other keys stay where they are.
+ */
+function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool): string[] {
+    const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
+    const placeOf = new Map(keys.map((flat, i) => [flat, i]))
+    const out = [...keys]
+    for (const { id } of graph.nodes) {
+        for (const sub of subGraphs.values()) {
+            if (!sub.nodes.every((n) => typeOf.get(partId(id, n.suffix)) === n.type)) continue
+            const ordered = Object.values(sub.keys)
+                .map((to) => flatKey(partId(id, to.suffix), to.key))
+                .filter((flat) => placeOf.has(flat))
+            const places = ordered.map((flat) => placeOf.get(flat)!).sort((a, b) => a - b)
+            ordered.forEach((flat, i) => (out[places[i]] = flat))
+        }
+    }
+    return out
+}
+
+/**
+ * The params the panel shows, with flat keys, in the order of the tool (`inSubGraphOrder`): the exposed ones, all of one selected node, or
  * the exposed ones in a selected group.
  */
 export function panelSchema(graph: Graph, selected: string | null): ParamSchema {
-    const { params, owners } = toolOf(graph)
+    const tool = toolOf(graph)
+    const { params, owners } = tool
     const all = selected !== null && graph.nodes.some((n) => n.id === selected)
     const inside =
         selected !== null && graph.groups?.some((g) => g.id === selected) ? new Set(nodesIn(graph, selected)) : null
     const exposed = new Set(graph.exposed)
-    const keys = Object.keys(params).filter((flat) => {
+    const shown = Object.keys(params).filter((flat) => {
         const { node, key } = owners[flat]
         return all ? node === selected : (!inside || inside.has(node)) && exposed.has(`${node}.${key}`)
     })
+    // one node alone keeps its own order
+    const keys = all ? shown : inSubGraphOrder(shown, graph, tool)
     // A node gets its name in all its sections when another node of its type shows params, or when it is a source (no
     // inputs) and another source shows params: sources share sections and labels ("Background", "Bg Angle"). A number
     // node is no source: it has a section of its own. A section alone gets the name when another node shows a param with

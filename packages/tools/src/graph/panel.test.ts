@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
-import { addNode, connect, setExposed, showSocket } from './edit'
+import { addNode, addSubGraph, connect, removeNodes, setExposed, showSocket } from './edit'
 import { getNodeType } from './nodes'
+import { partId, subGraphs } from './splits'
+import type { Graph } from './types'
 import { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { groupItems, renameGroup } from './groups'
 import { toolOf } from './values'
@@ -196,6 +198,44 @@ describe('the panel of Grid', () => {
             ...pinned.map(([, key]) => key),
             'stride',
         ])
+    })
+})
+
+describe('the panel of a sub graph in another graph', () => {
+    const at = { x: 0, y: 300 }
+    /** `<node>.<param>` of the shown params of the nodes `id`, `id-…`. */
+    const shown = (g: Graph, id = 'n1') =>
+        Object.keys(panelSchema(g, null))
+            .map((flat) => exposedKey(g, flat)!)
+            .filter((ref) => /^[^.-]+/.exec(ref)![0] === id)
+    const sheetOrder = (type: string, id = 'n1') =>
+        Object.values(subGraphs.get(type)!.keys).map((to) => `${partId(id, to.suffix)}.${to.key}`)
+
+    it.each([...subGraphs.keys()])('%s has the params in the order of the old node', (type) => {
+        const g = addSubGraph(addSubGraph(swirly(), type, at), type, at)
+        const before = Object.keys(panelSchema(swirly(), null))
+        expect(Object.keys(panelSchema(g, null)).slice(0, before.length)).toEqual(before)
+        for (const id of ['n1', 'n2']) expect(shown(g, id)).toEqual(sheetOrder(type, id))
+        // a hidden param leaves no gap
+        const [first, second, ...rest] = sheetOrder(type)
+        expect(shown(setExposed(g, [second], false))).toEqual([first, ...rest])
+    })
+
+    it('shows the sections of Displaced Rows as the old node did', () => {
+        const schema = panelSchema(addSubGraph(swirly(), 'displaced-rows', at), 'n1-group')
+        expect([...new Set(Object.values(schema).map((spec) => spec.section))]).toEqual(['Lines', 'Noise', 'Areas'])
+    })
+
+    it('other params keep their places, and a sub graph with a node less keeps the order of the tool', () => {
+        const g = addSubGraph(swirly(), 'displaced-rows', at)
+        const toolOrder = (x: Graph) =>
+            Object.values(toolOf(x).owners)
+                .map(({ node, key }) => `${node}.${key}`)
+                .filter((ref) => ref.startsWith('n1') && x.exposed.includes(ref))
+        const less = removeNodes(g, ['n1-warp'])
+        expect(shown(less)).toEqual(toolOrder(less))
+        const more = setExposed(addNode(g, 'noise', at), ['n2.time'], true)
+        expect(Object.keys(panelSchema(more, null)).at(-1)).toBe(toolOf(more).flatKey('n2', 'time'))
     })
 })
 
