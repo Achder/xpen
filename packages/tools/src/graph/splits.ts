@@ -339,9 +339,8 @@ interface Replaced {
 
 /**
  * An untrusted stored graph with each node of an old type (`subGraphs`) replaced by its sub graph in a group at the
- * place of the node; the rest follows the rules of `expandSplits`. The nodes and groups right of it on its level move,
- * so that there is room when the group is dissolved. null when the id of a new group is taken: the graph is invalid, as
- * with the id of a new node.
+ * place of the node; the rest follows the rules of `expandSplits`, but no other node moves: the group is as wide as the
+ * node was. null when the id of a new group is taken: the graph is invalid, as with the id of a new node.
  */
 export function expandSubGraphs(raw: unknown): unknown {
     if (!isRecord(raw)) return raw
@@ -375,21 +374,6 @@ export function expandSubGraphs(raw: unknown): unknown {
         taken.add(r.group)
     }
 
-    /** How far an item at `x` of a level moves right: the room of the sub graphs left of it. */
-    const shift = (x: number, level: unknown) => {
-        let by = 0
-        for (const r of found.values()) {
-            if (r.level === level && x > r.x) by += Math.max(...r.sub.nodes.map((n) => n.x))
-        }
-        return by
-    }
-    const moved = (item: unknown, levelKey: 'group' | 'parent') => {
-        const x = isRecord(item) ? own(item, 'x') : undefined
-        if (!isRecord(item) || !finite(x)) return item
-        const by = shift(x, own(item, levelKey))
-        return by > 0 ? { ...item, x: x + by } : item
-    }
-
     const out: unknown[] = []
     const newGroups: Rec[] = []
     const wires: unknown[] = []
@@ -397,20 +381,19 @@ export function expandSubGraphs(raw: unknown): unknown {
         const id = isRecord(node) ? own(node, 'id') : undefined
         const r = typeof id === 'string' ? found.get(id) : undefined
         if (typeof id !== 'string' || !r || r.node !== node) {
-            out.push(moved(node, 'group'))
+            out.push(node)
             continue
         }
         const stored = own(r.node, 'params')
         const old = isRecord(stored) ? stored : {}
-        const x = r.x + shift(r.x, r.level)
         for (const n of r.sub.nodes) {
             const params: Rec = {}
             for (const [key, to] of Object.entries(r.sub.keys)) {
                 if (to.suffix === n.suffix && Object.hasOwn(old, key)) params[to.key] = old[key]
             }
-            out.push({ id: partId(id, n.suffix), type: n.type, x: x + n.x, y: r.y + n.y, group: r.group, params })
+            out.push({ id: partId(id, n.suffix), type: n.type, x: r.x + n.x, y: r.y + n.y, group: r.group, params })
         }
-        const group: Rec = { id: r.group, name: r.name, x, y: r.y, inputs: [], outputs: [id] }
+        const group: Rec = { id: r.group, name: r.name, x: r.x, y: r.y, inputs: [], outputs: [id] }
         if (r.level !== undefined) group.parent = r.level
         newGroups.push(group)
         for (const w of r.sub.wires) wires.push({ from: partId(id, w.from), to: partId(id, w.to), input: w.input })
@@ -429,5 +412,5 @@ export function expandSubGraphs(raw: unknown): unknown {
         const keys = dot > 0 ? found.get(id)?.sub.keys : undefined
         return keys && Object.hasOwn(keys, key) ? `${partId(id, keys[key].suffix)}.${keys[key].key}` : e
     })
-    return { ...raw, nodes: out, wires, exposed, groups: [...groups.map((g) => moved(g, 'parent')), ...newGroups] }
+    return { ...raw, nodes: out, wires, exposed, groups: [...groups, ...newGroups] }
 }

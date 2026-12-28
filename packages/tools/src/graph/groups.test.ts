@@ -368,6 +368,46 @@ describe('border sockets', () => {
     })
 })
 
+describe('ungroup next to other items', () => {
+    const at = (g: Graph) => Object.fromEntries([...g.nodes, ...(g.groups ?? [])].map((x) => [x.id, [x.x, x.y]]))
+    /** `hidden` moved to a place on the content of the closed group g1. */
+    const covered = (y: number) => moveNodes(grouped(), [{ id: 'hidden', x: 230, y }])
+
+    it('moves the content down as a block until it is free', () => {
+        const g = covered(10)
+        const before = at(g)
+        const after = at(pure(g, (x) => ungroup(x, 'g1')))
+        const down = after.freq[1] - before.freq[1]
+        expect(down).toBeGreaterThan(0)
+        for (const id of ATOMS) expect(after[id]).toEqual([before[id][0], before[id][1] + down])
+        for (const id of ['hidden', 'pens', 'wind', 'plot']) expect(after[id]).toEqual(before[id])
+        // free: a second time there is nothing to move
+        const again = groupItems(ungroup(g, 'g1'), ATOMS)
+        expect(at(ungroup(again, 'g1'))).toEqual(after)
+    })
+
+    it('passes every item in its way, and moves an inner group but not its content', () => {
+        const wall = moveNodes(covered(10), [
+            { id: 'pens', x: 660, y: 120 },
+            { id: 'colours', x: 0, y: 260 },
+        ])
+        const g = groupItems(wall, ['displace', 'points'])
+        const before = at(g)
+        const next = ungroup(g, 'g1')
+        const after = at(next)
+        const down = after.noise[1]
+        expect(down).toBeGreaterThan(260)
+        expect(after.g2).toEqual([before.g2[0], before.g2[1] + down])
+        expect(after.displace).toEqual(before.displace)
+        expect(at(ungroup(groupItems(next, ['noise', 'freq', 'lines', 'g2']), 'g1'))).toEqual(after)
+    })
+
+    it('leaves the content when the items only come near it', () => {
+        const g = covered(80)
+        expect(at(ungroup(g, 'g1')).freq).toEqual([220, 0])
+    })
+})
+
 describe('duplicateItems', () => {
     async function art(g: Graph) {
         const tool = toolOf(g)
@@ -409,13 +449,22 @@ describe('duplicateItems', () => {
         expect(next.groups!.slice(2)).toEqual([
             {
                 id: 'g3',
-                name: 'Warped Grid',
+                name: 'Warped Grid 2',
                 x: 480,
                 y: 40,
                 inputs: [{ node: 'n4', input: 'y' }],
                 outputs: ['n5'],
             },
-            { ...groupOf(g, 'g2'), id: 'g4', parent: 'g3', x: 590, y: 40, inputs: expect.anything(), outputs: ['n4'] },
+            {
+                ...groupOf(g, 'g2'),
+                id: 'g4',
+                name: 'Group 3',
+                parent: 'g3',
+                x: 590,
+                y: 40,
+                inputs: expect.anything(),
+                outputs: ['n4'],
+            },
         ])
 
         const before = await art(g)
@@ -423,6 +472,18 @@ describe('duplicateItems', () => {
         const swapped = connect(next, { from: 'n5', to: 'hidden', input: 'shapes' })
         expect(swapped).not.toBe(next)
         expect(await art(swapped)).toEqual(before)
+    })
+
+    it('gives a copied group a free name of at most 40 characters', () => {
+        const copyOf = (name: string) => {
+            const g = renameGroup(grouped(), 'g1', name)
+            const one = duplicateItems(g, ['g1'])
+            return [one, duplicateItems(one, ['g2'])].map((x) => x.groups!.at(-1)!.name)
+        }
+        expect(copyOf('Warped Grid')).toEqual(['Warped Grid 2', 'Warped Grid 3'])
+        expect(copyOf('x'.repeat(40))).toEqual([`${'x'.repeat(38)} 2`, `${'x'.repeat(38)} 3`])
+        // a number too large to count on from is part of the name
+        expect(copyOf('A 99999999999999999999')[0]).toBe('A 99999999999999999999 2')
     })
 
     it('copies a node into its own group and never the Plot node', () => {

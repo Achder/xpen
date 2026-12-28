@@ -780,7 +780,7 @@ describe('a graph with the Warped Grid node of an older build', () => {
         expect(recordColor(tool, valuesOf(g), { frame }, data)).toBe('6dbea0ca62f20a44')
     })
 
-    it('takes the place, the name and the group of the old node, and makes room right of it on that level', () => {
+    it('takes the place, the name and the group of the old node, and moves no other node', () => {
         const old = warpedGraph()
         old.groups = [{ id: 'g1', name: 'Mine', x: 10, y: 20, inputs: [], outputs: ['core'] }]
         for (const n of old.nodes.slice(0, 2)) n.group = 'g1'
@@ -793,10 +793,8 @@ describe('a graph with the Warped Grid node of an older build', () => {
         expect(groupPath(g, 'core-group').map((x) => x.id)).toEqual(['g1', 'core-group'])
         const at = (id: string) => g.nodes.find((n) => n.id === id)!
         expect(at('core').label).toBeUndefined()
-        const right = Math.max(...atomIds.map((id) => at(id).x))
-        expect(at('core-hidden').x).toBe(right + 180)
+        expect(at('core-hidden').x).toBe(220)
         expect(at('core-hidden').group).toBe('g1')
-        // another level: not moved
         expect(at('core-pens').x).toBe(440)
     })
 
