@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamValue } from '../define'
 import { defaultParams } from '../params'
-import { addNode, connect, moveNodes, removeNodes, removeWires, showSocket } from './edit'
+import { addNode, addSubGraph, connect, moveNodes, removeNodes, removeWires, showSocket } from './edit'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import {
     duplicateItems,
@@ -11,13 +11,16 @@ import {
     levelOf,
     nodesIn,
     renameGroup,
+    roomBelow,
     showOnGroup,
     ungroup,
 } from './groups'
 import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
 import { getNodeType } from './nodes'
+import { subGraphs } from './splits'
 import type { Graph, GraphGroup, SocketType } from './types'
 import { toolOf, valuesOf } from './values'
+import { getTemplate, templates } from '../templates'
 
 /** The Grid as atoms, with a second noise for the y direction. Position: 220 px for each node. */
 function grid(): Graph {
@@ -378,12 +381,28 @@ describe('border sockets', () => {
     })
 })
 
-it('itemSize counts a row for a number socket also when it is the only input', () => {
-    const height = (...types: SocketType[]) =>
-        itemSize({ inputs: types.map((type) => ({ type })), outputs: [null] }).height
-    expect(height('field')).toBe(height())
-    expect(height('number')).toBeGreaterThan(height())
-    expect(height('field', 'number')).toBe(height('field', 'field'))
+it('itemSize counts a row for a single input that is a number or whose label says more than its type', () => {
+    const height = (...inputs: [string, SocketType][]) =>
+        itemSize({ inputs: inputs.map(([label, type]) => ({ label, type })), outputs: [null] }).height
+    expect(height(['Field', 'field'])).toBe(height())
+    expect(height(['Shapes', 'shapes'])).toBe(height())
+    expect(height(['Pattern', 'field'])).toBeGreaterThan(height())
+    expect(height(['Time', 'number'])).toBeGreaterThan(height())
+    expect(height(['Field', 'field'], ['Time', 'number'])).toBe(height(['a', 'field'], ['b', 'field']))
+})
+
+it('no item covers another one in the templates and in the groups to add', () => {
+    const added = [...subGraphs.keys()].map((type) => addSubGraph(getTemplate('import')!.graph, type, { x: 0, y: 900 }))
+    for (const g of [...templates.map((t) => t.graph), ...added]) {
+        for (const open of [null, ...(g.groups ?? []).map((x) => x.id)]) {
+            const { items } = levelOf(g, open)
+            for (const item of items) {
+                // the items of one line are side by side, closer than the largest width
+                const others = items.filter((i) => i.y !== item.y)
+                expect(roomBelow([item], others), `${open} ${item.name}`).toBe(0)
+            }
+        }
+    }
 })
 
 describe('ungroup next to other items', () => {
@@ -467,7 +486,8 @@ describe('duplicateItems', () => {
                 id: 'g3',
                 name: 'Warped Grid 2',
                 x: 440,
-                y: 72,
+                // below the original, which has a row for its input
+                y: 94,
                 inputs: [{ node: 'n4', input: 'y' }],
                 outputs: ['n5'],
             },

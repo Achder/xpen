@@ -21,18 +21,18 @@ export {
     groupPath,
     hasInputRows,
     itemSize,
-    levelOf,
     nodesIn,
     renameGroup,
     roomBelow,
     showOnGroup,
+    socketNames,
     ungroup,
     type ItemBox,
     type LevelItem,
     type LevelWire,
 } from './graph/groups'
 export { getNodeType, nodeTypes } from './graph/nodes'
-export { exposedKey, missingNodeTypes, nodeName, panelSchema } from './graph/panel'
+export { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './graph/panel'
 export { graphFromValues, toolOf, valuesOf, withValue } from './graph/values'
 export { subGraphs, type SplitStep } from './graph/splits'
 export { getTemplate, splitTemplate, templates } from './templates'

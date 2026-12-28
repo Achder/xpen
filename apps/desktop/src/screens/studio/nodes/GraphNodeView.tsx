@@ -1,37 +1,28 @@
-import { hasInputRows, type SocketType } from '@xpen/tools'
+import { hasInputRows, socketNames, type SocketType } from '@xpen/tools'
 import { cn } from '@xpen/ui'
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import { memo, useEffect, useRef } from 'react'
 import type { FlowNode, FlowSocket } from './flow-model'
 
 /** Each socket type has a shape of its own; its colour (`wire-<type>` in styles.css) is also the one of its wires. */
-const SOCKETS: Record<SocketType, { title: string; className: string }> = {
-    art: { title: 'Art', className: 'wire-art' },
-    shapes: { title: 'Shapes', className: 'wire-shapes rounded-none' },
-    field: {
-        title: 'Field',
-        className: 'wire-field size-[11px] rounded-none [clip-path:polygon(50%_0,100%_50%,50%_100%,0_50%)]',
-    },
-    points: {
-        title: 'Points',
-        className: 'wire-points rounded-none border-2 border-(color:--xy-handle-background-color) bg-surface',
-    },
-    number: {
-        title: 'Number',
-        className: 'wire-number border-2 border-(color:--xy-handle-background-color) bg-surface',
-    },
+const SOCKETS: Record<SocketType, string> = {
+    art: 'wire-art',
+    shapes: 'wire-shapes rounded-none',
+    field: 'wire-field size-[11px] rounded-none [clip-path:polygon(50%_0,100%_50%,50%_100%,0_50%)]',
+    points: 'wire-points rounded-none border-2 border-(color:--xy-handle-background-color) bg-surface',
+    number: 'wire-number border-2 border-(color:--xy-handle-background-color) bg-surface',
 }
 
 /** A socket: round for art, square for shapes, a diamond for a field, a square with a hole for points, a ring for a number. */
 function SocketHandle({ type, socket }: { type: 'source' | 'target'; socket: FlowSocket }) {
-    const { title, className } = SOCKETS[socket.type]
+    const name = socketNames[socket.type]
     return (
         <Handle
             type={type}
             position={type === 'target' ? Position.Left : Position.Right}
             id={socket.handle}
-            title={title}
-            className={className}
+            title={socket.label === name ? name : `${socket.label} (${name})`}
+            className={SOCKETS[socket.type]}
         />
     )
 }
@@ -58,8 +49,8 @@ function SocketRows({ type, sockets }: { type: 'source' | 'target'; sockets: rea
 
 /**
  * An item of the open level: its name, the input sockets on the left and the output sockets on the right. A side with
- * one socket has it beside the name, a side with several has a row with a label for each; a number input always has its
- * row. A group has a double border; a node outside the open group is faint. The params stay in the panel.
+ * one socket has it beside the name, a side with several has a row with a label for each; an input alone has its row when
+ * its label says more than its type (`hasInputRows`). A group has a double border; a node outside the open group is faint. The params stay in the panel.
  */
 const GraphNodeView = memo(function GraphNodeView({ id, data, selected }: NodeProps<FlowNode>) {
     const { kind, name, inputs, outputs } = data

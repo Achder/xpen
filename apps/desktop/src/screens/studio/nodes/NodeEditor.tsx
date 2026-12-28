@@ -1,4 +1,4 @@
-import { canConnect, groupPath, itemSize, levelOf, type Graph, type LevelItem } from '@xpen/tools'
+import { canConnect, groupPath, itemSize, editorLevel, type Graph, type LevelItem } from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -224,7 +224,7 @@ function LevelFlow({
     containerRef: RefObject<HTMLDivElement | null>
     actionsRef: RefObject<GroupKeys | null>
 }) {
-    const level = useMemo(() => levelOf(graph, open), [graph, open])
+    const level = useMemo(() => editorLevel(graph, open), [graph, open])
     const [nodes, setNodes] = useState(() => withSelection(flowNodes([], level), selected))
     const [edges, setEdges] = useState(() => flowEdges([], level))
     // The view follows a new graph, and a selection made outside (the panel), while rendering: no extra frame.
@@ -258,7 +258,7 @@ function LevelFlow({
         const after = useStudio.getState().graphs[templateId]
         if (!after || after === graph) return []
         const before = new Set(level.items.map((i) => i.id))
-        const next = levelOf(after, open)
+        const next = editorLevel(after, open)
         const made = next.items.filter((i) => i.kind !== 'outside' && !before.has(i.id))
         const ids = made.map((i) => i.id)
         setNodes((nds) => selectOnly(flowNodes(nds, next), ids))

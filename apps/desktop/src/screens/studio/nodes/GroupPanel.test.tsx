@@ -71,7 +71,7 @@ test('the socket of a number param shows on the group; with a wire from outside 
     const s = useStudio.getState()
     s.showSocket('grid', 'core-points', 'columns', true)
     render(<Sockets open="core-group" item="core-points" />)
-    const columns = () => screen.getByRole('checkbox', { name: /^Columns/ })
+    const columns = () => screen.getByRole('checkbox', { name: /^x - Shapes/ })
     expect(columns()).not.toBeChecked()
     await userEvent.click(columns())
     expect(columns()).toBeChecked()

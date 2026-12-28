@@ -1,6 +1,6 @@
 import type { ParamSchema } from '../define'
 import { MAX_NODES, nodeName } from './graph'
-import { groupPath, nodesIn } from './groups'
+import { groupPath, levelOf, nodesIn } from './groups'
 import { getNodeType } from './nodes'
 import { coreSplits, subGraphs } from './splits'
 import type { Graph, NodeLookup } from './types'
@@ -85,6 +85,12 @@ export function panelSchema(graph: Graph, selected: string | null): ParamSchema 
                 : { ...params[flat], section: `${sectionOf(flat)} · ${nodeName(graph, name)}` }
     }
     return out
+}
+
+/** What the editor shows for the open group (see `levelOf`): the socket of a param has the label that the panel shows. */
+export function editorLevel(graph: Graph, open: string | null): ReturnType<typeof levelOf> {
+    const { params, flatKey } = toolOf(graph)
+    return levelOf(graph, open, getNodeType, (node, key) => params[flatKey(node, key)].label)
 }
 
 /** `<nodeId>.<paramKey>` of a flat key of the graph's tool; null: no such key. */

@@ -2,7 +2,7 @@ import {
     getNodeType,
     roomBelow,
     type ItemBox,
-    type levelOf,
+    type editorLevel,
     type LevelItem,
     type LevelWire,
     type SocketType,
@@ -11,7 +11,7 @@ import {
 import type { Edge, Node } from '@xyflow/react'
 
 /** What the editor shows: the items and wires of the open group, or of the top level. */
-export type Level = ReturnType<typeof levelOf>
+export type Level = ReturnType<typeof editorLevel>
 export interface FlowSocket {
     handle: string
     label: string
@@ -98,7 +98,7 @@ export function freeSpot(
 ): { x: number; y: number } {
     // a sub graph is no node type: its group shows one output, which takes no room
     const { inputs = [], sockets = [], output = null } = getNodeType(type) ?? {}
-    const numbers = sockets.map(() => ({ type: 'number' as const }))
+    const numbers = sockets.map(() => ({ label: '', type: 'number' as const }))
     const box = { ...at, inputs: [...inputs, ...numbers], outputs: output === null ? [] : [output] }
     return { x: at.x, y: at.y + roomBelow([box], items) }
 }

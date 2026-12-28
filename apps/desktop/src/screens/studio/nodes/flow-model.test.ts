@@ -1,4 +1,4 @@
-import { getTemplate, groupItems, levelOf, type Graph } from '@xpen/tools'
+import { getTemplate, groupItems, editorLevel, type Graph } from '@xpen/tools'
 import { describe, expect, test } from 'vitest'
 import { edgeId, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode, type Level } from './flow-model'
 
@@ -10,10 +10,10 @@ const withMerge: Graph = {
     nodes: [...knot.nodes, { id: 'n1', type: 'merge', x: 10, y: 20, params: {} }],
 }
 
-const top = (graph: Graph) => levelOf(graph, null)
+const top = (graph: Graph) => editorLevel(graph, null)
 const grid = getTemplate('grid')!.graph
 /** The Warped Grid group, open. */
-const inside = () => levelOf(grid, 'core-group')
+const inside = () => editorLevel(grid, 'core-group')
 
 describe('flowNodes', () => {
     test('nodes carry the socket types of their node type', () => {
@@ -229,7 +229,7 @@ test('freeSpot moves a new node below what it would cover, by the heights of bot
     const box = (y: number, inputs: number) => ({
         x: 0,
         y,
-        inputs: Array.from({ length: inputs }, () => ({ type: 'field' as const })),
+        inputs: Array.from({ length: inputs }, () => ({ label: 'Field', type: 'field' as const })),
         outputs: [null],
     })
     expect(freeSpot([box(0, 1)], 'noise', { x: 200, y: 0 })).toEqual({ x: 200, y: 0 })

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
-import { addNode, connect, setExposed } from './edit'
+import { addNode, connect, setExposed, showSocket } from './edit'
 import { getNodeType } from './nodes'
-import { exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
+import { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { groupItems, renameGroup } from './groups'
 import { toolOf } from './values'
 import { getTemplate, templates } from '../templates'
@@ -253,4 +253,17 @@ describe('panelSchema sections of shared labels', () => {
         }
         expect(Object.keys(schema).some((k) => owners[k].node === 'n1')).toBe(true)
     })
+})
+
+it('a socket has the label that the panel shows, also when a wire is connected and on a group', () => {
+    const g = showSocket(addNode(grid(), 'number', { x: 0, y: 0 }), 'core-displace', 'xAmount', true)
+    const wired = connect(g, { from: 'n1', to: 'core-displace', input: 'xAmount' })
+    for (const graph of [g, wired]) {
+        const { label } = panelSchema(graph, 'core-displace')[toolOf(graph).flatKey('core-displace', 'xAmount')]
+        expect(label).toBe('x - Amp')
+        const inside = editorLevel(graph, 'core-group').items.find((i) => i.id === 'core-displace')!
+        expect(inside.inputs.find((i) => i.handle === 'xAmount')!.label).toBe(label)
+    }
+    const group = editorLevel(wired, null).items.find((i) => i.id === 'core-group')!
+    expect(group.inputs.map((i) => i.label)).toEqual([`x - Amp · ${nodeName(wired, 'core-displace')}`])
 })

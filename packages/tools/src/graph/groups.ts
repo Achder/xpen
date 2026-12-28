@@ -179,19 +179,29 @@ function movedClear(graph: Graph, level: string | undefined, ids: ReadonlySet<st
     return withGroups({ ...graph, nodes: graph.nodes.map(lower) }, (graph.groups ?? []).map(lower))
 }
 
-/** What the place of an item needs: where it is and how many sockets it shows. */
+/** The name of each socket type in the UI. */
+export const socketNames: Record<SocketType, string> = {
+    art: 'Art',
+    shapes: 'Shapes',
+    field: 'Field',
+    points: 'Points',
+    number: 'Number',
+}
+
+/** What the place of an item needs: where it is and which sockets it shows. */
 export interface ItemBox {
     x: number
     y: number
-    inputs: readonly { type: SocketType }[]
+    inputs: readonly { label: string; type: SocketType }[]
     outputs: readonly unknown[]
 }
 
 /**
- * Whether the inputs of an item have a row each, with a label. A single one is beside the name, but not a number: only
- * its label says which param it sets.
+ * Whether the inputs of an item have a row each, with a label. A single one is beside the name when its label only says
+ * its type; a number always has a row: only its label says which param it sets.
  */
-export const hasInputRows = (inputs: ItemBox['inputs']) => inputs.length > 1 || inputs.some((i) => i.type === 'number')
+export const hasInputRows = (inputs: ItemBox['inputs']) =>
+    inputs.length > 1 || inputs.some((i) => i.type === 'number' || i.label !== socketNames[i.type])
 
 /** About the size that the editor draws an item with. */
 export function itemSize({ inputs, outputs }: Pick<ItemBox, 'inputs' | 'outputs'>): { width: number; height: number } {
@@ -361,11 +371,15 @@ export interface LevelWire {
     targetHandle: string
 }
 
-/** What the editor shows for the open group; null: the top level. An unknown group gives the top level. */
+/**
+ * What the editor shows for the open group; null: the top level. An unknown group gives the top level. `labelOf`: the
+ * label of a number socket; absent: the one of the node type.
+ */
 export function levelOf(
     graph: Graph,
     open: string | null,
-    types: NodeLookup = getNodeType
+    types: NodeLookup = getNodeType,
+    labelOf?: (node: string, key: string) => string
 ): { items: LevelItem[]; wires: LevelWire[] } {
     const groups = graph.groups ?? []
     const level = groups.some((g) => g.id === open) ? open! : undefined
@@ -406,7 +420,7 @@ export function levelOf(
     const inputsOf = (id: string) =>
         shown.get(id)!.map(({ key, label, type }) => ({
             handle: key,
-            label,
+            label: (type === 'number' && labelOf?.(id, key)) || label,
             type,
             wire: { to: id, input: key },
         }))

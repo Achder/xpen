@@ -1,4 +1,4 @@
-import { groupPath, levelOf, nodesIn, type Graph, type GraphGroup } from '@xpen/tools'
+import { groupPath, editorLevel, nodesIn, type Graph, type GraphGroup } from '@xpen/tools'
 import { TextField } from '@xpen/ui'
 import { useRef, useState } from 'react'
 import { useStudio } from '../../../state/studio'
@@ -45,7 +45,7 @@ interface Socket {
 
 /** The sockets of an item of the level `open`: its inputs, then its outputs. */
 function socketsOf(graph: Graph, open: string | null, id: string): Socket[] {
-    const item = levelOf(graph, open).items.find((i) => i.id === id)
+    const item = editorLevel(graph, open).items.find((i) => i.id === id)
     if (!item) return []
     return [
         ...item.inputs.map(({ label, wire }) => ({
@@ -83,7 +83,7 @@ export function ShowOnGroup({
     const border = socketsOf(graph, parent, open)
     const shown = new Set(border.map((s) => s.key))
     const wired = new Set(
-        levelOf(graph, parent).wires.flatMap((w) => [
+        editorLevel(graph, parent).wires.flatMap((w) => [
             ...(w.source === open ? [w.sourceHandle] : []),
             ...(w.target === open ? [w.targetHandle] : []),
         ])
