@@ -16,7 +16,14 @@ export {
     setExposed,
     showSocket,
 } from './graph/edit'
-export { MAX_NODES, checkStructure, sanitizeGraph, structureKey, structureOf, withoutFiles } from './graph/graph'
+export {
+    MAX_NODES,
+    checkStructure,
+    sanitizeGraph,
+    structureOf,
+    unorderedStructureKey,
+    withoutFiles,
+} from './graph/graph'
 export {
     duplicateItems,
     groupItems,

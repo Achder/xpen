@@ -830,6 +830,10 @@ describe('the node order of a sub graph', () => {
                 color: recordColor(tool, values, { frame }, data),
             }
         }
+        const old = sanitizeGraph({ ...template, nodes: [...inner, core, ...rest] }, getNodeType, template)!
+        expect(toolOf(old)).toBe(toolOf(template))
+        expect(valuesOf(old)).toEqual(valuesOf(template))
+        expect(Object.entries(panelSchema(old, null))).toEqual(Object.entries(panelSchema(template, null)))
         // also with one more node: the graph is then no built-in tool, but has the sheet of the template
         for (const more of [[], [merge]]) {
             const old = sanitizeGraph(

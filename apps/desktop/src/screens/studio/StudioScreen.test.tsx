@@ -461,6 +461,15 @@ test('the reset button says Reset to template once the structure differs from th
     expect(controls().getByRole('button', { name: 'Reset to template' })).toBeInTheDocument()
 })
 
+test('the reset button does not say Reset to template when only the node order differs', () => {
+    const s = useStudio.getState()
+    const waves = s.graphs.waves
+    useStudio.setState({ graphs: { ...s.graphs, waves: { ...waves, nodes: [...waves.nodes].reverse() } } })
+    s.setTemplate('waves')
+    render(<StudioScreen />)
+    expect(controls().getByRole('button', { name: 'Reset parameters' })).toBeInTheDocument()
+})
+
 test('a user template that the templates store does not have yet renders', () => {
     const id = 'user:00000000-0000-4000-8000-000000000001'
     useStudio.getState().selectTemplate({ id, name: 'Mine', graph: getTemplate('swirly')!.graph })

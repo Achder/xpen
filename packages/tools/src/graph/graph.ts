@@ -43,6 +43,14 @@ export function structureKey(s: GraphStructure): string {
     return `[${JSON.stringify(s.nodes.map((n) => [n.id, n.type]))},[${wires.join(',')}]]`
 }
 
+/**
+ * `structureKey` without the node order: the same for a graph and the template that it still is. Only for this question:
+ * the flat keys and the panel of a graph that is no built-in tool follow its node order.
+ */
+export function unorderedStructureKey({ nodes, wires }: GraphStructure): string {
+    return structureKey({ nodes: [...nodes].sort((a, b) => (a.id < b.id ? -1 : 1)), wires })
+}
+
 /** The type of a socket of a node type: a declared input, or a number for a `number` or `seed` param. */
 export function socketType(type: AnyNodeType, key: string): SocketType | undefined {
     const input = type.inputs.find((i) => i.key === key)

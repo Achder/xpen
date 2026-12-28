@@ -4,8 +4,8 @@ import {
     groupPath,
     nodeName,
     panelSchema,
-    structureKey,
     structureOf,
+    unorderedStructureKey,
     visibleParams,
     type CanvasGesture,
     type Handle,
@@ -212,7 +212,7 @@ export function StudioScreen({
     }, [graph, tool, templateId])
     const resetLabel = useMemo(
         () =>
-            template && structureKey(tool.structure) !== structureKey(structureOf(template.graph))
+            template && unorderedStructureKey(tool.structure) !== unorderedStructureKey(structureOf(template.graph))
                 ? 'Reset to template'
                 : undefined,
         [tool, template]

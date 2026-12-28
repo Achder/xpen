@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkStructure, sanitizeGraph, structureKey, structureOf, withoutFiles } from './graph'
+import { checkStructure, sanitizeGraph, structureKey, structureOf, unorderedStructureKey, withoutFiles } from './graph'
 import { graphOf, testTypes } from './test-nodes'
 import { getNodeType } from './nodes'
 import { defaultParams } from '../params'
@@ -189,6 +189,11 @@ describe('structureKey', () => {
         expect(structureKey(structureOf(b))).toBe(structureKey(structureOf(a)))
         b.nodes.reverse()
         expect(structureKey(structureOf(b))).not.toBe(structureKey(structureOf(a)))
+        const reversed = structureOf(b)
+        expect(unorderedStructureKey(reversed)).toBe(unorderedStructureKey(structureOf(a)))
+        expect(reversed).toEqual(structureOf(b))
+        b.nodes[0].type = 'other'
+        expect(unorderedStructureKey(structureOf(b))).not.toBe(unorderedStructureKey(structureOf(a)))
     })
 })
 
