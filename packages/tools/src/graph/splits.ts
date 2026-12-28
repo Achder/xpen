@@ -173,7 +173,7 @@ export interface SubGraph {
      * the panel shows their sections.
      */
     nodes: readonly { suffix: string; type: string; x: number; y: number }[]
-    /** Between these nodes, by suffix. */
+    /** Between these nodes, by suffix, from the sources down: `panelSchema` follows them in reverse. */
     wires: readonly { from: string; to: string; input: string }[]
     /** Param key of the old node → its new place. */
     keys: Readonly<Record<string, { suffix: string; key: string }>>

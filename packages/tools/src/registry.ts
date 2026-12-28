@@ -68,9 +68,9 @@ function sheetFor(s: GraphStructure): { specs?: Record<string, SpecOverride>; or
 }
 
 /**
- * The tool of a graph structure: the built-in tool of that structure (in any node order), else the graph compiled (one time). A graph
- * with the core node of a built-in template (an edited built-in graph or a user template) keeps the sheet of that
- * template (`sheetFor`) and its own id: the id keys the prepared data.
+ * The tool of a graph structure: the built-in tool of that structure (in any node order), else the graph compiled (one
+ * time). A graph with the core node of a built-in template (an edited built-in graph or a user template) keeps the
+ * sheet of that template (`sheetFor`) and its own id: the id keys the prepared data.
  */
 export function toolFor(structure: GraphStructure): CompiledTool {
     const key = structureKey(structure)

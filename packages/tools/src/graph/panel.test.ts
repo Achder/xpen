@@ -5,7 +5,7 @@ import { getNodeType } from './nodes'
 import { partId, subGraphs } from './splits'
 import type { Graph } from './types'
 import { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
-import { groupItems, renameGroup } from './groups'
+import { duplicateItems, groupItems, renameGroup } from './groups'
 import { toolOf } from './values'
 import { getTemplate, templates } from '../templates'
 import { hiddenParams, sha, specRow } from '../test-variants'
@@ -226,14 +226,40 @@ describe('the panel of a sub graph in another graph', () => {
         expect([...new Set(Object.values(schema).map((spec) => spec.section))]).toEqual(['Lines', 'Noise', 'Areas'])
     })
 
-    it('other params keep their places, and a sub graph with a node less keeps the order of the tool', () => {
+    it.each([...subGraphs.keys()])('a copied %s group has the order of the original', (type) => {
+        const g = addSubGraph(swirly(), type, at)
+        const copied = duplicateItems(g, ['n1-group'])
+        // the copies come last, in the order of the originals
+        const inner = g.nodes.filter((n) => n.group === 'n1-group')
+        const copyOf = new Map(inner.map((n, i) => [n.id, copied.nodes[g.nodes.length + i].id]))
+        const want = sheetOrder(type).map((ref) => {
+            const [id, key] = ref.split('.')
+            return `${copyOf.get(id)}.${key}`
+        })
+        const ids = new Set(copyOf.values())
+        const got = Object.keys(panelSchema(copied, null)).map((flat) => exposedKey(copied, flat)!)
+        expect(got.filter((ref) => ids.has(ref.split('.')[0]))).toEqual(want)
+        expect(shown(copied)).toEqual(sheetOrder(type))
+    })
+
+    it.each([
+        ['warped-grid', 'n1-noise'],
+        ['wave-rows', 'n1-noise'],
+        ['displaced-rows', 'n1-hills'],
+    ])('%s without %s keeps the order of the other params', (type, gone) => {
+        const less = removeNodes(addSubGraph(swirly(), type, at), [gone])
+        expect(shown(less)).toEqual(sheetOrder(type).filter((ref) => !ref.startsWith(`${gone}.`)))
+    })
+
+    it('a pattern node that two sources share is ordered one time, and no param is lost', () => {
+        let g = addSubGraph(addSubGraph(swirly(), 'wave-rows', at), 'wave-rows', at)
+        g = connect(removeNodes(g, ['n2-noise']), { from: 'n1-noise', to: 'n2', input: 'pattern' })
+        expect(shown(g)).toEqual(sheetOrder('wave-rows'))
+        expect(shown(g, 'n2')).toEqual(sheetOrder('wave-rows', 'n2').filter((ref) => ref.startsWith('n2.')))
+    })
+
+    it('other params keep their places', () => {
         const g = addSubGraph(swirly(), 'displaced-rows', at)
-        const toolOrder = (x: Graph) =>
-            Object.values(toolOf(x).owners)
-                .map(({ node, key }) => `${node}.${key}`)
-                .filter((ref) => ref.startsWith('n1') && x.exposed.includes(ref))
-        const less = removeNodes(g, ['n1-warp'])
-        expect(shown(less)).toEqual(toolOrder(less))
         const more = setExposed(addNode(g, 'noise', at), ['n2.time'], true)
         expect(Object.keys(panelSchema(more, null)).at(-1)).toBe(toolOf(more).flatKey('n2', 'time'))
     })

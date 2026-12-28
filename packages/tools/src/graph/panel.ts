@@ -2,7 +2,7 @@ import type { ParamSchema } from '../define'
 import { MAX_NODES, nodeName } from './graph'
 import { groupPath, levelOf, nodesIn } from './groups'
 import { getNodeType } from './nodes'
-import { coreSplits, partId, subGraphs } from './splits'
+import { coreSplits, subGraphs } from './splits'
 import type { CompiledTool, Graph, NodeLookup } from './types'
 import { toolOf } from './values'
 
@@ -12,18 +12,32 @@ const MAX_MISSING = 5
 const MAX_TYPE_LENGTH = 40
 
 /**
- * `keys` with those of each complete sub graph (`subGraphs`) in the order of the old node, in the places that they have
- * in the list; the other keys stay where they are.
+ * `keys` with those of each sub graph (`subGraphs`) in the order of the old node, in the places that they have in the
+ * list; the other keys stay where they are. The parts are found by their wires, from the output node up: a copy has
+ * other ids. A part that is not found is left out.
  */
 function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool): string[] {
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
+    const sourceOf = new Map(graph.wires.map((w) => [`${w.to}.${w.input}`, w.from]))
     const placeOf = new Map(keys.map((flat, i) => [flat, i]))
+    const used = new Set<string>()
     const out = [...keys]
-    for (const { id } of graph.nodes) {
-        for (const sub of subGraphs.values()) {
-            if (!sub.nodes.every((n) => typeOf.get(partId(id, n.suffix)) === n.type)) continue
-            const ordered = Object.values(sub.keys)
-                .map((to) => flatKey(partId(id, to.suffix), to.key))
+    for (const { id, type } of graph.nodes) {
+        for (const { nodes, wires, keys: moved } of subGraphs.values()) {
+            const typeOfPart = new Map(nodes.map((n) => [n.suffix, n.type]))
+            if (typeOfPart.get('') !== type) continue
+            /** Suffix → node id. */
+            const parts = new Map([['', id]])
+            // the wires are listed from the sources down
+            for (const w of [...wires].reverse()) {
+                const from = parts.has(w.to) ? sourceOf.get(`${parts.get(w.to)}.${w.input}`) : undefined
+                if (from === undefined || used.has(from) || typeOf.get(from) !== typeOfPart.get(w.from)) continue
+                used.add(from)
+                parts.set(w.from, from)
+            }
+            const ordered = Object.values(moved)
+                .filter((to) => parts.has(to.suffix))
+                .map((to) => flatKey(parts.get(to.suffix)!, to.key))
                 .filter((flat) => placeOf.has(flat))
             const places = ordered.map((flat) => placeOf.get(flat)!).sort((a, b) => a - b)
             ordered.forEach((flat, i) => (out[places[i]] = flat))
@@ -33,8 +47,8 @@ function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool
 }
 
 /**
- * The params the panel shows, with flat keys, in the order of the tool (`inSubGraphOrder`): the exposed ones, all of one selected node, or
- * the exposed ones in a selected group.
+ * The params the panel shows, with flat keys, in the order of the tool (`inSubGraphOrder`): the exposed ones, all of
+ * one selected node, or the exposed ones in a selected group.
  */
 export function panelSchema(graph: Graph, selected: string | null): ParamSchema {
     const tool = toolOf(graph)
