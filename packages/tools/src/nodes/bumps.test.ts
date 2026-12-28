@@ -13,8 +13,6 @@ const bumps = (seed = 0.37) => bumpsNode.lineArt({ seed }, ctx, {}, undefined)
 const frequency = (field: Field, value: number) =>
     frequencyNode.lineArt({ frequency: value }, ctx, { field }, undefined)
 
-const sheet = { w: 180, h: 267 }
-
 /** Places given in mm on a flat sheet. */
 function flatPlaces(places: [number, number][], frame: Size): Places {
     return {
@@ -35,8 +33,9 @@ function roundPlaces(places: [number, number, number][]): Places {
         y: ball.y.map((v) => (v + 1) / 2),
         z: ball.z.map((v) => v / 2),
         rows: 60,
-        ...sheetSize(sheet),
-        frame: sheet,
+        sizeX: 1,
+        sizeY: 1,
+        frame: { w: 180, h: 180 },
         ball,
     }
 }
@@ -98,23 +97,30 @@ it.each([
     expect(x[49] - x[0]).toBeCloseTo((2 * 98) / Math.min(frame.w, frame.h), 12)
 })
 
-it('shift moves bumps by a part of the sheet', () => {
-    const frame = { w: 1189, h: 100 }
-    const places = Array.from({ length: 50 }, (_, i): [number, number] => [i * 20, i * 2])
-    const moved = places.map(([x, y]): [number, number] => [x + 0.1 * frame.w, y])
-    const shifted = shiftNode.lineArt({ x: 0.1, y: 0 }, ctx, { field: bumps() }, undefined)
+it.each([
+    { frame: { w: 1189, h: 100 }, x: 0.1, y: 0 },
+    { frame: { w: 100, h: 1189 }, x: 0, y: 0.1 },
+])('shift moves bumps by a part of the sheet: $x, $y on $frame.w × $frame.h', ({ frame, x, y }) => {
+    const places = Array.from({ length: 50 }, (_, i): [number, number] => [(i * frame.w) / 60, (i * frame.h) / 60])
+    const moved = places.map(([px, py]): [number, number] => [px + x * frame.w, py + y * frame.h])
+    const shifted = shiftNode.lineArt({ x, y }, ctx, { field: bumps() }, undefined)
     const want = read(bumps(), flatPlaces(places, frame))
     read(shifted, flatPlaces(moved, frame)).forEach((v, i) => expect(v).toBeCloseTo(want[i], 9))
 })
 
-it('Review Focus 4: the depth stays after Warp and Bend', () => {
+it('Review Focus 4: Warp and Bend read new places and keep the depth', () => {
     const noise = noiseNode.lineArt({ seed: 0.3, time: 0 }, ctx, {}, undefined)
     const sides = (z: number) => roundPlaces(onBall(100).map(([x, y]) => [x * 0.8, y * 0.8, z]))
-    for (const field of [
-        warpNode.lineArt({ warp: 0.5 }, ctx, { field: noise }, undefined),
-        bendNode.lineArt({ warp: 0.5, warpScale: 0.6 }, ctx, { field: bumps() }, undefined),
-    ]) {
-        expect(equalCount(read(field, sides(0.5)), read(field, sides(-0.5)))).toBeLessThan(5)
+    for (const field of [noise, bumps()]) {
+        for (const moved of [
+            warpNode.lineArt({ warp: 0.5 }, ctx, { field }, undefined),
+            bendNode.lineArt({ warp: 0.5, warpScale: 0.6 }, ctx, { field }, undefined),
+        ]) {
+            const front = read(moved, sides(0.5))
+            expect(equalCount(front, read(moved, sides(-0.5)))).toBeLessThan(5)
+            // the places in the ball are not passed on: Bumps would read those and not see the new ones
+            expect(equalCount(front, read(field, sides(0.5)))).toBeLessThan(5)
+        }
     }
 })
 

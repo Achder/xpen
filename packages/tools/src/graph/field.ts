@@ -33,7 +33,10 @@ export interface Places {
     /** x and y in mm, from a source that has them exactly; absent: `x * frame.w`, `y * frame.h`. */
     mmX?: Float64Array
     mmY?: Float64Array
-    /** The places on or in a ball, from -1 to 1, from a round source; absent: see `ballPlaces`. */
+    /**
+     * The places on or in a ball, from -1 to 1, from a round source; absent: see `ballPlaces`. A source that gives it has
+     * `sizeX` and `sizeY` 1: Bumps moves by `2 * shift * size` in the ball, which is 2 wide.
+     */
     ball?: { x: Float64Array; y: Float64Array; z: Float64Array }
 }
 /** How far a cloth slides sideways at each place, in mm: all 0 when `sample` gets it. */
