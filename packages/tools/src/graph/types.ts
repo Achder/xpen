@@ -124,7 +124,7 @@ export interface NodeType<
     fixedInCopies?: boolean
     /**
      * The heavy step (see `Tool.prepare`). `inputs`: the line art of the inputs, for the frame of this node; the nodes
-     * upstream get the frame only (no placement) and the data prepared before. Every param of a node upstream that is
+     * upstream get the frame and the point scale only (no placement) and the data prepared before. Every param of a node upstream that is
      * not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream of a heavy node must
      * not depend on `penMode`.
      * `keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
@@ -153,9 +153,15 @@ export interface NodeType<
     inputFrameDeps?: readonly (keyof S & string)[]
     /** How this node scales and turns the art of its inputs: an input that draws in sheet units compensates it. */
     inputPlacement?: (p: ParamValues<S>) => Placement
+    /** How much this node scales the points of its inputs. Unlike a placement, `prepare` gets it: a draft reads it. */
+    inputPointScale?: (p: ParamValues<S>) => number
+    /** The params `inputPointScale` reads. */
+    inputPointScaleDeps?: readonly (keyof S & string)[]
     clipRect?: (p: ParamValues<S>, frame: Size) => Rect | null
     canvas?: (p: ParamValues<S>, frame: Size, data: D | undefined) => CanvasGesture[]
-    /** Changes the gestures of the nodes upstream (their centers), in this node's frame. */
+    /** The gestures of this node come after the ones of the nodes upstream; absent: before them. */
+    canvasAfter?: true
+    /** Changes the gestures of the nodes upstream (their centers and steps), in this node's frame. */
     mapGestures?: (p: ParamValues<S>, frame: Size, gestures: CanvasGesture[]) => CanvasGesture[]
     messages?: (p: ParamValues<S>, data: D) => ToolMessage[]
     dynamicOptions?: (data: D) => NodeOptions

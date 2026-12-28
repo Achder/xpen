@@ -4,6 +4,7 @@ import type { Tool } from '../define'
 import { isDraft } from '../draft'
 import { defaultParams } from '../params'
 import { compileGraph } from './compile'
+import type { Points } from './field'
 import { getNodeType } from './nodes'
 import { defineNode, type CompiledTool, type Graph, type NodeLookup, type NodeType } from './types'
 
@@ -204,8 +205,16 @@ export const flatField = defineNode({
     inputs: [],
     output: 'field',
     params: { level: num('Level', 1) },
-    lineArt: (p) => ({ cost: 1, sample: (at, _ctx, out) => void out.fill(p.level, 0, at.x.length) }),
+    lineArt: (p) => ({ cost: () => 1, sample: (at, _ctx, out) => void out.fill(p.level, 0, at.x.length) }),
 })
+
+/** x and y of every point, row by row. */
+export function allPoints(points: Points): Float64Array {
+    const width = 2 * points.columns
+    const out = new Float64Array(points.rows * width)
+    for (let y = 0; y < points.rows; y++) points.readRow(y, out.subarray(y * width, (y + 1) * width))
+    return out
+}
 
 /** One row of `columns` points, 10 apart, at y = `top`. */
 export const rowPoints = defineNode({
@@ -217,11 +226,10 @@ export const rowPoints = defineNode({
     params: { columns: num('Columns', 2), top: num('Top', 5) },
     lineArt: (p) => {
         const x = Float64Array.from({ length: p.columns }, (_, i) => i / p.columns)
-        const xy = Float64Array.from({ length: 2 * p.columns }, (_, i) => (i % 2 === 0 ? 5 * i : p.top))
         return {
             rows: 1,
             columns: p.columns,
-            xy,
+            readRow: (_y, out) => out.forEach((_, i) => (out[i] = i % 2 === 0 ? 5 * i : p.top)),
             home: { x, y: new Float64Array(x.length), z: new Float64Array(x.length) },
         }
     },
@@ -235,10 +243,14 @@ export const pointsLines = defineNode({
     inputs: [pointsIn],
     output: 'shapes',
     params: {},
-    lineArt: (_p, _c, inputs) => ({ count: 1, lines: [{ part: 0, points: [...inputs.points.xy] }], hides: false }),
+    lineArt: (_p, _c, inputs) => ({
+        count: 1,
+        lines: [{ part: 0, points: [...allPoints(inputs.points)] }],
+        hides: false,
+    }),
     paints: (_p, _c, inputs) => ({
         strokeUnit: 1,
-        shapes: [{ t: 0, paint: (target) => target.path([inputs.points.xy], false, {}) }],
+        shapes: [{ t: 0, paint: (target) => target.path([allPoints(inputs.points)], false, {}) }],
     }),
 })
 
@@ -253,7 +265,7 @@ export const lift = defineNode({
     lineArt: (_p, _c, { points, height }) => {
         const by = new Float64Array(points.rows * points.columns)
         height.sample(points.home, { scale: 1, shift: 0, variant: 0, tolerance: 0 }, by)
-        const moved = Array.from(points.xy, (v, i) => (i % 2 === 0 ? v : v + by[(i - 1) / 2]))
+        const moved = Array.from(allPoints(points), (v, i) => (i % 2 === 0 ? v : v + by[(i - 1) / 2]))
         return { count: 1, lines: [{ part: 0, points: moved }], hides: false }
     },
 })

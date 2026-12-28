@@ -1,4 +1,5 @@
 import { defineNode } from '../graph/types'
+import { MAX_COST, type Field } from '../graph/field'
 import { usefulOctaves } from '../grid/field'
 import { gridSheet } from '../grid/grid'
 import { simplex3 } from '../noise'
@@ -14,7 +15,7 @@ export const noiseNode = defineNode({
     output: 'field',
     params: { seed: gridSheet.seed, time: gridSheet.time },
     lineArt: ({ seed, time }) => ({
-        cost: 1,
+        cost: () => 1,
         sample(at, ctx, out) {
             const { x, y, z } = at
             const scale = ctx.scale
@@ -28,6 +29,30 @@ export const noiseNode = defineNode({
     }),
 })
 
+/**
+ * The cost of the octaves that count at a tolerance. Bounded for a chain of these nodes: it stops above `MAX_COST` and
+ * at the first octave with no pattern left (the later ones have none either), and `sample` asks again for free.
+ */
+function octavesCost(octaves: number, gain: number, input: Field): Field['cost'] {
+    const known = new Map<number, number>()
+    return (tolerance) => {
+        const done = known.get(tolerance)
+        if (done !== undefined) return done
+        const count = usefulOctaves({ octaves, gain }, tolerance)
+        let sum = 0
+        let amp = 0.5
+        for (let o = 0; o < count && sum <= MAX_COST; o++) {
+            const cost = input.cost(tolerance / amp)
+            if (cost === 0) break
+            sum += cost
+            amp *= gain
+        }
+        const cost = sum <= MAX_COST ? sum : Infinity
+        known.set(tolerance, cost)
+        return cost
+    }
+}
+
 /** Adds finer copies of the input on top of each other (fbm). */
 export const octavesNode = defineNode({
     type: 'octaves',
@@ -37,7 +62,7 @@ export const octavesNode = defineNode({
     output: 'field',
     params: { octaves: gridSheet.octaves, lacunarity: gridSheet.lacunarity, gain: gridSheet.gain },
     lineArt: ({ octaves, lacunarity, gain }, _ctx, { field: input }) => ({
-        cost: octaves * input.cost,
+        cost: octavesCost(octaves, gain, input),
         sample(at, ctx, out) {
             const n = at.x.length
             const count = usefulOctaves({ octaves, gain }, ctx.tolerance)
@@ -45,11 +70,13 @@ export const octavesNode = defineNode({
             const { variant, tolerance } = ctx
             let { scale, shift } = ctx
             let amp = 0.5
+            // An input of cost 0 has no pattern (left), so it is the same for each octave after this one. Sampled each
+            // time, a chain of these nodes would take 16 times longer per node, and the work limit would not stop it.
+            let flat = false
             out.fill(0, 0, n)
             for (let o = 0; o < count; o++) {
-                // An input of cost 0 has no pattern, so it is the same for each octave. Sampled each time, a chain of
-                // these nodes would take 16 times longer per node, and the work limit (cost 0) would not stop it.
-                if (o === 0 || input.cost > 0) {
+                if (!flat) {
+                    flat = input.cost(tolerance / amp) === 0
                     input.sample(at, { scale, shift, variant, tolerance: tolerance / amp }, one)
                 }
                 for (let i = 0; i < n; i++) out[i] += amp * one[i]

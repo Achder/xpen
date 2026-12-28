@@ -779,6 +779,12 @@ describe('compileGraph field and points', () => {
         expect(compile({ ...g, nodes: [...g.nodes, ...apart.nodes] }).color).toBeDefined()
     })
 
+    it('draws on the GPU by the flag of the node that starts the drawing, whatever its points come from', () => {
+        const flagged = { ...testTypes('points-lines')!, gpuPreview: true }
+        const s = structureOf(chainOf(['r', 'row-points'], ['l', 'points-lines'], ['k', 'ink']))
+        expect(compileGraph(s, (t) => (t === 'points-lines' ? flagged : testTypes(t))).gpuPreview).toBe(true)
+    })
+
     it('paints the shapes of a node without paints whose first input is a field', () => {
         const bend = defineNode({
             type: 'bend',
@@ -846,6 +852,16 @@ describe('keyOf', () => {
         const two = keys([...wires, ['g', 'm', 'b']])
         expect(two.a).not.toBe(keys([...wires, ['f', 'm', 'b']]).a)
         expect(keys([['m', 'q', 'a']])).toMatchObject({ b: '' })
+    })
+
+    it('refuses an input that the node does not have', () => {
+        const wrong = {
+            ...testTypes('keyed')!,
+            prepare: (_p: unknown, _c: unknown, _i: unknown, keyOf: any) => keyOf('c'),
+        }
+        const s = structureOf(graphOf(nodes, [['q', 'o', 'art']]))
+        const tool = compileGraph(s, (t) => (t === 'keyed' ? wrong : testTypes(t)))
+        expect(() => tool.prepare!(d(tool), { frame })).toThrow('q has no input c')
     })
 
     it('keyOf stays short when a node is wired into both inputs of the next, 30 times', () => {

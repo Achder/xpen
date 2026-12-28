@@ -13,9 +13,9 @@ const GROUPS = [
 
 const rank = (category: string) => GROUPS.findIndex((g) => g.category === category)
 
-/** The node types that can be added (all but the output node), in the order shown: by group, then by name. */
+/** The node types that can be added (of the groups shown, not the output node), in the order shown: by group, then name. */
 const addable = [...nodeTypes.values()]
-    .filter((t) => t.output !== null)
+    .filter((t) => t.output !== null && rank(t.category) >= 0)
     .map((t) => ({ type: t.type, name: t.name, category: t.category }))
     .sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name))
 

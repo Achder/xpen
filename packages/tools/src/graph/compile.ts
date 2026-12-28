@@ -187,6 +187,7 @@ export function compileGraph(
                 const after = ctx.placement ?? { scale: 1, rotation: 0 }
                 next.placement = { scale: own.scale * after.scale, rotation: own.rotation + after.rotation }
             }
+            if (t.inputPointScale) next.pointScale = t.inputPointScale(local(P, id)) * (ctx.pointScale ?? 1)
             inner.set(id, next)
         }
         return contexts
@@ -207,11 +208,14 @@ export function compileGraph(
     }
     const upstream = new Map(heavy.map((id) => [id, upstreamOf(id)]))
 
-    /** The params of the nodes that change the frame on the way of a node to the output (through `parent`). */
-    const frameDeps = (id: string) => {
+    /**
+     * The params of the nodes that change the frame (or the point scale) on the way of a node to the output (through
+     * `parent`).
+     */
+    const depsAfter = (id: string, field: 'inputFrameDeps' | 'inputPointScaleDeps') => {
         const deps: (string | undefined)[] = []
         for (let at = parent.get(id); at !== undefined; at = parent.get(at)) {
-            deps.push(...(node(at).inputFrameDeps ?? []).map((k: string) => depKey(at!, k)))
+            deps.push(...(node(at)[field] ?? []).map((k: string) => depKey(at!, k)))
         }
         return deps
     }
@@ -220,11 +224,12 @@ export function compileGraph(
     for (const id of heavy) {
         const t = node(id)
         const deps = (t.prepareDeps ?? []).map((k: string) => depKey(id, k))
-        if (t.prepareUsesFrame) deps.push(...frameDeps(id))
+        if (t.prepareUsesFrame) deps.push(...depsAfter(id, 'inputFrameDeps'))
+        deps.push(...depsAfter(id, 'inputPointScaleDeps'))
         // `prepare` reads the line art of its inputs: every param upstream that line art may read, and the frame of
         // each node upstream, which the node that reached it first decides (that can be on another branch).
         for (const up of upstream.get(id)!) {
-            deps.push(...frameDeps(up))
+            deps.push(...depsAfter(up, 'inputFrameDeps'), ...depsAfter(up, 'inputPointScaleDeps'))
             for (const [key, flat] of flatKeys.get(up)!) if (node(up).params[key].only !== 'color') deps.push(flat)
         }
         for (const k of deps) if (k !== undefined) prepareDeps.add(k)
@@ -304,7 +309,9 @@ export function compileGraph(
      * position in this list of the node wired to each of their inputs.
      */
     function keyOf(P: Values, id: string, input: string): string {
-        const from = inputsOf.get(id)!.find((i) => i.key === input)?.from
+        const wired = inputsOf.get(id)!.find((i) => i.key === input)
+        if (!wired) throw new Error(`${id} has no input ${input}`)
+        const { from } = wired
         if (from === undefined) return ''
         const ids = [from, ...upstreamOf(from)]
         const index = new Map(ids.map((at, i) => [at, i]))
@@ -318,9 +325,9 @@ export function compileGraph(
     }
 
     function prepare(P: Values, ctx: { frame: Size }): Data | Promise<Data> {
-        // The heavy step gets the frame only, also for the line art of its inputs: a placement is not in `prepareDeps`.
+        // The heavy step gets no placement, also for the line art of its inputs: a placement is not in `prepareDeps`.
         const contexts: Contexts = new Map()
-        for (const [id, c] of contextsOf(P, ctx.frame)) contexts.set(id, { frame: c.frame })
+        for (const [id, { placement: _, ...c }] of contextsOf(P, ctx.frame)) contexts.set(id, c)
         const done = new Map<string, unknown>()
         const pending = new Map<string, Promise<void>>()
         const byNode = () => Object.fromEntries(heavy.map((id) => [id, done.get(id)]))
@@ -361,7 +368,8 @@ export function compileGraph(
             const f = contexts.get(id)!.frame
             const own = t.canvas ? ownGestures(id, t.canvas(local(P, id), f, dataOf(data, id))) : []
             const upstream = children.get(id)!.flatMap(gestures)
-            return [...own, ...(t.mapGestures ? t.mapGestures(local(P, id), f, upstream) : upstream)]
+            const mapped = t.mapGestures ? t.mapGestures(local(P, id), f, upstream) : upstream
+            return t.canvasAfter ? [...mapped, ...own] : [...own, ...mapped]
         }
         return gestures(outId)
     }

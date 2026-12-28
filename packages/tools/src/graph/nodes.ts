@@ -15,6 +15,7 @@ import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
 import { frequencyNode, noiseNode, octavesNode } from '../nodes/patterns'
 import { plainBackgroundNode } from '../nodes/plain-background'
+import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } from '../nodes/points'
 import { rampColoursNode } from '../nodes/ramp-colours'
 import { spreadPensNode } from '../nodes/spread-pens'
 import { positionNode } from '../placement'
@@ -62,6 +63,10 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         noiseNode,
         octavesNode,
         frequencyNode,
+        gridPointsNode,
+        displacePointsNode,
+        scalePointsNode,
+        gridLinesNode,
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,

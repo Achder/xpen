@@ -256,6 +256,8 @@ export interface ToolContext {
     frame: Size
     /** How the nodes after this one scale (a factor) and turn (degrees) the art; absent when none does. */
     placement?: Placement
+    /** How the nodes after this one scale the points (a factor); absent when none does. */
+    pointScale?: number
 }
 
 export interface Placement {
