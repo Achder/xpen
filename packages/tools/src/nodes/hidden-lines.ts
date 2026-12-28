@@ -1,6 +1,6 @@
 import { occludeGeometry, packParts, unpackPieces, type PackedParts } from '../occlude'
 import { defineNode } from '../graph/types'
-import { linesByShape } from './shape-lines'
+import { closedBelow, linesByShape } from './shape-lines'
 
 /**
  * The visible lines of the shapes (all of them while the shapes do not hide each other), the pen of each holding its
@@ -25,7 +25,7 @@ export const hiddenLinesNode = defineNode({
     prepareUsesFrame: true,
 
     prepare(_p, ctx, inputs): Data {
-        const v = inputs.shapes
+        let v = inputs.shapes
         // the source reads its own prepared lines again at no cost: no second copy here
         if (!v.hides && v.prepared) return null
         // the lines as they are: the line art then never runs the source again
@@ -33,6 +33,7 @@ export const hiddenLinesNode = defineNode({
             const lines = packParts(v.lines.map((l) => ({ pen: l.part, points: l.points })))
             return { lines, count: v.count, cut: v.cut === true }
         }
+        if (v.below) v = closedBelow(v, ctx.frame)
         // the pen holds the part until Spread Pens picks the pens; no outline: the shape hides with its lines
         if (v.shapeCount === undefined) {
             const shapes = linesByShape(v).map((ls, i) => ({ lines: ls, fill: v.fills?.[i], pen: i }))

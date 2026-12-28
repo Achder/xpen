@@ -178,6 +178,43 @@ describe('fill below', () => {
     })
 })
 
+describe('row sources straight into Hidden Lines', () => {
+    const small = { rows: 12, detail: 40 }
+    const art = (types: string[], over: Record<string, ParamValue> = {}) => {
+        const tool = chain(...types, 'ramp-colours')
+        const p = params(tool, { ...small, ...over })
+        return tool.lineArt(p, ctx, tool.prepare!(p, ctx))
+    }
+    const sources: [string, string[], Record<string, ParamValue>][] = [
+        ['Wave Lines', ['row-noise', 'wave-lines'], { amplitude: 3 }],
+        ['Lifted Rows', ['hills', 'lifted-rows'], {}],
+        ['Lifted Rows with Flat Lines off', ['hills', 'lifted-rows'], { flat: false }],
+    ]
+    it.each(sources)('%s hide the area below each row, as with Fill Below', (_, source, over) => {
+        const want = art([...source, 'fill-below', 'hidden-lines'], over)
+        expect(want).not.toEqual(art([...source, 'fill-below'], over))
+        expect(art([...source, 'hidden-lines'], over)).toEqual(want)
+        // nodes between that pass or spread the shapes
+        expect(art([...source, 'spread-pens', 'connect-rows', 'hidden-lines'], over)).toEqual(want)
+        expect(art([...source, 'hatch', 'join-edges', 'join-lines', 'hidden-lines'], over)).toEqual(want)
+    })
+
+    it('Fill Below closes the rows and takes the flag off; Hidden Lines gives none', () => {
+        const v = shapes({
+            count: 2,
+            hides: true,
+            below: true,
+            lines: ROWS.map((points, part) => ({ part, points })),
+        })
+        const closed = fillBelowNode.lineArt({} as never, ctx, { shapes: v }, undefined as never)
+        expect(closed.fills).toEqual(ROWS.map((row) => [row, edgesBelow(row, frame)]))
+        expect(closed).not.toHaveProperty('below')
+        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: v }, noRun)
+        expect(data).toEqual(hiddenLinesNode.prepare!({}, ctx, { shapes: closed }, noRun))
+        expect(hiddenLinesNode.lineArt({}, ctx, { shapes: v }, data as never)).not.toHaveProperty('below')
+    })
+})
+
 describe('connect rows', () => {
     const four = (over: Partial<ShapeLines> = {}) =>
         shapes({

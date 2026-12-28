@@ -213,6 +213,13 @@ describe('hatch node', () => {
         })
     })
 
+    it('keeps the flag of shapes that hide the area below them', () => {
+        const lines = [A, OPEN].map((points, part) => ({ part, points }))
+        const out = run({ count: 2, lines, hides: true, below: true })
+        expect(out.lines.length).toBeGreaterThan(2)
+        expect(out.below).toBe(true)
+    })
+
     it('throws in prepare when the hatch is too large', () => {
         const big = square(0, 0, 1e12)
         const v: ShapeLines = { count: 1, lines: [{ part: 0, points: big }], hides: false }

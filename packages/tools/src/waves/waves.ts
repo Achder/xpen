@@ -640,6 +640,7 @@ export const waveLinesNode = defineNode({
                 return (lines ??= unpackLines(data.rows).map(({ points }, part) => ({ part, points })))
             },
             hides: p.fill,
+            below: p.fill,
             prepared: true,
         }
     },

@@ -1,4 +1,6 @@
+import type { Size } from '@xpen/vector/types'
 import type { ShapeLines } from '../graph/types'
+import { edgesBelow } from '../rows'
 
 /**
  * The points of the lines of each shape that hides, in list order: the shape of a line is `shape ?? part`, the number
@@ -17,4 +19,14 @@ export function linesByShape(v: ShapeLines, parts?: number[][]): number[][][] {
         }
     }
     return lines
+}
+
+/** The shapes, each hiding the area below it, down past the frame, instead of the area inside its lines. */
+export function closedBelow({ below: _, ...v }: ShapeLines, frame: Size): ShapeLines {
+    // each top, then the edges that close it below: Hidden Lines takes them as one outline
+    const fills = linesByShape(v).map((ls, s) => {
+        const tops = v.fills?.[s] ?? ls
+        return [...tops, ...tops.map((t) => edgesBelow(t, frame))]
+    })
+    return { ...v, fills }
 }

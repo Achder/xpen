@@ -135,6 +135,7 @@ export const hatchNode = defineNode({
                 return (lines ??= build())
             },
             hides: v.hides,
+            below: v.below,
             // a shape that hides with its lines still hides with those alone, not with its hatch
             get fills() {
                 return v.fills ?? (v.hides ? (fills ??= linesByShape(v)) : undefined)

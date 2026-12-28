@@ -336,6 +336,7 @@ export const liftedRowsNode = defineNode({
                 })))
             },
             hides: p.fill,
+            below: p.fill,
             fills,
             prepared: true,
         }

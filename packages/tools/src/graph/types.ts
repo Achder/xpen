@@ -52,6 +52,11 @@ export interface ShapeLines {
      * false they are only the areas of the shape, which Hatch fills.
      */
     fills?: number[][][]
+    /**
+     * True when each shape hides the area below it, down past the frame: its lines (or `fills`) are open rows. Hidden
+     * Lines and Fill Below close them. Only read with `hides` true.
+     */
+    below?: boolean
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean
     /**
