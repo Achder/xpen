@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { addNode, canConnect, connect, moveNodes, removeNodes, removeWires, setExposed } from './edit'
+import { addNode, canConnect, connect, moveNodes, removeNodes, removeWires, setExposed, showSocket } from './edit'
 import { MAX_NODES, structureKey, structureOf } from './graph'
+import { getNodeType } from './nodes'
 import { graphOf, testTypes } from './test-nodes'
 import type { Graph } from './types'
 
@@ -158,5 +159,44 @@ describe('setExposed', () => {
         const g = { ...G(), exposed: ['a.n'] }
         expect(setExposed(g, ['a.n'], true, testTypes)).toBe(g)
         expect(setExposed(g, ['i.inset'], false, testTypes)).toBe(g)
+    })
+})
+
+describe('showSocket', () => {
+    const socketsOf = (g: Graph, id: string) => g.nodes.find((n) => n.id === id)!.sockets
+
+    it('shows and hides the socket of a number param', () => {
+        const one = pure((g) => showSocket(g, 'a', 'seed', true, testTypes))
+        expect(socketsOf(one, 'a')).toEqual(['seed'])
+        const two = pure((g) => showSocket(g, 'a', 'n', true, testTypes), one)
+        expect(socketsOf(showSocket(two, 'a', 'seed', false, testTypes), 'a')).toEqual(['n'])
+        expect(pure((g) => showSocket(g, 'a', 'seed', false, testTypes), one)).toStrictEqual(G())
+    })
+
+    it('showing a socket does not change the structure key', () => {
+        const shown = showSocket(G(), 'a', 'seed', true, testTypes)
+        expect(structureKey(structureOf(shown))).toBe(structureKey(structureOf(G())))
+    })
+
+    it('gives the same graph for another param, an input, an unknown node or no change', () => {
+        const g = showSocket(G(), 'a', 'n', true, testTypes)
+        for (const key of ['tone', 'multiOnly', 'constructor', '__proto__', 'nope', 'n'])
+            expect(showSocket(g, 'a', key, true, testTypes)).toBe(g)
+        expect(showSocket(g, 'i', 'art', true, testTypes)).toBe(g)
+        expect(showSocket(g, 'zz', 'n', true, testTypes)).toBe(g)
+        expect(showSocket(g, 'a', 'seed', false, testTypes)).toBe(g)
+    })
+
+    it('a new node has the sockets of its type; the socket of a number wire stays when the wire goes', () => {
+        const at = { x: 0, y: 0 }
+        const g = addNode(addNode(addNode(G(), 'math', at), 'noise', at), 'number', at)
+        expect(socketsOf(g, 'n1')).toEqual(['a', 'b'])
+        expect(g.nodes[4]).not.toHaveProperty('sockets')
+        const wire = { from: 'n3', to: 'n2', input: 'seed' }
+        const types = (t: string) => testTypes(t) ?? getNodeType(t)
+        const wired = pure((x) => connect(x, wire, types), g)
+        expect(socketsOf(wired, 'n2')).toEqual(['seed'])
+        expect(socketsOf(removeWires(wired, [wire]), 'n2')).toEqual(['seed'])
+        expect(socketsOf(connect(removeWires(g, g.wires), G().wires[0], types), 'i')).toBeUndefined()
     })
 })

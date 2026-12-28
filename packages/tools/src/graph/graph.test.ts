@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { checkStructure, sanitizeGraph, structureKey, structureOf, withoutFiles } from './graph'
 import { graphOf, testTypes } from './test-nodes'
 import { getNodeType } from './nodes'
+import { defaultParams } from '../params'
 import { getTemplate } from '../templates'
 import { defineNode, type Graph, type NodeLookup } from './types'
 
@@ -339,5 +340,59 @@ describe('sanitizeGraph new params', () => {
         const pens = paramsOf(sanitizeGraph(raw, getNodeType, template), 'core-pens').pens
         expect(pens).toEqual([3, 1])
         expect(pens).not.toBe(paramsOf(template, 'core-pens').pens)
+    })
+})
+
+describe('sanitizeGraph with number sockets', () => {
+    const lookup: NodeLookup = (t) => testTypes(t) ?? getNodeType(t)
+    const load = (g: unknown) => sanitizeGraph(JSON.parse(JSON.stringify(g)), lookup)!
+
+    it('keeps valid sockets of a stored graph and drops the rest', () => {
+        const sockets = (stored: unknown) => {
+            const g = G() as unknown as { nodes: Record<string, unknown>[] }
+            g.nodes[0].sockets = stored
+            return load(g).nodes[0]
+        }
+        const bad = ['__proto__', 'constructor', 'tone', 'multiOnly', 'nope', 4, null, ['n']]
+        expect(sockets([...bad, 'seed', 'n', 'seed']).sockets).toEqual(['seed', 'n'])
+        expect(sockets(['n', ...Array(10_000).fill('n')]).sockets).toEqual(['n'])
+        for (const none of [bad, [], 'n', { 0: 'n', length: 1 }, null, Array(10_000).fill('x')])
+            expect(sockets(none)).not.toHaveProperty('sockets')
+        const inherited = Object.assign(Object.create({ sockets: ['n'] }), G().nodes[0])
+        const g = { ...G(), nodes: [inherited, ...G().nodes.slice(1)] }
+        expect(sanitizeGraph(g, lookup)!.nodes[0]).not.toHaveProperty('sockets')
+    })
+
+    it('drops the number wire that closes a cycle over several nodes, not the ones after it', () => {
+        const g = withNodes([node('m', 'math'), node('m2', 'math'), node('m3', 'math')])
+        const wire = (from: string, to: string, input: string) => ({ from, to, input })
+        const good = [wire('m', 'm2', 'a'), wire('m2', 'm3', 'a')]
+        g.wires = [...good, wire('m3', 'm', 'a'), wire('m', 'm3', 'b'), wire('m3', 'a', 'n')]
+        expect(load(g).wires).toEqual([...good, ...g.wires.slice(3)])
+    })
+
+    it('number wires and sockets survive sanitizeGraph', () => {
+        // more number wires than declared inputs: 3 on `a`, 2 on `m`, against one input on each of `i` and `o`
+        const g = withNodes([node('m', 'math'), node('v', 'number')])
+        for (const n of g.nodes) n.params = defaultParams(lookup(n.type)!.params)
+        g.nodes[0].sockets = ['seed', 'n']
+        g.nodes[3].sockets = ['a', 'b']
+        for (const [from, to, input] of [
+            ['v', 'm', 'a'],
+            ['v', 'm', 'b'],
+            ['m', 'a', 'n'],
+            ['v', 'a', 'seed'],
+            ['v', 'a', 'alpha'],
+        ])
+            g.wires.push({ from, to, input })
+        expect(load(g)).toStrictEqual(g)
+
+        const template = getTemplate('grid')!.graph
+        const base = structuredClone(template)
+        const target = base.nodes.find((n) => n.type === 'noise')!
+        target.sockets = ['seed', 'time']
+        base.nodes.push({ ...node('v', 'number'), params: defaultParams(getNodeType('number')!.params) })
+        base.wires.push({ from: 'v', to: target.id, input: 'time' })
+        expect(sanitizeGraph(structuredClone(base), getNodeType, template)).toStrictEqual(base)
     })
 })

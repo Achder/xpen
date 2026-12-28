@@ -210,6 +210,8 @@ export interface GraphNode {
     label?: string
     /** The group that the node is in; absent: the top level. */
     group?: string
+    /** The `number` and `seed` params whose sockets show without a wire too; absent: none. */
+    sockets?: string[]
     params: Record<string, ParamValue>
 }
 /** The output of `from` goes to the socket `input` of `to`: an input key, or a param key for a number. */

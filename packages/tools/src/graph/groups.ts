@@ -1,7 +1,7 @@
-import { MAX_NAME, MAX_NODES, nodeName } from './graph'
+import { MAX_NAME, MAX_NODES, nodeName, shownInputs } from './graph'
 import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
 import { getNodeType } from './nodes'
-import type { Graph, GraphGroup, GraphNode, NodeInput, NodeLookup, SocketType, Wire } from './types'
+import type { Graph, GraphGroup, GraphNode, NodeLookup, SocketType, Wire } from './types'
 
 // A group is data beside the flat node list: it changes what the editor shows, never the compiled tool.
 
@@ -224,7 +224,8 @@ export function renameGroup(graph: Graph, id: string, name: string): Graph {
 /**
  * The graph with a socket (`input`, or the output when absent) stored on the border of `group` or taken away. The node
  * is in `group` itself, or the socket already shows on the border of the group in `group` that the node is in. The
- * graph itself for any other socket, and for hiding a socket whose wire crosses the border.
+ * graph itself for any other socket (also of a param whose socket does not show), and for hiding a socket whose wire
+ * crosses the border.
  */
 export function showOnGroup(
     graph: Graph,
@@ -236,7 +237,12 @@ export function showOnGroup(
     const { node: id, input } = socket
     const node = graph.nodes.find((n) => n.id === id)
     const type = node && types(node.type)
-    const real = input === undefined ? !!type && type.output !== null : type?.inputs.some((i) => i.key === input)
+    const real =
+        input === undefined
+            ? !!type && type.output !== null
+            : shownInputs(graph, types)
+                  .get(id)
+                  ?.some((i) => i.key === input)
     const groupsOf = groupsOfNodes(graph)
     const path = groupsOf.get(id) ?? []
     const level = path.indexOf(group)
@@ -390,8 +396,9 @@ export function levelOf(
     }
 
     const typeOf = (id: string) => types(nodeOf.get(id)!.type)
+    const shown = shownInputs(graph, types)
     const inputsOf = (id: string) =>
-        (typeOf(id)?.inputs ?? []).map(({ key, label, type }: NodeInput) => ({
+        shown.get(id)!.map(({ key, label, type }) => ({
             handle: key,
             label,
             type,

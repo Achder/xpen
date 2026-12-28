@@ -1,8 +1,8 @@
 import { defaultParams } from '../params'
-import { checkStructure, MAX_NODES, structureOf } from './graph'
+import { checkStructure, MAX_NODES, socketType, structureOf } from './graph'
 import { freeId, groupsIn, idsOf, withBorders, withGroups } from './groups'
 import { getNodeType } from './nodes'
-import type { Graph, NodeLookup, Wire } from './types'
+import type { Graph, GraphNode, NodeLookup, Wire } from './types'
 
 const sameWire = (a: Wire, b: Wire) => a.from === b.from && a.to === b.to && a.input === b.input
 const sameSocket = (a: Wire, b: Wire) => a.to === b.to && a.input === b.input
@@ -24,7 +24,9 @@ export function addNode(
     const inGroup = typeof group === 'string'
     if (inGroup && !graph.groups?.some((g) => g.id === group)) return graph
     const id = freeId(idsOf(graph), 'n')
-    const node = { id, type, x: at.x, y: at.y, ...(inGroup && { group }), params: defaultParams(nodeType.params) }
+    const node: GraphNode = { id, type, x: at.x, y: at.y, params: defaultParams(nodeType.params) }
+    if (inGroup) node.group = group
+    if (nodeType.sockets?.length) node.sockets = [...nodeType.sockets]
     return { ...graph, nodes: [...graph.nodes, node] }
 }
 
@@ -84,18 +86,47 @@ export function canConnect(graph: Graph, wire: Wire, types: NodeLookup = getNode
 
 /**
  * The graph with `wire`; it replaces the wire into the same socket, and each group border that it crosses keeps its
- * socket. The graph itself when it cannot be added.
+ * socket. The socket of a number stays shown when the wire goes. The graph itself when it cannot be added.
  */
 export function connect(graph: Graph, wire: Wire, types: NodeLookup = getNodeType): Graph {
     if (graph.wires.some((w) => sameWire(w, wire)) || !canConnect(graph, wire, types)) return graph
     const added = { from: wire.from, to: wire.to, input: wire.input }
-    return withBorders({ ...graph, wires: rewired(graph, added) }, [added])
+    const next = withBorders({ ...graph, wires: rewired(graph, added) }, [added])
+    return showSocket(next, added.to, added.input, true, types)
 }
 
 /** The graph without the wires equal to `wires`. */
 export function removeWires(graph: Graph, wires: readonly Wire[]): Graph {
     const rest = graph.wires.filter((w) => !wires.some((x) => sameWire(w, x)))
     return rest.length === graph.wires.length ? graph : { ...graph, wires: rest }
+}
+
+/**
+ * The graph with the socket of a number param shown or hidden; the same graph for another param, or when a wired socket
+ * would be hidden. A hidden socket leaves the borders of all groups.
+ */
+export function showSocket(
+    graph: Graph,
+    node: string,
+    key: string,
+    on: boolean,
+    types: NodeLookup = getNodeType
+): Graph {
+    const target = graph.nodes.find((n) => n.id === node)
+    const type = target && types(target.type)
+    if (!type || socketType(type, key) !== 'number') return graph
+    const sockets = target.sockets ?? []
+    if (sockets.includes(key) === on) return graph
+    if (!on && graph.wires.some((w) => w.to === node && w.input === key)) return graph
+    const changed = { ...target, sockets: on ? [...sockets, key] : sockets.filter((k) => k !== key) }
+    if (changed.sockets.length === 0) delete (changed as GraphNode).sockets
+    const next = { ...graph, nodes: graph.nodes.map((n) => (n === target ? changed : n)) }
+    if (on || !graph.groups) return next
+    const isIt = (s: { node: string; input: string }) => s.node === node && s.input === key
+    const groups = graph.groups.map((g) =>
+        g.inputs.some(isIt) ? { ...g, inputs: g.inputs.filter((s) => !isIt(s)) } : g
+    )
+    return { ...next, groups }
 }
 
 /** The graph with `keys` (`<nodeId>.<paramKey>`) pinned or unpinned; unknown keys are ignored when pinning. */

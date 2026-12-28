@@ -5,6 +5,8 @@ export const MAX_NODES = 200
 export const MAX_WIRES = 2000
 /** Raw exposed entries read from storage; later ones are ignored. */
 export const MAX_EXPOSED = 2000
+/** Raw shown sockets read of one stored node; later ones are ignored. */
+export const MAX_SOCKETS = 200
 /** Groups in a graph; later ones of a stored graph are ignored. */
 export const MAX_GROUPS = 100
 /** Groups in groups: the outermost one counts too. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamValue } from '../define'
 import { defaultParams } from '../params'
-import { addNode, connect, moveNodes, removeNodes, removeWires } from './edit'
+import { addNode, connect, moveNodes, removeNodes, removeWires, showSocket } from './edit'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import { duplicateItems, groupItems, groupPath, levelOf, nodesIn, renameGroup, showOnGroup, ungroup } from './groups'
 import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
@@ -662,5 +662,95 @@ describe('Review Focus 4: repairs hostile group data and keeps the nodes', () =>
             { inputs: [], outputs: [] },
         ])
         expect(Object.keys(g.groups![0].inputs[0])).toEqual(['node', 'input'])
+    })
+})
+
+describe('number sockets', () => {
+    /** The grid with the atoms in g1 and a Number (n1) outside, wired into the time of `noise`. */
+    const TIME = { from: 'n1', to: 'noise', input: 'time' }
+    const timed = () => connect(addNode(grouped(), 'number', { x: -300, y: 0 }), TIME)
+    const time = {
+        label: getNodeType('noise')!.params.time.label,
+        type: 'number',
+        wire: { to: 'noise', input: 'time' },
+    }
+
+    it('Review Focus 4: a number wire across a border', () => {
+        const g = timed()
+        expect(groupOf(g, 'g1').inputs).toContainEqual({ node: 'noise', input: 'time' })
+        const handle = 'noise.time'
+        expect(itemOf(g, null, 'g1').inputs).toContainEqual({ ...time, handle, label: `Noise · ${time.label}` })
+        expect(levelOf(g, null).wires).toContainEqual({
+            wire: TIME,
+            source: 'n1',
+            sourceHandle: 'out',
+            target: 'g1',
+            targetHandle: handle,
+        })
+        expect(itemOf(g, 'g1', 'noise').inputs).toEqual([{ ...time, handle: 'time' }])
+        expect(itemOf(g, 'g1', 'out:n1').outputs).toMatchObject([{ type: 'number', from: 'n1' }])
+        expect(levelOf(g, 'g1').wires).toContainEqual({
+            wire: TIME,
+            source: 'out:n1',
+            sourceHandle: 'out',
+            target: 'noise',
+            targetHandle: 'time',
+        })
+
+        const flat = pure(g, (x) => ungroup(x, 'g1'))
+        expect(flat.wires).toEqual(g.wires)
+        expect(itemOf(flat, null, 'noise').inputs).toEqual([{ ...time, handle: 'time' }])
+        const again = pure(flat, (x) => groupItems(x, ATOMS))
+        expect(again.wires).toEqual(g.wires)
+        expect(handles(itemOf(again, null, 'g1').inputs).sort()).toEqual(['displace.y', handle])
+
+        const twice = pure(g, (x) => duplicateItems(x, ['g1']))
+        // the copy of `noise` is n2
+        expect(twice.wires).toContainEqual({ ...TIME, to: 'n2' })
+        expect(twice.nodes.find((n) => n.id === 'n2')!.sockets).toEqual(['time'])
+        expect(handles(itemOf(twice, null, 'g2').inputs)).toContain('n2.time')
+    })
+
+    it('a wired socket cannot be hidden; a hidden one leaves the borders', () => {
+        const g = groupItems(timed(), ['noise', 'freq'])
+        const socket = { node: 'noise', input: 'time' }
+        const borders = (x: Graph) => x.groups!.map((b) => b.inputs.some((s) => s.node === 'noise'))
+        expect(borders(g)).toEqual([true, true])
+        expect(showSocket(g, 'noise', 'time', false)).toBe(g)
+        const free = removeWires(g, [TIME])
+        expect(handles(itemOf(free, 'g2', 'noise').inputs)).toEqual(['time'])
+        expect(handles(itemOf(free, null, 'g1').inputs)).toContain('noise.time')
+
+        const hidden = pure(free, (x) => showSocket(x, 'noise', 'time', false))
+        expect(borders(hidden)).toEqual([false, false])
+        expect(groupOf(hidden, 'g1').inputs).toEqual([{ node: 'displace', input: 'y' }])
+        expect(itemOf(hidden, 'g2', 'noise').inputs).toEqual([])
+        // a hidden socket cannot go on a border, a shown one can
+        expect(showOnGroup(hidden, 'g2', socket, true)).toBe(hidden)
+        const shown = showOnGroup(showSocket(hidden, 'noise', 'time', true), 'g2', socket, true)
+        expect(groupOf(shown, 'g2').inputs).toContainEqual(socket)
+        expect(borders(removeNodes(shown, ['noise']))).toEqual([false, false])
+    })
+
+    it('lists the declared inputs, then the shown params in the order of the params', () => {
+        let g = grid()
+        for (const key of ['yAmount', 'xAmount']) g = showSocket(g, 'displace', key, true)
+        expect(handles(itemOf(g, null, 'displace').inputs)).toEqual(['points', 'x', 'y', 'xAmount', 'yAmount'])
+    })
+
+    it('a stored border keeps a param only when its socket shows', () => {
+        const entries = [
+            { node: 'noise', input: 'time' },
+            { node: 'noise', input: 'seed' },
+            { node: 'points', input: 'columns' },
+        ]
+        const load = (g: Graph) => {
+            const raw = { ...g, groups: g.groups!.map((x) => ({ ...x, inputs: entries })) }
+            return sanitizeGraph(JSON.parse(JSON.stringify(raw)))!.groups![0].inputs
+        }
+        // `time` has a wire only, `columns` is in `sockets` only
+        const g = showSocket(timed(), 'points', 'columns', true)
+        delete g.nodes.find((n) => n.id === 'noise')!.sockets
+        expect(load(g)).toEqual([entries[0], entries[2]])
     })
 })
