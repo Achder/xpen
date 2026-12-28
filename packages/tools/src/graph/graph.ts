@@ -245,7 +245,7 @@ function sanitizeWires(raw: unknown, nodes: GraphStructure['nodes'], types: Node
  * (an older build stored it) is replaced by its chain first, a node of an old type by its group.
  * With a `template`, a node whose id and type match a template node takes the template's value for a param that it
  * lacks or whose value is invalid, and a param that it lacks (a later build added it) is pinned when the template pins
- * it.
+ * it. Not for a node of an old type: the sheet of that type fills its params.
  */
 export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, template?: Graph): Graph | null {
     // in this order: a chain can have a node of an old type

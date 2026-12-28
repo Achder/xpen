@@ -103,6 +103,11 @@ describe('pattern nodes', () => {
         }
     })
 
+    it('Frequency and Shift with no pattern are no pattern', () => {
+        expect(frequency(ZERO_FIELD, 3)).toBe(ZERO_FIELD)
+        expect(shiftNode.lineArt({ x: 0.5, y: 0 }, ctx, { field: ZERO_FIELD }, undefined)).toBe(ZERO_FIELD)
+    })
+
     it('Octaves and Frequency multiply the shift as well as the scale', () => {
         const seen: FieldContext[] = []
         const input: Field = { cost: () => 1, sample: (_at, c, out) => (seen.push(c), void out.fill(0)) }

@@ -50,6 +50,8 @@ const isDrawn = (type: SocketType | null) => type === 'art' || type === 'shapes'
 function fitted(spec: ParamSpec, value: number, stored: ParamValue): ParamValue {
     if (!Number.isFinite(value)) return stored
     if (spec.kind === 'number') return sanitizeParams({ value: spec }, { value }).value
+    // the default of a seed can be outside 0 to 1 (Displace: 7)
+    if (spec.kind === 'seed' && value === spec.default) return value
     // a seed: the part after the decimal point; for a number just below 0 it rounds to 1, which is no seed
     const part = value - Math.floor(value)
     return part < 1 ? part : 0

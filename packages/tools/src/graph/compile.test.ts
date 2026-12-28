@@ -1025,6 +1025,12 @@ describe('number wires', () => {
         expect(draw(divided, over)).toEqual(draw(grid({}, []), { 'p.columns': 7 }))
     })
 
+    it('passes the default of a seed as it is, also outside 0 to 1', () => {
+        const tool = grid({ a: 'number' }, [['a', 'n', 'seed']], { 'n.seed': { default: 7 } })
+        expect(seen(tool, 'n', 'seed', { 'a.value': 7 })).toBe(7)
+        expect(seen(tool, 'n', 'seed', { 'a.value': 7.25 })).toBe(0.25)
+    })
+
     it('makes a seed below 1 of a number just below 0', () => {
         const tiny = { ...getNodeType('number')!, lineArt: () => -1e-20 }
         const tool = compileGraph(

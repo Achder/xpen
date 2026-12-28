@@ -282,18 +282,21 @@ export const frequencyNode = defineNode({
             slider: { min: 0.1, max: 3 },
         },
     },
-    lineArt: ({ frequency }, _ctx, { field: input }) => ({
-        seed: input.seed,
-        cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
-        sample(at, ctx, out) {
-            const { scale, shiftX, shiftY } = ctx
-            input.sample(
-                at,
-                { ...ctx, scale: scale * frequency, shiftX: shiftX * frequency, shiftY: shiftY * frequency },
-                out
-            )
-        },
-    }),
+    lineArt({ frequency }, _ctx, { field: input }) {
+        if (input === ZERO_FIELD) return input
+        return {
+            seed: input.seed,
+            cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
+            sample(at, ctx, out) {
+                const { scale, shiftX, shiftY } = ctx
+                input.sample(
+                    at,
+                    { ...ctx, scale: scale * frequency, shiftX: shiftX * frequency, shiftY: shiftY * frequency },
+                    out
+                )
+            },
+        }
+    },
 })
 
 /** Moves the pattern of the input over the sheet. */
@@ -327,13 +330,16 @@ export const shiftNode = defineNode({
             visual: 'offset',
         },
     },
-    lineArt: ({ x, y }, _ctx, { field: input }) => ({
-        seed: input.seed,
-        cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
-        sample(at, ctx, out) {
-            input.sample(at, { ...ctx, shiftX: ctx.shiftX - x, shiftY: ctx.shiftY - y }, out)
-        },
-    }),
+    lineArt({ x, y }, _ctx, { field: input }) {
+        if (input === ZERO_FIELD) return input
+        return {
+            seed: input.seed,
+            cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
+            sample(at, ctx, out) {
+                input.sample(at, { ...ctx, shiftX: ctx.shiftX - x, shiftY: ctx.shiftY - y }, out)
+            },
+        }
+    },
 })
 
 function operationOf(operation: string): (a: number, b: number) => number {
