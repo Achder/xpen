@@ -92,7 +92,10 @@ type Result = Displacement & { size?: string }
 type Kept = (Result & { key: string })[]
 const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
-/** The places of one `sample` call: each node of a chain keeps an array of this length, not one for all places. */
+/**
+ * The places of one `sample` call: each node of a chain keeps arrays of this length (Warp four, about 0.5 MB), not of all
+ * places.
+ */
 const BLOCK = 16_384
 
 /** The form of a sheet: equal for two sheets with the same ratio of the sides. */
