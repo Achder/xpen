@@ -240,7 +240,7 @@ function gridOf(points: Points, withColumns: boolean): GridPlaces {
 export const gridLinesNode = defineNode({
     type: 'grid-lines',
     name: 'Grid Lines',
-    category: 'modify',
+    category: 'points',
     inputs: [pointsInput],
     output: 'shapes',
     params: {

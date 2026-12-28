@@ -798,6 +798,13 @@ describe('a graph with the Warped Grid node of an older build', () => {
         expect(at('core-pens').x).toBe(440)
     })
 
+    it('takes an empty label as no label', () => {
+        const old = warpedGraph()
+        old.nodes[0].label = ''
+        old.nodes.push({ ...old.nodes[0], id: 'n1' })
+        expect(sanitizeGraph(old)!.groups!.map((x) => x.name)).toEqual(['Warped Grid', 'Warped Grid 2'])
+    })
+
     it('makes a graph invalid when a new id is taken or too long', () => {
         for (const id of ['core-group', 'core-displace']) {
             const old = warpedGraph()

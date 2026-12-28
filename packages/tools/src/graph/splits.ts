@@ -359,10 +359,12 @@ export function expandSubGraphs(raw: unknown): unknown {
         const type = own(node, 'type')
         const sub = typeof type === 'string' ? subGraphs.get(type) : undefined
         if (typeof id !== 'string' || !sub || found.has(id)) continue
-        const label = own(node, 'label')
-        let name = typeof label === 'string' ? label : sub.name
+        const stored = own(node, 'label')
+        // an empty label is no label
+        const label = typeof stored === 'string' && stored !== '' ? stored : undefined
+        let name = label ?? sub.name
         // numbered as the nodes of one type are, or the panel shows two groups as one
-        if (typeof label !== 'string') for (let n = 2; names.has(name); n++) name = `${sub.name} ${n}`
+        if (label === undefined) for (let n = 2; names.has(name); n++) name = `${sub.name} ${n}`
         names.add(name)
         const [x, y] = [own(node, 'x'), own(node, 'y')]
         const level = own(node, 'group')

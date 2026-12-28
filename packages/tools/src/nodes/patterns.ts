@@ -1,6 +1,5 @@
 import { defineNode } from '../graph/types'
 import { MAX_COST, type Field } from '../graph/field'
-import { usefulOctaves } from '../grid/field'
 import { gridSheet } from '../grid/grid'
 import { simplex3 } from '../noise'
 
@@ -28,6 +27,20 @@ export const noiseNode = defineNode({
         },
     }),
 })
+
+// octaves whose summed amplitude is below this move points by less than 0.1 px
+const minAmplitude = 1e-4
+
+/** The octaves that count: the ones left out move a point by less than `minAmp` together (in field units). */
+export function usefulOctaves({ octaves, gain }: { octaves: number; gain: number }, minAmp = minAmplitude) {
+    let count = 0
+    let amp = 0.5
+    while (count < octaves && (gain >= 1 || amp / (1 - gain) >= minAmp)) {
+        count++
+        amp *= gain
+    }
+    return count
+}
 
 /**
  * The cost of the octaves that count at a tolerance. Bounded for a chain of these nodes: it stops above `MAX_COST` and
@@ -96,8 +109,9 @@ export const frequencyNode = defineNode({
     inputs: [field],
     output: 'field',
     params: {
-        // usual: 0.1 to 3, the range of the Grid sheet
-        frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50, usualRange: 2.9 },
+        // usual: 0.1 to 3, the range of the Grid sheet. Its reset (0.001) would make the pattern almost flat here, where
+        // the minimum is 0.
+        frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50, reset: 1, usualRange: 2.9 },
     },
     lineArt: ({ frequency }, _ctx, { field: input }) => ({
         cost: input.cost,

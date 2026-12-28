@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from '../define'
 import { checkWork, ZERO_FIELD, type Field, type FieldContext, type Places } from '../graph/field'
-import { usefulOctaves } from '../grid/field'
 import { gridSheet } from '../grid/grid'
 import { sanitizeParams } from '../params'
-import { frequencyNode, noiseNode, octavesNode } from './patterns'
+import { frequencyNode, noiseNode, octavesNode, usefulOctaves } from './patterns'
 
 const ctx = {} as ToolContext
 

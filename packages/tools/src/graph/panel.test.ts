@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
 import { addNode, setExposed } from './edit'
+import { getNodeType } from './nodes'
 import { exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { groupItems, renameGroup } from './groups'
 import { toolOf } from './values'
@@ -142,6 +143,11 @@ describe('the panel of Grid', () => {
         )
         const rings = [['Shape · Swirly Rings', 'stride', 'Stride']]
         expect(rows(panelSchema(withRings(), null))).toEqual([...named('Warped Grid'), ...rest, ...rings])
+    })
+
+    it('keeps the reset of the old tool; a Frequency node of its own resets to 1', () => {
+        expect(getTemplate('grid')!.specs!['core-freq.frequency'].reset).toBe(0.001)
+        expect(getNodeType('frequency')!.params.frequency).toMatchObject({ reset: 1 })
     })
 
     it('names the sections by the outermost group', () => {
