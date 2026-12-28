@@ -1,10 +1,11 @@
-import { defaultParams } from '../params'
+import { defaultParams, sanitizeParams, sliderRange } from '../params'
 import { checkStructure, MAX_NODES, socketType, structureOf } from './graph'
 import { freeId, groupPath, groupsIn, idsOf, withBorders, withGroups } from './groups'
 import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import { expandSubGraphs, partId, subGraphs, subGroupId } from './splits'
 import type { Graph, GraphNode, NodeLookup, Wire } from './types'
+import { toolOf, valuesOf } from './values'
 
 const sameWire = (a: Wire, b: Wire) => a.from === b.from && a.to === b.to && a.input === b.input
 const sameSocket = (a: Wire, b: Wire) => a.to === b.to && a.input === b.input
@@ -138,6 +139,28 @@ export function connect(graph: Graph, wire: Wire, types: NodeLookup = getNodeTyp
     const added = { from: wire.from, to: wire.to, input: wire.input }
     const next = withBorders({ ...graph, wires: rewired(graph, added) }, [added])
     return showSocket(next, added.to, added.input, true, types)
+}
+
+/**
+ * `connect`, and the number node takes the value that the param has now, so that the drawing stays the same. Number also
+ * gets the slider range of the param. Only a node that is as it was added: at its defaults, with no wire.
+ */
+export function connectWithValue(graph: Graph, wire: Wire): Graph {
+    const next = connect(graph, wire)
+    const source = graph.nodes.find((n) => n.id === wire.from)
+    const type = source && getNodeType(source.type)
+    if (next === graph || type?.output !== 'number') return next
+    if (graph.wires.some((w) => w.from === source!.id || w.to === source!.id)) return next
+    if (Object.entries(defaultParams(type.params)).some(([key, value]) => source!.params[key] !== value)) return next
+
+    const tool = toolOf(graph)
+    const values = tool.resolve(valuesOf(graph))
+    const key = tool.flatKey(wire.to, wire.input)
+    const spec = tool.params[key]
+    const range = spec.kind === 'number' ? sliderRange(spec, values) : { min: 0, max: 1 }
+    const taken = type.type === 'math' ? { a: values[key] } : { value: values[key], ...range }
+    const params = sanitizeParams(type.params, { ...source!.params, ...taken })
+    return { ...next, nodes: next.nodes.map((n) => (n.id === source!.id ? { ...n, params } : n)) }
 }
 
 /** The graph without the wires equal to `wires`. */

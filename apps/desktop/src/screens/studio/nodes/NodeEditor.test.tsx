@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { groupItems } from '@xpen/tools'
+import { groupItems, toolOf, valuesOf } from '@xpen/tools'
 import { useCallback, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { currentGraph, resetStudioStore, useStudio } from '../../../state/studio'
@@ -325,4 +325,18 @@ test.each([
     shortcut('d')
     await waitFor(() => expect(picked()).toEqual(['n1']))
     expect(viewport() !== before).toBe(moves)
+})
+
+test('a number wire keeps the drawing, in one undo step', () => {
+    const s = useStudio.getState()
+    s.addNode('grid', 'number', { x: 0, y: 0 })
+    const before = steps()
+    const drawn = () => {
+        const g = currentGraph(useStudio.getState())
+        return toolOf(g).resolve(valuesOf(g)).time
+    }
+    const time = drawn()
+    s.connect('grid', { from: 'n1', to: 'core-noise', input: 'time' })
+    expect(drawn()).toBe(time)
+    expect(steps()).toBe(before + 1)
 })

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import type { ParamSpec } from '../define'
 import { gridSheet } from '../grid/grid'
-import { getTemplate } from '../templates'
+import { getTemplate, templates } from '../templates'
 import {
     addNode,
     addSubGraph,
     canConnect,
     connect,
+    connectWithValue,
     hasRoom,
     moveNodes,
     removeNodes,
@@ -239,6 +241,77 @@ describe('connect', () => {
         expect(connect(g, { from: 'a', to: 'i', input: 'art' }, testTypes)).toBe(g)
         expect(connect(g, { from: 'i', to: 'a', input: 'art' }, testTypes)).toBe(g)
         expect(connect(g, { from: 'o', to: 'i', input: 'art' }, testTypes)).toBe(g)
+    })
+})
+
+describe('connectWithValue', () => {
+    const grid = () => getTemplate('grid')!.graph
+    const at = { x: 0, y: 0 }
+    const node = (g: Graph, id: string) => g.nodes.find((n) => n.id === id)!
+    /** The value that a param has in the drawing. */
+    const drawn = (g: Graph, to: string, input: string) => {
+        const tool = toolOf(g)
+        return tool.resolve(valuesOf(g))[tool.flatKey(to, input)]
+    }
+
+    it.each(['number', 'math'])(
+        'a new %s node changes no number of a built-in template',
+        (type) => {
+            for (const t of templates) {
+                const g = addNode(t.graph, type, at)
+                const { params, owners } = toolOf(g)
+                for (const [flat, spec] of Object.entries<ParamSpec>(params)) {
+                    const { node: to, key: input } = owners[flat]
+                    if (spec.kind !== 'number' || to === 'n1') continue
+                    const next = connectWithValue(g, { from: 'n1', to, input })
+                    expect(next.wires, `${t.id} ${flat}`).toHaveLength(g.wires.length + 1)
+                    expect(drawn(next, to, input), `${t.id} ${flat}`).toBe(drawn(g, to, input))
+                }
+            }
+        },
+        60_000
+    )
+
+    it('Number gets the slider range of the sheet', () => {
+        const g = addNode(grid(), 'number', at)
+        const { params, owners } = toolOf(g)
+        const spec = params.xShapes as { min: number; max: number }
+        const { node: to, key: input } = owners.xShapes
+        const next = pure((x) => connectWithValue(x, { from: 'n1', to, input }), g)
+        expect(node(next, 'n1').params).toEqual({ value: valuesOf(g).xShapes, min: spec.min, max: spec.max })
+    })
+
+    it('takes the slider ends that other params set, and the value that a wire gives', () => {
+        let g = addNode(addNode(addNode(grid(), 'number', at), 'number', at), 'math', at)
+        g = {
+            ...g,
+            nodes: g.nodes.map((n) => (n.id === 'n1' ? { ...n, params: { value: 12, min: 3, max: 40 } } : n)),
+        }
+        const next = connectWithValue(g, { from: 'n2', to: 'n1', input: 'value' })
+        expect(node(next, 'n2').params).toEqual({ value: 12, min: 3, max: 40 })
+
+        // the new wire replaces one: the value is the one of that wire
+        g = connectWithValue(g, { from: 'n1', to: 'n3', input: 'a' })
+        g = connectWithValue(g, { from: 'n2', to: 'n3', input: 'a' })
+        expect(node(g, 'n2').params).toEqual({ value: 12, min: 0, max: 10 })
+        expect(node(g, 'n3').params.a).toBe(0)
+    })
+
+    it('leaves a node that was changed, is fed or feeds something', () => {
+        const wire = { from: 'n1', to: 'core-noise', input: 'time' }
+        const g = addNode(addNode(grid(), 'math', at), 'number', at)
+        const changed = {
+            ...g,
+            nodes: g.nodes.map((n) => (n.id === 'n1' ? { ...n, params: { ...n.params, b: 2 } } : n)),
+        }
+        const fed = connect(g, { from: 'n2', to: 'n1', input: 'b' })
+        const feeds = connect(g, { from: 'n1', to: 'core-noise', input: 'seed' })
+        for (const x of [changed, fed, feeds]) expect(connectWithValue(x, wire)).toEqual(connect(x, wire))
+    })
+
+    it('gives the same graph when the wire cannot be added', () => {
+        const g = addNode(grid(), 'number', at)
+        expect(connectWithValue(g, { from: 'n1', to: 'core-noise', input: 'nope' })).toBe(g)
     })
 })
 

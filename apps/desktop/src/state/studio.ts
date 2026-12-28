@@ -1,7 +1,7 @@
 import {
     addNode,
     addSubGraph,
-    connect,
+    connectWithValue,
     duplicateItems,
     getNodeType,
     getTemplate,
@@ -86,7 +86,10 @@ export interface StudioState {
     removeElements(templateId: string, ids: readonly string[], wires: readonly Wire[]): void
     /** A drag: like setParam, moves inside a gesture or within 400 ms of each other are one undo step. */
     moveNodes(templateId: string, moves: readonly { id: string; x: number; y: number }[]): void
-    /** Adds the wire when the graph stays valid; it replaces the wire into the same socket. */
+    /**
+     * Adds the wire when the graph stays valid; it replaces the wire into the same socket. A new number node takes the
+     * value of the param.
+     */
     connect(templateId: string, wire: Wire): void
     /** Shows or hides the socket of the number param `key` of a node; a wired one stays. */
     showSocket(templateId: string, node: string, key: string, on: boolean): void
@@ -406,7 +409,7 @@ export const useStudio = create<StudioState>()(
                     }
                 },
                 connect(templateId, wire) {
-                    editGraph(templateId, (graph) => connect(graph, wire))
+                    editGraph(templateId, (graph) => connectWithValue(graph, wire))
                 },
                 showSocket(templateId, node, key, on) {
                     editGraph(templateId, (graph) => showSocket(graph, node, key, on))

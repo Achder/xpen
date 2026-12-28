@@ -1,7 +1,10 @@
 import { defineNode } from '../graph/types'
 
-/** The numbers that a Number or Math node takes; a wired param limits them to its own range. */
-const range = { kind: 'number', min: -100_000, max: 100_000, step: 0.001 } as const
+/**
+ * The numbers that a Number or Math node takes; a wired param limits them to its own range. The step is the finest one
+ * of a param (Noise Freq), so that a node can hold the value of each.
+ */
+const range = { kind: 'number', min: -100_000, max: 100_000, step: 0.00001 } as const
 
 /** The ends of the sliders of `min` and `max`; any number can be typed. */
 const endSlider = { min: -100, max: 100 }

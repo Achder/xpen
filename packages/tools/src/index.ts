@@ -8,6 +8,7 @@ export {
     addSubGraph,
     canConnect,
     connect,
+    connectWithValue,
     hasRoom,
     moveNodes,
     removeNodes,
