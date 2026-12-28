@@ -385,6 +385,10 @@ describe('sanitizeGraph with number sockets', () => {
             ['v', 'a', 'alpha'],
         ])
             g.wires.push({ from, to, input })
+        // the socket of a wire stays when the wire goes, as after `connect`
+        const stored = structuredClone(g)
+        g.nodes[0].sockets.push('alpha')
+        expect(load(stored)).toStrictEqual(g)
         expect(load(g)).toStrictEqual(g)
 
         const template = getTemplate('grid')!.graph

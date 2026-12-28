@@ -274,6 +274,8 @@ export function sanitizeGraph(stored: unknown, types: NodeLookup = getNodeType, 
         if (typeof n.label === 'string') node.label = n.label.slice(0, MAX_NAME)
         const stored = own(n, 'sockets')
         const sockets = new Set<unknown>(Array.isArray(stored) ? stored.slice(0, MAX_SOCKETS) : [])
+        // as after `connect`: the socket of a number wire stays when the wire goes
+        for (const w of wires) if (w.to === node.id) sockets.add(w.input)
         const valid = [...sockets].filter(
             (key): key is string => typeof key === 'string' && socketType(types(node.type)!, key) === 'number'
         )
