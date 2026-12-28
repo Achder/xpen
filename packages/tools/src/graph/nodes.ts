@@ -13,7 +13,16 @@ import { hatchNode } from '../nodes/hatch'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
 import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
-import { frequencyNode, noiseNode, octavesNode } from '../nodes/patterns'
+import {
+    combineNode,
+    frequencyNode,
+    gradientNode,
+    noiseNode,
+    octavesNode,
+    remapNode,
+    shiftNode,
+    waveNode,
+} from '../nodes/patterns'
 import { plainBackgroundNode } from '../nodes/plain-background'
 import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } from '../nodes/points'
 import { rampColoursNode } from '../nodes/ramp-colours'
@@ -61,8 +70,13 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         hatchNode,
         importNode,
         noiseNode,
+        waveNode,
+        gradientNode,
         octavesNode,
         frequencyNode,
+        shiftNode,
+        combineNode,
+        remapNode,
         gridPointsNode,
         displacePointsNode,
         scalePointsNode,

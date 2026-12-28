@@ -108,7 +108,7 @@ function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, toleran
             const end = Math.min(n, start + BLOCK)
             const at = { x: hx.subarray(start, end), y: hy.subarray(start, end), z: hz.subarray(start, end) }
             const values = block.subarray(0, end - start)
-            field.sample(at, { scale: 1, shift: 0, variant, tolerance }, values)
+            field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance }, values)
             for (let i = 0, k = start * 2 + axis; i < values.length; i++, k += 2) {
                 out[k] = values[i]
                 // after the store: a large value is infinite only in 32 bits

@@ -325,7 +325,7 @@ describe('Displace Points', () => {
         const { displacement } = displace({ points, x })
         for (const variant of [0, 1] as const) {
             const whole = new Float64Array(40_000)
-            pattern.sample(points.home, { scale: 1, shift: 0, variant, tolerance: 1e-4 }, whole)
+            pattern.sample(points.home, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance: 1e-4 }, whole)
             expect(displacement.filter((_, i) => i % 2 === variant)).toEqual(Float32Array.from(whole))
         }
         // a chain of nodes keeps an array of this length for each node

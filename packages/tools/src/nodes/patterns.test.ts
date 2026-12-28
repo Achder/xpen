@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { ToolContext } from '../define'
+import type { ParamValue, ToolContext } from '../define'
+import { compileGraph } from '../graph/compile'
 import { PASS_COST, workBudget, ZERO_FIELD, type Field, type FieldContext, type Places } from '../graph/field'
 import { gridSheet } from '../grid/grid'
-import { sanitizeParams } from '../params'
-import { frequencyNode, noiseNode, octavesNode, usefulOctaves } from './patterns'
+import { defaultParams, sanitizeParams } from '../params'
+import {
+    combineNode,
+    frequencyNode,
+    gradientNode,
+    noiseNode,
+    octavesNode,
+    remapNode,
+    shiftNode,
+    usefulOctaves,
+    waveNode,
+} from './patterns'
 
 const ctx = {} as ToolContext
 
@@ -52,7 +63,7 @@ function displacement(field: Field, at: Places, tolerance: number): Float32Array
     for (const variant of [0, 1] as const) {
         // old values in `out`: `sample` has to overwrite them
         values.fill(7)
-        field.sample(at, { scale: 1, shift: 0, variant, tolerance }, values)
+        field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance }, values)
         for (let i = 0; i < values.length; i++) out[i * 2 + variant] = Math.fround(values[i])
     }
     return out
@@ -75,7 +86,7 @@ describe('pattern nodes', () => {
 
     it('gives 0 when no octave counts and for an input with no wire', () => {
         const at = gridPlaces({ ...defaults, xShapes: 3, yShapes: 2 })
-        const c: FieldContext = { scale: 1, shift: 0, variant: 0, tolerance: 10 }
+        const c: FieldContext = { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 10 }
         for (const field of [
             octaves(noise(0.4, 0.9), 16, 2, 0.5),
             octaves(ZERO_FIELD, 16, 2, 1),
@@ -91,16 +102,16 @@ describe('pattern nodes', () => {
         const seen: FieldContext[] = []
         const input: Field = { cost: () => 1, sample: (_at, c, out) => (seen.push(c), void out.fill(0)) }
         const at = gridPlaces({ ...defaults, xShapes: 2, yShapes: 1 })
-        const c: FieldContext = { scale: 3, shift: 5, variant: 0, tolerance: 0 }
+        const c: FieldContext = { scale: 3, shiftX: 5, shiftY: 7, variant: 0, tolerance: 0 }
         octaves(input, 3, 2, 0.5).sample(at, c, new Float64Array(2))
-        expect(seen.map((s) => [s.scale, s.shift])).toEqual([
-            [3, 5],
-            [6, 10],
-            [12, 20],
+        expect(seen.map((s) => [s.scale, s.shiftX, s.shiftY])).toEqual([
+            [3, 5, 7],
+            [6, 10, 14],
+            [12, 20, 28],
         ])
         seen.length = 0
         frequency(input, 4).sample(at, c, new Float64Array(2))
-        expect(seen.map((s) => [s.scale, s.shift])).toEqual([[12, 20]])
+        expect(seen.map((s) => [s.scale, s.shiftX, s.shiftY])).toEqual([[12, 20, 28]])
     })
 
     // Each octave reads all places again, also of an input with no pattern. A stored graph can hold such a chain.
@@ -136,7 +147,7 @@ describe('pattern nodes', () => {
         const field = frequency(read(octaves(read(octaves(read(input), 16, 2, 0.5)), 7, 2, 0.4)), 3)
         const costs = [1e-4, 0.01, 0.1, 0.9, 5].map((tolerance) => {
             calls = passes = 0
-            field.sample(at, { scale: 1, shift: 0, variant: 0, tolerance }, new Float64Array(1))
+            field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance }, new Float64Array(1))
             expect(field.cost(tolerance)).toBeCloseTo(calls + PASS_COST * passes, 9)
             return field.cost(tolerance)
         })
@@ -146,13 +157,30 @@ describe('pattern nodes', () => {
         expect(costs.at(-1)).toBe(PASS_COST)
     })
 
+    it('Shift, Combine and Remap cost the calculations and the passes that sample makes', () => {
+        const at = gridPlaces({ ...defaults, xShapes: 1, yShapes: 1 })
+        let calls = 0
+        const input: Field = { cost: () => 1, sample: (_at, _c, out) => (calls++, void out.fill(1)) }
+        const [a, b] = [octaves(input, 16, 2, 0.5), octaves(input, 16, 2, 0.6)]
+        const field = remap(combine(shift(a, 0.1, 0), b), 0, 0.5)
+        const costs = [1e-4, 0.01, 0.1].map((tolerance) => {
+            calls = 0
+            field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance }, new Float64Array(1))
+            // one pass for each octave, and one each for Shift, Combine and Remap
+            expect(field.cost(tolerance)).toBeCloseTo(calls + PASS_COST * (calls + 3), 9)
+            return calls
+        })
+        expect(costs[0]).toBeGreaterThan(costs[1])
+        expect(costs[1]).toBeGreaterThan(costs[2])
+    })
+
     it('an octave with no pattern left does not take the values of the octave before it', () => {
         // the inner node counts one octave at the tolerance of the first outer octave, none at the second
         const one: Field = { cost: () => 1, sample: (_at, _c, out) => void out.fill(1) }
         const field = octaves(octaves(one, 1, 2, 0), 2, 2, 0.5)
         const out = new Float64Array(1)
         const at = gridPlaces({ ...defaults, xShapes: 1, yShapes: 1 })
-        field.sample(at, { scale: 1, shift: 0, variant: 0, tolerance: 0.2 }, out)
+        field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 0.2 }, out)
         expect(out[0]).toBe(0.25)
     })
 
@@ -180,5 +208,213 @@ describe('pattern nodes', () => {
             if (sanitizeParams(frequencyNode.params, { frequency: v }).frequency !== v) changed.push(v)
         }
         expect(changed).toEqual([])
+    })
+})
+
+const wave = (p: { shape?: string; angle?: number; phase?: number }) =>
+    waveNode.lineArt({ shape: 'sine', angle: 0, phase: 0, ...p }, ctx, {}, undefined)
+const gradient = (p: { shape?: string; angle?: number }) =>
+    gradientNode.lineArt({ shape: 'linear', angle: 0, ...p }, ctx, {}, undefined)
+const shift = (field: Field, x: number, y: number) => shiftNode.lineArt({ x, y }, ctx, { field }, undefined)
+const combine = (a: Field, b: Field, operation = 'add') => combineNode.lineArt({ operation }, ctx, { a, b }, undefined)
+const remap = (field: Field, min: number, max: number, clamp = false) =>
+    remapNode.lineArt({ min, max, clamp }, ctx, { field }, undefined)
+const constant = (v: number): Field => ({ cost: () => 1, sample: (_at, _c, out) => void out.fill(v) })
+
+/** The values of a field at these places. */
+function valuesAt(field: Field, places: [number, number][]) {
+    const at = {
+        x: Float64Array.from(places, (p) => p[0]),
+        y: Float64Array.from(places, (p) => p[1]),
+        z: new Float64Array(places.length),
+    }
+    // old values in `out`: `sample` has to overwrite them
+    const out = new Float64Array(places.length).fill(7)
+    field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 1e-4 }, out)
+    return Array.from(out)
+}
+function expectClose(got: number[], want: number[]) {
+    expect(got).toHaveLength(want.length)
+    got.forEach((v, i) => expect(v, `value ${i}`).toBeCloseTo(want[i], 12))
+}
+
+describe('wave', () => {
+    const along: [number, number][] = [0, 0.125, 0.25, 0.5, 0.75].map((t) => [t, 0.3])
+
+    it.each([
+        ['sine', [0, Math.SQRT1_2, 1, 0, -1]],
+        ['triangle', [0, 0.5, 1, 0, -1]],
+        ['saw', [0, 0.25, 0.5, -1, -0.5]],
+        ['square', [1, 1, 1, -1, -1]],
+    ] as const)('draws one period of a %s', (shape, want) => {
+        expectClose(valuesAt(wave({ shape }), along), [...want])
+        // angle 90 reads y
+        const down = along.map(([x, y]): [number, number] => [y, x])
+        expectClose(valuesAt(wave({ shape, angle: 90 }), down), [...want])
+    })
+
+    it('phase 0.25 moves the sine to its top', () => {
+        expectClose(valuesAt(wave({ phase: 0.25 }), [[0, 0]]), [1])
+    })
+
+    // sin(360°) is not 0 in 64 bits: a value just under a jump would give the other side of it
+    it.each([0, 90, 180, 270, 360])('has no stray value on a jump: angle %d', (angle) => {
+        const across: [number, number][] = [0, 0.1, 0.3, 0.7, 0.9].map((v) => (angle % 180 === 0 ? [0, v] : [v, 0]))
+        expect(valuesAt(wave({ shape: 'square', angle }), across)).toEqual([1, 1, 1, 1, 1])
+    })
+})
+
+it('gradient', () => {
+    const corners: [number, number][] = [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+    ]
+    expectClose(valuesAt(gradient({}), corners), [-1, 1, -1, 1])
+    expectClose(valuesAt(gradient({ angle: 90 }), corners), [-1, -1, 1, 1])
+    const places: [number, number][] = [
+        [0.5, 0.5],
+        [0.5, 0.25],
+        [0, 0.5],
+        [1, 1],
+    ]
+    expectClose(valuesAt(gradient({ shape: 'radial' }), places), [1, 0, -1, -1])
+})
+
+it('shift moves the pattern to the right and down by a part of the sheet', () => {
+    const field = noise(0.4, 0.9)
+    expectClose(valuesAt(shift(field, 0.1, 0.2), [[0.6, 0.5]]), valuesAt(field, [[0.5, 0.3]]))
+    const tight = frequency(field, 3)
+    expectClose(valuesAt(shift(tight, 0.1, 0.2), [[0.6, 0.5]]), valuesAt(tight, [[0.5, 0.3]]))
+})
+
+describe('combine', () => {
+    const [a, b] = [gradient({}), gradient({ angle: 90 })]
+    // a: -0.5 and 0.5, b: 0.8 and -0.4
+    const places: [number, number][] = [
+        [0.25, 0.9],
+        [0.75, 0.3],
+    ]
+
+    it.each<[string, number[]]>([
+        ['add', [0.3, 0.1]],
+        ['multiply', [-0.4, -0.2]],
+        ['min', [-0.5, -0.4]],
+        ['max', [0.8, 0.5]],
+    ])('%s; one wire passes the values on', (operation, want) => {
+        expectClose(valuesAt(combine(a, b, operation), places), want)
+        expect(valuesAt(combine(a, ZERO_FIELD, operation), places)).toEqual(valuesAt(a, places))
+        expect(valuesAt(combine(ZERO_FIELD, b, operation), places)).toEqual(valuesAt(b, places))
+    })
+
+    it('samples the same field in both inputs one time', () => {
+        let calls = 0
+        const input: Field = { cost: () => 1, sample: (_at, _c, out) => (calls++, void out.fill(0.5)) }
+        expect(valuesAt(combine(input, input), [[0, 0]])).toEqual([1])
+        expect(calls).toBe(1)
+    })
+})
+
+it('remap', () => {
+    const over = (v: number, clamp?: boolean) => valuesAt(remap(constant(v), 0, 1, clamp), [[0, 0]])[0]
+    expect([-1, 0, 1].map((v) => over(v))).toEqual([0, 0.5, 1])
+    const sum = combine(constant(1), constant(1))
+    expect(valuesAt(remap(sum, 0, 1), [[0, 0]])).toEqual([1.5])
+    expect(valuesAt(remap(sum, 0, 1, true), [[0, 0]])).toEqual([1])
+    // equal ends: a constant, the input is not read
+    const unread: Field = {
+        cost: () => Infinity,
+        sample: () => {
+            throw new Error('sampled')
+        },
+    }
+    const flat = remap(unread, 0.3, 0.3)
+    expect(valuesAt(flat, [[0, 0]])).toEqual([0.3])
+    expect(flat.cost(1e-4)).toBe(0)
+})
+
+describe('Review Focus 3: 100 Combine nodes with one node in both inputs', () => {
+    it.each<[string, (field: Field) => Field]>([
+        ['direct', (f) => f],
+        ['through a Remap on one side', (f) => remap(f, -1, 1)],
+        ['through a Remap to half the range', (f) => remap(f, 0, 1)],
+    ])('are refused: %s', (_name, side) => {
+        let calls = 0
+        let field: Field = { ...noise(0.4, 0.9), cost: () => (calls++, 1) }
+        for (let i = 0; i < 100; i++) field = combine(field, side(field))
+        expect(() => workBudget()(field.cost(1e-4), 1)).toThrow('too much calculation')
+        expect(calls).toBeLessThan(1000)
+    })
+
+    // Each level asks at another tolerance, so no kept cost answers, and each asks a branch just under `MAX_COST`.
+    it.each<[string, (tree: Field, chain: Field) => Field]>([
+        ['before the chain', (tree, chain) => combine(tree, chain)],
+        ['after the chain', (tree, chain) => combine(chain, tree)],
+        ['before the chain, below other nodes', (tree, chain) => combine(frequency(shift(tree, 0, 0), 1), chain)],
+        ['before the chain, below an Octaves', (tree, chain) => combine(octaves(tree, 1, 2, 0.5), chain)],
+    ])('a heavy branch at each level is refused in bounded time: %s', (_name, level) => {
+        let calls = 0
+        let tree: Field = { ...ZERO_FIELD, cost: () => (calls++, 0) }
+        for (let i = 0; i < 15; i++) tree = combine(tree, remap(tree, 0, 0.301 + i * 0.007))
+        let field = tree
+        for (let i = 0; i < 150; i++) field = level(tree, field)
+        expect(() => workBudget()(field.cost(1e-4), 1)).toThrow('too much calculation')
+        expect(calls).toBeLessThan(200_000)
+    })
+})
+
+describe('the new patterns draw through Displace Points', () => {
+    /** Grid Points → Displace Points → Grid Lines, with these nodes and wires for the pattern. */
+    const draw = (nodes: [string, string][], wires: [string, string, string][], over: Record<string, ParamValue>) => {
+        const all: [string, string][] = [
+            ['points', 'grid-points'],
+            ['displace', 'displace-points'],
+            ['lines', 'grid-lines'],
+            ['pens', 'fabric-pens'],
+            ['colours', 'grid-colours'],
+            ['plot', 'plot'],
+        ]
+        const chain: [string, string, string][] = [
+            ['points', 'displace', 'points'],
+            ['displace', 'lines', 'points'],
+            ['lines', 'pens', 'shapes'],
+            ['pens', 'colours', 'shapes'],
+            ['colours', 'plot', 'art'],
+        ]
+        const tool = compileGraph({
+            nodes: [...all, ...nodes].map(([id, type]) => ({ id, type })),
+            wires: [...chain, ...wires].map(([from, to, input]) => ({ from, to, input })),
+        })
+        const values: Record<string, ParamValue> = {
+            ...defaultParams(tool.params),
+            columns: 6,
+            rows: 5,
+            xAmount: 0.3,
+            yAmount: 0.3,
+        }
+        for (const [flat, { node, key }] of Object.entries(tool.owners)) {
+            if (node === 'new' && Object.hasOwn(over, key)) values[flat] = over[key]
+        }
+        const frame = { w: 100, h: 150 }
+        return tool.lineArt(values, { frame }, tool.prepare!(values, { frame })).flatMap((l) => [...l.points])
+    }
+    const straight = draw([], [], {})
+
+    it.each<[string, string[], Record<string, ParamValue>]>([
+        ['wave', [], {}],
+        ['gradient', [], {}],
+        ['shift', ['field'], { x: 0.2 }],
+        ['combine', ['a', 'b'], {}],
+        ['remap', ['field'], { min: 0 }],
+    ])('%s', (type, inputs, over) => {
+        const points = draw(
+            [['new', type], ...inputs.map((key): [string, string] => [`noise-${key}`, 'noise'])],
+            [['new', 'displace', 'x'], ...inputs.map((key): [string, string, string] => [`noise-${key}`, 'new', key])],
+            over
+        )
+        expect(points).toHaveLength(straight.length)
+        expect(points.every(Number.isFinite)).toBe(true)
+        expect(points).not.toEqual(straight)
     })
 })

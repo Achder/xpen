@@ -1,8 +1,9 @@
 export interface FieldContext {
     /** Factor on the frequency of a pattern. */
     scale: number
-    /** Moves the pattern. */
-    shift: number
+    /** Move the pattern, after the scale: a pattern reads `place * scale + shift`. */
+    shiftX: number
+    shiftY: number
     /** 1: a second pattern, independent of the first. */
     variant: 0 | 1
     /** The error that the caller accepts in a value. */
@@ -20,8 +21,10 @@ export interface Field {
      * Pattern calculations for one place at this tolerance, with `PASS_COST` for each time that a node reads its
      * input; it never rises with the tolerance. Infinity: more than `MAX_COST`. A finite cost can be a little above it:
      * a node that only adds a pass does not check it.
+     * `limit` (default `MAX_COST`): a larger cost may be Infinity. A node gives its input the part that is left, so that
+     * one question asks at most about `limit / PASS_COST` times, also where no kept cost answers.
      */
-    cost(tolerance: number): number
+    cost(tolerance: number, limit?: number): number
     /** Writes one value for each place into `out`. */
     sample(at: Places, ctx: FieldContext, out: Float64Array): void
 }
