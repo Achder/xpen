@@ -28,12 +28,28 @@ export interface Places {
     /** x and y in short sides, from a source that has them exactly; absent: `x * sizeX`, `y * sizeY`. */
     shortX?: Float64Array
     shortY?: Float64Array
+    /** The sheet in mm. */
+    frame: Size
+    /** x and y in mm, from a source that has them exactly; absent: `x * frame.w`, `y * frame.h`. */
+    mmX?: Float64Array
+    mmY?: Float64Array
 }
+/** How far a cloth slides sideways at each place, in mm: all 0 when `sample` gets it. */
+export interface Side {
+    x: Float64Array
+    y: Float64Array
+}
+
+const scaled = (values: Float64Array, size: number) => values.map((v) => v * size)
 
 /** The places in short sides of the sheet: a distance is the same to the right and down. */
 export function shortSides(at: Places): { x: Float64Array; y: Float64Array } {
-    const scaled = (values: Float64Array, size: number) => values.map((v) => v * size)
     return { x: at.shortX ?? scaled(at.x, at.sizeX), y: at.shortY ?? scaled(at.y, at.sizeY) }
+}
+
+/** The places in mm. */
+export function millimetres(at: Places): { x: Float64Array; y: Float64Array } {
+    return { x: at.mmX ?? scaled(at.x, at.frame.w), y: at.mmY ?? scaled(at.y, at.frame.h) }
 }
 
 /** The size of the sheet in its short sides. */
@@ -52,10 +68,16 @@ export interface Field {
      * one question asks at most about `limit / PASS_COST` times, also where no kept cost answers.
      */
     cost(tolerance: number, limit?: number): number
-    /** Writes one value for each place into `out`. */
-    sample(at: Places, ctx: FieldContext, out: Float64Array): void
+    /** Writes one value for each place into `out`. `side`: written only by a pattern that has `sideMax`. */
+    sample(at: Places, ctx: FieldContext, out: Float64Array, side?: Side): void
     /** The seed of the pattern, for nodes after it that need noise of their own. */
     seed?: number
+    /** The size of the main forms, as a part of the mean side of the sheet. */
+    foldSize?: number
+    /** The largest value, without its sign; absent: 1. In a long chain of nodes it can be Infinity or NaN. */
+    peak?: number
+    /** The largest sideways move in mm; absent: the pattern has none. */
+    sideMax?(frame: Size): number
 }
 /** The field of an input with no wire. */
 export const ZERO_FIELD: Field = { cost: () => 0, sample: (at, _ctx, out) => void out.fill(0, 0, at.x.length) }

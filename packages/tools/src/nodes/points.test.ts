@@ -17,6 +17,7 @@ import type { GraphStructure } from '../graph/types'
 import { defaultParams } from '../params'
 import { gridTool } from '../registry'
 import { hashOf, recordColor } from '../test-variants'
+import { warpNode } from './hills'
 import { noiseNode, octavesNode, rowNoiseNode } from './patterns'
 import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } from './points'
 
@@ -332,15 +333,16 @@ describe('Displace Points', () => {
             { w: 160, h: 247 },
         ]
         /** Prepares the same graph in each frame; the values and how many times they were calculated. */
-        const inFrames = (value: (at: Places) => number, frames: Size[]) => {
+        const inFrames = (value: (at: Places) => number, frames: Size[], node = (field: Field) => field) => {
             let calls = 0
-            const x: Field = {
+            const pattern: Field = {
                 cost: () => 1,
                 sample(at, { variant }, out) {
                     if (variant === 0) calls++
                     out.fill(value(at))
                 },
             }
+            const x = node(pattern)
             const key = `form${keys++}`
             const values = frames.map((frame) => {
                 const { displacement } = displacePointsNode.prepare!(
@@ -364,6 +366,24 @@ describe('Displace Points', () => {
             const sizes = [Math.fround(267 / 180), Math.fround(247 / 160)]
             expect(values).toEqual([...sizes, ...sizes])
         })
+
+        describe('Review Focus 2: a kept displacement and a pattern that reads the frame', () => {
+            const half = { w: 90, h: 133.5 }
+            const warped = (field: Field) => warpNode.lineArt({ warp: 0.6 }, ctx, { field }, undefined)
+
+            it.each<[string, (at: Places) => number, number]>([
+                ['reads the frame', (at) => at.frame.h, 2],
+                ['reads only the size', (at) => at.sizeY, 1],
+                ['reads nothing', () => 0.5, 1],
+            ])('%s, also behind Warp', (_name, value, calls) => {
+                expect(inFrames(value, [first, half, first, half]).calls).toBe(calls)
+                expect(inFrames(value, [first, half, first, half], warped).calls).toBe(calls)
+            })
+
+            it('gives each frame its own values', () => {
+                expect(inFrames((at) => at.frame.h, [first, half, first]).values).toEqual([267, 133.5, 267])
+            })
+        })
     })
 
     it('blocks give the same values as one call', () => {
@@ -379,7 +399,7 @@ describe('Displace Points', () => {
         const { displacement } = displace({ points, x })
         for (const variant of [0, 1] as const) {
             const whole = new Float64Array(40_000)
-            const at = { ...points.home, ...sheetSize(SMALL) }
+            const at = { ...points.home, ...sheetSize(SMALL), frame: SMALL }
             pattern.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance: 1e-4 }, whole)
             expect(displacement.filter((_, i) => i % 2 === variant)).toEqual(Float32Array.from(whole))
         }

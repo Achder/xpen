@@ -563,6 +563,7 @@ export function waveRows(p: P, frame: Size, pattern: Field, spend: Spend): WaveR
         z: new Float64Array(samples + 1),
         rows: n,
         ...sheetSize(frame),
+        frame,
     }
     const tolerance = reach > 0 ? toleranceFor(reach) : 0
     // the work of the full result, in a draft too: the same graph is always refused or never

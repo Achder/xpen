@@ -20,6 +20,7 @@ function placesOf(places: [number, number][], frame: Size, rows = 60): Places {
         z: new Float64Array(places.length),
         rows,
         ...sheetSize(frame),
+        frame,
     }
 }
 function valuesAt(field: Field, at: Places, variant: 0 | 1 = 0) {
@@ -99,6 +100,15 @@ it('the seed of the input moves the warp', () => {
     expect(values()).toEqual(values(0))
     // for a node after it
     expect(warp(hills({ seed: 0.3 }), 0.6).seed).toBe(0.3)
+})
+
+it('warp gives the frame on, but not the mm of the places before it', () => {
+    let seen: Places | undefined
+    const input: Field = { cost: () => 0, sample: (at, _ctx, out) => ((seen = at), void out.fill(0)) }
+    const at = placesOf([[0.5, 0.5]], tall)
+    valuesAt(warp(input, 0.6), { ...at, mmX: Float64Array.of(50), mmY: Float64Array.of(100) })
+    expect(seen!.frame).toBe(tall)
+    expect([seen!.mmX, seen!.mmY]).toEqual([undefined, undefined])
 })
 
 it('the two variants of hills are different', () => {

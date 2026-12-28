@@ -288,7 +288,7 @@ export const lift = defineNode({
     params: {},
     lineArt: (_p, { frame }, { points, height }) => {
         const by = new Float64Array(points.rows * points.columns)
-        const at = { ...points.home, ...sheetSize(frame) }
+        const at = { ...points.home, ...sheetSize(frame), frame }
         height.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 0 }, by)
         const moved = Array.from(allPoints(points), (v, i) => (i % 2 === 0 ? v : v + by[(i - 1) / 2]))
         return { count: 1, lines: [{ part: 0, points: moved }], hides: false }

@@ -87,8 +87,11 @@ type Displacement = { displacement: Float32Array }
 // an offset does not change the field. A drag runs a draft and then a full prepare for each step, so each keeps its own.
 // More than one, so that a few of these nodes in one graph do not drop each other's result.
 const KEPT = 4
-/** `size`: the form of the sheet, only when a field read it; without it the result is right for each form. */
-type Result = Displacement & { size?: string }
+/**
+ * `form` and `size`: those of the sheet, each only when a field read it; without them the result is right for each
+ * sheet.
+ */
+type Result = Displacement & { form?: string; size?: string }
 type Kept = (Result & { key: string })[]
 const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
@@ -100,6 +103,8 @@ const BLOCK = 16_384
 
 /** The form of a sheet: equal for two sheets with the same ratio of the sides. */
 const formOf = (frame: Size) => Object.values(sheetSize(frame)).join(' ')
+/** The size of a sheet in mm. */
+const sizeOf = ({ w, h }: Size) => `${w} ${h}`
 
 /** The values of the two fields at the homes of the points; a value that is not finite counts as 0. */
 function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number, frame: Size): Result {
@@ -108,6 +113,7 @@ function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, toleran
     const { x: hx, y: hy, z: hz, rows } = points.home
     const block = new Float64Array(Math.min(n, BLOCK))
     const { sizeX, sizeY } = sheetSize(frame)
+    let formRead = false
     let sizeRead = false
     const read = (field: Field, variant: 0 | 1, axis: 0 | 1) => {
         for (let start = 0; start < n; start += BLOCK) {
@@ -118,12 +124,16 @@ function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, toleran
                 z: hz.subarray(start, end),
                 rows,
                 get sizeX() {
-                    sizeRead = true
+                    formRead = true
                     return sizeX
                 },
                 get sizeY() {
-                    sizeRead = true
+                    formRead = true
                     return sizeY
+                },
+                get frame() {
+                    sizeRead = true
+                    return frame
                 },
             }
             const values = block.subarray(0, end - start)
@@ -137,7 +147,11 @@ function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, toleran
     }
     read(x, 0, 0)
     read(y, yVariant, 1)
-    return sizeRead ? { displacement: out, size: formOf(frame) } : { displacement: out }
+    return {
+        displacement: out,
+        form: formRead ? formOf(frame) : undefined,
+        size: sizeRead ? sizeOf(frame) : undefined,
+    }
 }
 
 /** Moves each point by the value of a field: `x` to the side, `y` up and down. */
@@ -177,7 +191,9 @@ export const displacePointsNode = defineNode({
         // see `Points.home`.
         const key = [keyOf('x'), yKey, rows, columns, x.cost(tolerance), y.cost(tolerance)].join('\n')
         const form = formOf(frame)
-        const result = kept[slot].find((r) => r.key === key && (r.size === undefined || r.size === form)) ?? {
+        const size = sizeOf(frame)
+        const fits = (r: Result) => (r.form ?? form) === form && (r.size ?? size) === size
+        const result = kept[slot].find((r) => r.key === key && fits(r)) ?? {
             key,
             ...sampleBoth(points, x, y, yKey === '' ? 1 : 0, tolerance, frame),
         }

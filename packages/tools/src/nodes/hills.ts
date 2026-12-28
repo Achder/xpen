@@ -75,6 +75,8 @@ export const warpNode = defineNode({
         const own = 2 + PASS_COST
         return {
             seed: input.seed,
+            foldSize: input.foldSize,
+            peak: input.peak,
             cost: (tolerance, limit = MAX_COST) => input.cost(tolerance, limit - own) + own,
             sample(at, ctx, out) {
                 const layer = layerNoise(input.seed ?? 0, ctx.variant)
@@ -96,6 +98,10 @@ export const warpNode = defineNode({
                         sizeY,
                         shortX,
                         shortY,
+                        // read only when the input needs it: Displace Points notes the read
+                        get frame() {
+                            return at.frame
+                        },
                     },
                     // the places have the scale and the shift
                     { ...ctx, scale: 1, shiftX: 0, shiftY: 0 },

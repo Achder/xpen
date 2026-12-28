@@ -248,6 +248,7 @@ export function displaceRows(p: P, frame: Size, pattern: Field, spend: Spend): R
         z: new Float64Array(samples + 1),
         rows: n,
         ...sheetSize(frame),
+        frame,
         shortX,
         shortY,
     }

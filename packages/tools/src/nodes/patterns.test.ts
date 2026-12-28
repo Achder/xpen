@@ -5,6 +5,7 @@ import { PASS_COST, workBudget, ZERO_FIELD, type Field, type FieldContext, type 
 import { gridSheet } from '../grid/grid'
 import { simplex3 } from '../noise'
 import { defaultParams, sanitizeParams } from '../params'
+import { warpNode } from './hills'
 import {
     combineNode,
     frequencyNode,
@@ -51,6 +52,7 @@ function gridPlaces({ xShapes, yShapes }: GridNoise): Places {
         rows: yShapes,
         sizeX: 1,
         sizeY: 1,
+        frame: { w: 100, h: 100 },
     }
     for (let y = 0; y < yShapes; y++) {
         for (let x = 0; x < xShapes; x++) {
@@ -243,6 +245,7 @@ function valuesAt(field: Field, places: [number, number][], rows = 1, variant: 0
         rows,
         sizeX: 1,
         sizeY: 1,
+        frame: { w: 100, h: 100 },
     }
     // old values in `out`: `sample` has to overwrite them
     const out = new Float64Array(places.length).fill(7)
@@ -374,6 +377,94 @@ it('the seed goes through the nodes that change a pattern', () => {
     expect(combine(wave({}), seeded).seed).toBe(0.3)
     expect(combine(noise(0, 0.9), seeded).seed).toBe(0)
     expect(wave({}).seed).toBeUndefined()
+})
+
+const warp = (field: Field, amount: number) => warpNode.lineArt({ warp: amount }, ctx, { field }, undefined)
+
+it('the fold size goes with the seed', () => {
+    const folded: Field = { ...constant(1), foldSize: 0.3 }
+    const all: Field[] = [
+        shift(folded, 0.1, 0.2),
+        frequency(folded, 2),
+        warp(folded, 0.6),
+        octaves(folded, 3, 2, 0.5),
+        remap(folded, 0, 1),
+        remap(folded, 0.5, 0.5),
+        combine(folded, wave({})),
+        combine(wave({}), folded),
+        combine(folded, { ...folded, foldSize: 0.7 }),
+    ]
+    expect(all.map((f) => f.foldSize)).toEqual(all.map(() => 0.3))
+    expect(shift(wave({}), 0.1, 0.2).foldSize).toBeUndefined()
+})
+
+describe('the peak of a pattern', () => {
+    const high: Field = { ...constant(1), peak: 1.35 }
+    const plain = noise(0.3, 0.9)
+
+    it.each<[string, Field, number | undefined]>([
+        ['Shift', shift(high, 0.1, 0.2), 1.35],
+        ['Frequency', frequency(high, 2), 1.35],
+        ['Warp', warp(high, 0.6), 1.35],
+        ['Octaves', octaves(high, 3, 2, 0.5), undefined],
+        ['Remap 0 to 1', remap(high, 0, 1), 1.175],
+        ['Remap 1 to 0', remap(high, 1, 0), 1.175],
+        ['Remap -1 to 0', remap(high, -1, 0), 1.175],
+        ['Remap with Clamp', remap(high, -1, 1, true), 1],
+        ['Remap 0 to 0.5 with Clamp', remap(high, 0, 0.5, true), 0.5],
+        ['Remap of a pattern with no peak', remap(plain, 0, 0.5), 0.5],
+        ['Remap to one value', remap(high, -0.4, -0.4), 0.4],
+        ['Combine add', combine(high, plain), 2.35],
+        ['Combine multiply', combine(high, high, 'multiply'), 1.35 * 1.35],
+        ['Combine min', combine(plain, high, 'min'), 1.35],
+        ['Combine max', combine(high, plain, 'max'), 1.35],
+    ])('%s', (_name, field, want) => {
+        if (want === undefined) expect(field.peak).toBeUndefined()
+        else expect(field.peak).toBeCloseTo(want, 12)
+    })
+
+    it('a chain with no finite peak still gives its values', () => {
+        let field = high
+        for (let i = 0; i < 15; i++) field = combine(field, field, 'multiply')
+        expect(field.peak).toBe(Infinity)
+        const flat = remap(plain, 0, 0)
+        const nodes = [remap(field, -1, 1), remap(field, 0, 1, true), combine(field, flat, 'multiply')]
+        for (const node of nodes) expect(valuesAt(node, [[0, 0]]).every(Number.isFinite)).toBe(true)
+        expect(remap(field, 0.2, 0.2).peak).toBe(0.2)
+    })
+})
+
+it('Shift keeps the side, Frequency does not', () => {
+    const cloth: Field = {
+        cost: () => 1,
+        sideMax: (frame) => frame.w / 10,
+        sample(_at, _c, out, side) {
+            out.fill(1)
+            side?.x.fill(2)
+        },
+    }
+    const at = gridPlaces({ ...defaults, xShapes: 2, yShapes: 1 })
+    const sideOf = (field: Field) => {
+        const side = { x: new Float64Array(2), y: new Float64Array(2) }
+        const c: FieldContext = { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 1e-4 }
+        field.sample(at, c, new Float64Array(2), side)
+        return [...side.x, ...side.y]
+    }
+    const shifted = shift(cloth, 0.1, 0.2)
+    expect(sideOf(shifted)).toEqual([2, 2, 0, 0])
+    expect(shifted.sideMax!({ w: 180, h: 267 })).toBe(18)
+    expect(shift(wave({}), 0.1, 0.2).sideMax).toBeUndefined()
+    const without = [
+        frequency(cloth, 1),
+        warp(cloth, 0.6),
+        octaves(cloth, 3, 2, 0.5),
+        remap(cloth, 0, 1),
+        combine(cloth, cloth),
+    ]
+    for (const field of without) {
+        expect(sideOf(field)).toEqual([0, 0, 0, 0])
+        expect(field.sideMax).toBeUndefined()
+    }
 })
 
 it('remap', () => {

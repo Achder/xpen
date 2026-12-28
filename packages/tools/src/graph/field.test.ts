@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest'
 import { draftPrepare } from '../draft'
-import { FULL_TOLERANCE, sheetSize, shortSides, toleranceFor, type Places } from './field'
+import { FULL_TOLERANCE, millimetres, sheetSize, shortSides, toleranceFor, type Places } from './field'
 
 it('short sides', () => {
     const middle = { x: Float64Array.of(0.5), y: Float64Array.of(0.5), z: new Float64Array(1), rows: 1 }
     const inShortSides = (w: number, h: number) => {
-        const { x, y } = shortSides({ ...middle, ...sheetSize({ w, h }) })
+        const { x, y } = shortSides({ ...middle, ...sheetSize({ w, h }), frame: { w, h } })
         return [x[0], y[0]]
     }
     const long = 267 / 180 / 2
@@ -16,11 +16,31 @@ it('short sides', () => {
     const exact: Places = {
         ...middle,
         ...sheetSize({ w: 180, h: 267 }),
+        frame: { w: 180, h: 267 },
         shortX: Float64Array.of(3),
         shortY: Float64Array.of(4),
     }
     expect(shortSides(exact).x).toBe(exact.shortX)
     expect(shortSides(exact).y).toBe(exact.shortY)
+})
+
+it('places in mm', () => {
+    const frame = { w: 180, h: 267 }
+    const middle: Places = {
+        x: Float64Array.of(0.5),
+        y: Float64Array.of(0.5),
+        z: new Float64Array(1),
+        rows: 1,
+        ...sheetSize(frame),
+        frame,
+    }
+    const { x, y } = millimetres(middle)
+    expect([x[0], y[0]]).toEqual([90, 133.5])
+
+    // exact positions of the source are not calculated again
+    const exact: Places = { ...middle, mmX: Float64Array.of(3), mmY: Float64Array.of(4) }
+    expect(millimetres(exact).x).toBe(exact.mmX)
+    expect(millimetres(exact).y).toBe(exact.mmY)
 })
 
 it('a draft leaves out half a millimetre, but is never finer than the full result', () => {

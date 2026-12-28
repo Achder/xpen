@@ -244,6 +244,7 @@ export const octavesNode = defineNode({
         if (input === ZERO_FIELD) return input
         return {
             seed: input.seed,
+            foldSize: input.foldSize,
             cost: octavesCost(octaves, gain, input),
             sample(at, ctx, out) {
                 const n = at.x.length
@@ -289,6 +290,8 @@ export const frequencyNode = defineNode({
         if (input === ZERO_FIELD) return input
         return {
             seed: input.seed,
+            foldSize: input.foldSize,
+            peak: input.peak,
             cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
             sample(at, ctx, out) {
                 const { scale, shiftX, shiftY } = ctx
@@ -337,9 +340,12 @@ export const shiftNode = defineNode({
         if (input === ZERO_FIELD) return input
         return {
             seed: input.seed,
+            foldSize: input.foldSize,
+            peak: input.peak,
+            sideMax: input.sideMax,
             cost: (tolerance, limit) => input.cost(tolerance, limit) + PASS_COST,
-            sample(at, ctx, out) {
-                input.sample(at, { ...ctx, shiftX: ctx.shiftX - x, shiftY: ctx.shiftY - y }, out)
+            sample(at, ctx, out, side) {
+                input.sample(at, { ...ctx, shiftX: ctx.shiftX - x, shiftY: ctx.shiftY - y }, out, side)
             },
         }
     },
@@ -404,8 +410,12 @@ export const combineNode = defineNode({
         if (a === ZERO_FIELD) return b
         if (b === ZERO_FIELD) return a
         const value = operationOf(operation)
+        // the smaller of two values can be the one further below 0
+        const peak = operationOf(operation === 'min' ? 'max' : operation)
         return {
             seed: a.seed ?? b.seed,
+            foldSize: a.foldSize ?? b.foldSize,
+            peak: peak(a.peak ?? 1, b.peak ?? 1),
             cost: combineCost(a, b),
             sample(at, ctx, out) {
                 const half = { ...ctx, tolerance: ctx.tolerance / 2 }
@@ -456,20 +466,29 @@ export const remapNode = defineNode({
     },
     lineArt({ min, max, clamp }, _ctx, { field: input }) {
         const range = max - min
-        const { seed } = input
+        const { seed, foldSize } = input
         if (range === 0) {
-            return { seed, cost: () => 0, sample: (at, _ctx, out) => void out.fill(min, 0, at.x.length) }
+            return {
+                seed,
+                foldSize,
+                peak: Math.abs(min),
+                cost: () => 0,
+                sample: (at, _ctx, out) => void out.fill(min, 0, at.x.length),
+            }
         }
+        const remapped = (v: number) => min + ((v + 1) / 2) * range
+        const inputPeak = clamp ? 1 : (input.peak ?? 1)
         /** The input may be less exact where the range gets smaller. */
         const inputTolerance = (tolerance: number) => (tolerance * 2) / Math.abs(range)
         return {
             seed,
+            foldSize,
+            peak: Math.max(Math.abs(remapped(-inputPeak)), Math.abs(remapped(inputPeak))),
             cost: (tolerance, limit) => input.cost(inputTolerance(tolerance), limit) + PASS_COST,
             sample(at, ctx, out) {
                 input.sample(at, { ...ctx, tolerance: inputTolerance(ctx.tolerance) }, out)
                 for (let i = 0, n = at.x.length; i < n; i++) {
-                    const v = clamp ? inUnits(out[i]) : out[i]
-                    out[i] = min + ((v + 1) / 2) * range
+                    out[i] = remapped(clamp ? inUnits(out[i]) : out[i])
                 }
             },
         }
