@@ -18,6 +18,7 @@ import { twistSheet } from '../twist/twist'
 import { wavesSheet } from '../waves/waves'
 import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
+import { addSubGraph } from './edit'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import { groupPath, nodesIn } from './groups'
 import { MAX_SOCKETS } from './limits'
@@ -25,7 +26,7 @@ import { getNodeType, nodeTypes } from './nodes'
 import { missingNodeTypes, panelSchema } from './panel'
 import { coreSplits, expandSplits, expandSubGraphs, gridChain, ringsChain, subGraphs, type SplitStep } from './splits'
 import { graphOf, testTypes } from './test-nodes'
-import { defineNode, type NodeLookup, type SpecOverride, type Template } from './types'
+import { defineNode, type Graph, type NodeLookup, type SpecOverride, type Template } from './types'
 import { toolOf, valuesOf } from './values'
 
 /** Shapes through, with one param: a chain node that owns a key of the old node. */
@@ -794,6 +795,71 @@ describe('a graph with the Displaced Rows node of an older build', () => {
         expect(g.groups).toEqual([{ ...template.groups![0], inputs }])
         // the range of Scale holds for the number too
         expect(toolOf(g).resolve(valuesOf(g)).scale).toBe(30)
+    })
+})
+
+describe('the node order of a sub graph', () => {
+    it.each([
+        ['wave-rows', 'Rows', 'Noise'],
+        ['displaced-rows', 'Lines', 'Noise'],
+    ])('a new %s group shows the section %s before %s', (type, first, second) => {
+        const g = addSubGraph(getTemplate('swirly')!.graph, type, { x: 0, y: 300 })
+        const sections = Object.values(panelSchema(g, null)).map((spec) => spec.section ?? '')
+        const at = (section: string) => sections.findIndex((s) => s.startsWith(`${section} · `))
+        expect(at(first)).toBeGreaterThanOrEqual(0)
+        expect(at(second)).toBeGreaterThan(at(first))
+    })
+
+    it.each(['waves', 'displace'])('a stored %s graph with the pattern nodes first opens as before', async (id) => {
+        const template = getTemplate(id)!.graph
+        const core = template.nodes.find((n) => n.id === 'core')!
+        const inner = template.nodes.filter((n) => n.group === 'core-group' && n !== core)
+        const rest = template.nodes.filter((n) => n !== core && !inner.includes(n))
+        const merge = { id: 'n1', type: 'merge', x: 0, y: 300, params: {} }
+        const frame = { w: 100, h: 150 }
+        const result = async (g: Graph) => {
+            const tool = toolOf(g)
+            const values = { ...valuesOf(g), rows: 20, detail: 50 }
+            const data = await tool.prepare!(values, { frame })
+            return {
+                specs: Object.entries(tool.params as ParamSchema).map(([key, { visibleWhen: _, ...spec }]) => [
+                    key,
+                    spec,
+                ]),
+                art: hashOf(tool.lineArt(values, { frame }, data)),
+                color: recordColor(tool, values, { frame }, data),
+            }
+        }
+        // also with one more node: the graph is then no built-in tool, but has the sheet of the template
+        for (const more of [[], [merge]]) {
+            const old = sanitizeGraph(
+                { ...template, nodes: [...inner, core, ...rest, ...more] },
+                getNodeType,
+                template
+            )!
+            expect(old.nodes[0]).toEqual(inner[0])
+            expect(await result(old)).toEqual(await result({ ...template, nodes: [...template.nodes, ...more] }))
+        }
+    })
+})
+
+describe('the values of a node of an old type', () => {
+    const load = (type: string, params: unknown, id: string) =>
+        sanitizeGraph({
+            nodes: [
+                { id: 'n1', type, x: 0, y: 0, params },
+                { id: 'plot', type: 'plot', x: 0, y: 0, params: {} },
+            ],
+        })!.nodes.find((n) => n.id === id)!.params.frequency
+
+    it.each([
+        ['displaced-rows', 'scale', 0.2, 30, 4],
+        ['warped-grid', 'noiseFreq', 0.1, 3, 0.78821],
+    ])('%s: %s has the range and the default of the old node', (type, key, min, max, def) => {
+        const of = (params: unknown) => load(type, params, 'n1-freq')
+        expect([of({ [key]: 0 }), of({ [key]: 45 }), of({ [key]: 1.25 })]).toEqual([min, max, 1.25])
+        for (const bad of ['7', NaN, null]) expect(of({ [key]: bad })).toBe(def)
+        for (const none of [{}, undefined, [], Object.create({ [key]: 2 })]) expect(of(none)).toBe(def)
     })
 })
 

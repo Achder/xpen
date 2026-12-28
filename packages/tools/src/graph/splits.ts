@@ -1,6 +1,7 @@
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
 import { gridSheet } from '../grid/grid'
+import { sanitizeParams } from '../params'
 import { wavesSheet } from '../waves/waves'
 import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_SOCKETS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
@@ -165,9 +166,12 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
 export interface SubGraph {
     /** The name of the group. */
     name: string
-    /** Has the default of each param of the old node, for a new group. */
+    /** Has each param of the old node: its range and its default. */
     sheet: ParamSchema
-    /** `x`, `y`: from the old node. The node with `suffix: ''` keeps the old id and is the output. */
+    /**
+     * `x`, `y`: from the old node. The node with `suffix: ''` keeps the old id and is the output. In the order in which
+     * the panel shows their sections.
+     */
     nodes: readonly { suffix: string; type: string; x: number; y: number }[]
     /** Between these nodes, by suffix. */
     wires: readonly { from: string; to: string; input: string }[]
@@ -231,8 +235,8 @@ export const subGraphs = new Map<string, SubGraph>([
             name: 'Wave Rows',
             sheet: wavesSheet,
             nodes: [
-                { suffix: 'noise', type: 'row-noise', x: 0, y: 0 },
                 { suffix: '', type: 'wave-lines', x: 180, y: 0 },
+                { suffix: 'noise', type: 'row-noise', x: 0, y: 0 },
             ],
             wires: [{ from: 'noise', to: '', input: 'pattern' }],
             // in the order of the old node
@@ -271,10 +275,11 @@ export const subGraphs = new Map<string, SubGraph>([
             name: 'Displaced Rows',
             sheet: displaceSheet,
             nodes: [
+                { suffix: '', type: 'lifted-rows', x: 500, y: 0 },
                 { suffix: 'hills', type: 'hills', x: 0, y: 0 },
-                { suffix: 'warp', type: 'warp', x: 140, y: 0 },
+                // in a lower row: a wire from Hills to Frequency goes free above it
+                { suffix: 'warp', type: 'warp', x: 140, y: 80 },
                 { suffix: 'freq', type: 'frequency', x: 280, y: 0 },
-                { suffix: '', type: 'lifted-rows', x: 460, y: 0 },
             ],
             wires: [
                 { from: 'hills', to: 'warp', input: 'field' },
@@ -430,8 +435,8 @@ interface Replaced {
 /**
  * An untrusted stored graph with each node of an old type (`subGraphs`) replaced by its sub graph in a group at the
  * place of the node; the rest follows the rules of `expandSplits`, but no other node moves: the group is as wide as the
- * node was. Number wires and shown sockets go with their param. null when the id of a new group is taken: the graph is
- * invalid, as with the id of a new node.
+ * node was. The values are checked with the sheet of the old node first. Number wires and shown sockets go with their
+ * param. null when the id of a new group is taken: the graph is invalid, as with the id of a new node.
  */
 export function expandSubGraphs(raw: unknown): unknown {
     if (!isRecord(raw)) return raw
@@ -485,7 +490,8 @@ export function expandSubGraphs(raw: unknown): unknown {
             continue
         }
         const stored = own(r.node, 'params')
-        const old = isRecord(stored) ? stored : {}
+        // the new nodes can have another range and default than the old one
+        const old = sanitizeParams(r.sub.sheet, stored)
         const storedSockets = own(r.node, 'sockets')
         const sockets = (Array.isArray(storedSockets) ? storedSockets.slice(0, MAX_SOCKETS) : []).flatMap(
             (key: unknown) => moved(id, key) ?? []
@@ -493,7 +499,7 @@ export function expandSubGraphs(raw: unknown): unknown {
         for (const n of r.sub.nodes) {
             const params: Rec = {}
             for (const [key, to] of Object.entries(r.sub.keys)) {
-                if (to.suffix === n.suffix && Object.hasOwn(old, key)) params[to.key] = old[key]
+                if (to.suffix === n.suffix) params[to.key] = old[key]
             }
             const newId = partId(id, n.suffix)
             const next: Rec = { id: newId, type: n.type, x: r.x + n.x, y: r.y + n.y, group: r.group, params }
