@@ -1,13 +1,19 @@
 import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
-import { orbChain } from '../graph/splits'
+import { draftPrepare } from '../draft'
+import { workBudget, ZERO_FIELD, type Field, type Places, type Spend } from '../graph/field'
+import { orbChain, subGraphs } from '../graph/splits'
 import { noRun } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
-import type { PackedLines, PackedParts } from '../occlude'
+import { bumpsNode } from '../nodes/bumps'
+import { bendNode, foldsNode } from '../nodes/folds'
+import { hillsNode } from '../nodes/hills'
+import { combineNode, frequencyNode, noiseNode, waveNode } from '../nodes/patterns'
+import { unpackLines, type PackedLines, type PackedParts } from '../occlude'
 import { orbTool } from '../registry'
 import { sharedSpecMismatches } from '../test-variants'
-import { deformPoint, orbColoursNode, orbSheet, orbSlices, orbSlicesNode } from './orb'
+import { ballSlicesNode, deformPoint, orbColoursNode, orbSheet, orbSlices } from './orb'
 
 type Params = Parameters<typeof orbTool.lineArt>[0]
 type SliceParams = Parameters<typeof orbSlices>[0]
@@ -26,6 +32,18 @@ const slices = (p: Params) => p as SliceParams
 const dataOf = (data: unknown, id: string) => (data as Record<string, unknown>)[id]
 type Core = { outlines: PackedLines; index: Uint16Array }
 
+const ctx = { frame }
+/** The pattern of the Orb template for the flat values of the tool. */
+const bumpsOf = (p: Params) =>
+    frequencyNode.lineArt(
+        { frequency: p.grain as number },
+        ctx,
+        { field: bumpsNode.lineArt({ seed: p.seed as number }, ctx, {}, undefined) },
+        undefined
+    )
+/** A pattern with the same value everywhere. */
+const flat = (value: number): Field => ({ cost: () => 1, sample: (_at, _ctx, out) => void out.fill(value) })
+
 const plain = { dents: 0 }
 const xs = (l: number[]) => l.filter((_, k) => k % 2 === 0)
 const ys = (l: number[]) => l.filter((_, k) => k % 2 === 1)
@@ -41,7 +59,7 @@ describe('orbTool', () => {
 
     it('with no dents and no deform, the rings are the ellipses of a sphere seen at the tilt', () => {
         const p = slices(defaults({ ...plain, slices: 10, tilt: 30 }))
-        const rings = orbSlices(p)
+        const rings = orbSlices(p, ZERO_FIELD)
         expect(rings).toHaveLength(10)
         const c = Math.cos(Math.PI / 6)
         const s = Math.sin(Math.PI / 6)
@@ -56,18 +74,14 @@ describe('orbTool', () => {
         })
     })
 
-    it('Dents only roughen the surface a little', () => {
-        const p = slices(defaults({ dents: 0.06, grain: 6 }))
-        const q = [0, 0, 0]
-        for (let i = 0; i < 200; i++) {
-            const a = i * 0.7
-            const b = i * 1.3
-            const v = [Math.cos(a) * Math.cos(b), Math.sin(a) * Math.cos(b), Math.sin(b)]
-            deformPoint(p, v[0], v[1], v[2], q)
-            const r = Math.hypot(q[0], q[1], q[2])
-            expect(Math.abs(r - 1)).toBeLessThanOrEqual(0.06 + 1e-9)
+    it('Dents move each point in or out by the pattern', () => {
+        const smooth = all(orbSlices(slices(defaults(plain)), ZERO_FIELD))
+        const p = defaults({ dents: 0.06 })
+        for (const value of [1, -0.5]) {
+            const moved = all(orbSlices(slices(p), flat(value)))
+            moved.forEach((v, i) => expect(v).toBeCloseTo(smooth[i] * (1 + 0.06 * value), 12))
         }
-        expect(orbSlices(p)).not.toEqual(orbSlices(slices(defaults(plain))))
+        expect(all(orbSlices(slices(p), bumpsOf(p)))).not.toEqual(smooth)
     })
 
     it('each deform does one predictable thing', () => {
@@ -99,11 +113,11 @@ describe('orbTool', () => {
     })
 
     it('Stretch and Bend show in the drawn rings', () => {
-        const base = all(orbSlices(slices(defaults({ ...plain, tilt: 20 }))))
-        const long = all(orbSlices(slices(defaults({ ...plain, tilt: 20, stretch: 1 }))))
+        const base = all(orbSlices(slices(defaults({ ...plain, tilt: 20 })), ZERO_FIELD))
+        const long = all(orbSlices(slices(defaults({ ...plain, tilt: 20, stretch: 1 })), ZERO_FIELD))
         expect(span(xs(long))).toBeGreaterThan(1.5 * span(xs(base)))
         // bent up: the end rings sit higher than the middle ring
-        const bent = orbSlices(slices(defaults({ ...plain, tilt: 20, bend: 120, slices: 11 })))
+        const bent = orbSlices(slices(defaults({ ...plain, tilt: 20, bend: 120, slices: 11 })), ZERO_FIELD)
         const mid = (l: number[]) => (Math.max(...ys(l)) + Math.min(...ys(l))) / 2
         expect(mid(bent[0])).toBeGreaterThan(mid(bent[5]) + 0.3)
         expect(mid(bent[10])).toBeGreaterThan(mid(bent[5]) + 0.3)
@@ -189,14 +203,15 @@ describe('the Orb chain', () => {
     /** Depth order is not slice order: noisy rings seen almost edge on. */
     const mixed = { slices: 160, tilt: 1, dents: 0.06, grain: 12 }
 
-    it('Orb Slices has the 15 slice keys of the sheet and Orb Colours the 7 colour keys, with the same specs', () => {
+    it('the three slice nodes have the 15 slice keys of the sheet and Orb Colours the 7 colour keys, same specs', () => {
         expect(sliceKeys).toHaveLength(15)
         expect(sliceKeys).toContain('fill')
         expect(sliceKeys.at(-1)).toBe('lobes')
-        expect(Object.keys(orbSlicesNode.params)).toEqual(sliceKeys)
+        expect(Object.keys(subGraphs.get('orb-slices')!.keys)).toEqual(sliceKeys)
+        expect(Object.keys(ballSlicesNode.params)).toEqual(sliceKeys.filter((key) => key !== 'grain' && key !== 'seed'))
         expect(Object.keys(orbColoursNode.params)).toEqual(colourKeys)
         const sheet = orbSheet as Record<string, unknown>
-        for (const [key, spec] of Object.entries(orbSlicesNode.params)) expect(spec).toBe(sheet[key])
+        for (const [key, spec] of Object.entries(ballSlicesNode.params)) expect(spec).toBe(sheet[key])
         for (const [key, spec] of Object.entries(orbColoursNode.params)) expect(spec).toBe(sheet[key])
     })
 
@@ -206,10 +221,10 @@ describe('the Orb chain', () => {
 
     it('the compiled tool runs in the worker', () => {
         expect(orbTool.worker).toBe(true)
-        expect(orbSlicesNode.worker).toBe(true)
+        expect(ballSlicesNode.worker).toBe(true)
     })
 
-    it('prepares the outlines in Orb Slices; with Fill off Hidden Lines keeps no second copy', async () => {
+    it('prepares the outlines in Ball Slices; with Fill off Hidden Lines keeps no second copy', async () => {
         const p = defaults({ ...plain, fill: false, slices: 5 })
         const data = await orbTool.prepare!(p, { frame })
         expect(Object.keys(data as object)).toEqual(['core', 'core-hidden'])
@@ -233,9 +248,10 @@ describe('the Orb chain', () => {
     })
 
     it('numbers the outlines back to front as shapes, and their parts by the slice index', async () => {
-        const p = slices(defaults(mixed))
-        const data = await orbSlicesNode.prepare!(p, { frame }, {}, noRun)
-        const v: ShapeLines = orbSlicesNode.lineArt(p, { frame }, {}, data)
+        const p = defaults(mixed)
+        const inputs = { pattern: bumpsOf(p) }
+        const data = await ballSlicesNode.prepare!(slices(p), ctx, inputs, noRun)
+        const v: ShapeLines = ballSlicesNode.lineArt(slices(p), ctx, inputs, data)
         expect(v.count).toBe(160)
         expect(v.shapeCount).toBe(160)
         expect(v.hides).toBe(false)
@@ -276,5 +292,115 @@ describe('the Orb chain', () => {
             expect(out.map((l) => l.pen)).toEqual(parts.map(pen))
             expect(new Set(out.map((l) => l.pen))).toEqual(new Set([2, 5]))
         }
+    })
+})
+
+describe('the pattern of a ball', () => {
+    const run = (p: Params, pattern: Field, f = frame, spend: Spend = noRun.spend) =>
+        ballSlicesNode.prepare!(slices(p), { frame: f }, { pattern }, { ...noRun, spend }) as Core
+    const linesOf = (data: Core) => unpackLines(data.outlines).map(({ points }) => Array.from(points))
+    function expectInFrame(lines: number[][]) {
+        for (const line of lines) {
+            expect(line.every(Number.isFinite)).toBe(true)
+            for (const [v, max] of [
+                [xs(line), frame.w],
+                [ys(line), frame.h],
+            ] as const) {
+                expect(Math.min(...v)).toBeGreaterThanOrEqual(-1e-6)
+                expect(Math.max(...v)).toBeLessThanOrEqual(max + 1e-6)
+            }
+        }
+    }
+    const bumps = bumpsNode.lineArt({ seed: 0.37 }, ctx, {}, undefined)
+    const wave = waveNode.lineArt({ shape: 'square', angle: 30, phase: 0.1 }, ctx, {}, undefined)
+    const folds = foldsNode.lineArt(
+        { folds: 3, foldScale: 0.5, sharpness: 1.6, flowAngle: 20, slide: 0.5, seed: 0.4 },
+        ctx,
+        {},
+        undefined
+    )
+    const patterns: [string, Field][] = [
+        ['Noise', noiseNode.lineArt({ seed: 0.3, time: 0 }, ctx, {}, undefined)],
+        ['a square Wave', wave],
+        ['Hills', hillsNode.lineArt({ style: 'smooth', octaves: 3, seed: 7 }, ctx, {}, undefined)],
+        ['Folds and Bend', bendNode.lineArt({ warp: 0.5, warpScale: 0.6 }, ctx, { field: folds }, undefined)],
+        ['Bumps and Wave', combineNode.lineArt({ operation: 'add' }, ctx, { a: bumps, b: wave }, undefined)],
+    ]
+
+    it.each(patterns)('Review Focus 1: another pattern shapes the ball: %s', (_name, pattern) => {
+        for (const tilt of [1, 89]) {
+            const lines = linesOf(run(defaults({ dents: 0.06, tilt }), pattern))
+            expect(lines).toHaveLength(22)
+            expectInFrame(lines)
+            for (const line of lines) expect(line.slice(-2)).toEqual(line.slice(0, 2))
+            expect(lines).not.toEqual(linesOf(run(defaults({ dents: 0, tilt }), pattern)))
+        }
+    })
+
+    it('Review Focus 3: no pattern gives a smooth ball', () => {
+        const unread: Field = {
+            cost: () => {
+                throw new Error('cost read')
+            },
+            sample: () => {
+                throw new Error('pattern read')
+            },
+        }
+        const smooth = orbSlices(slices(defaults({ dents: 0, slices: 10 })), ZERO_FIELD)
+        for (const [dents, pattern] of [
+            [0.06, ZERO_FIELD],
+            [0, unread],
+        ] as const) {
+            expect(orbSlices(slices(defaults({ dents, slices: 10 })), pattern)).toEqual(smooth)
+            const spend = () => {
+                throw new Error('spent')
+            }
+            expect(() => run(defaults({ dents }), pattern, frame, spend)).not.toThrow()
+        }
+    })
+
+    it('values that are not finite count as 0, large ones are cut', () => {
+        const repeat = (values: number[]): Field => ({
+            cost: () => 1,
+            sample(at, _ctx, out) {
+                for (let i = 0; i < at.x.length; i++) out[i] = values[i % values.length]
+            },
+        })
+        const p = defaults({ dents: 0.06 })
+        const lines = linesOf(run(p, repeat([NaN, Infinity, -Infinity, 1e300, -1e300])))
+        expectInFrame(lines)
+        expect(lines).toEqual(linesOf(run(p, repeat([0, 0, 0, 8, -8]))))
+    })
+
+    it('a pattern that costs too much is refused, in a draft too', () => {
+        // with 2,000 the full result is over the limit, and the points of a draft alone are not
+        for (const cost of [2_000, 10_000]) {
+            for (const mode of [draftPrepare, (fn: () => unknown) => fn()]) {
+                const pattern = { ...flat(1), cost: () => cost }
+                expect(() => mode(() => run(defaults({ slices: 160 }), pattern, frame, workBudget()))).toThrow(
+                    'too much calculation'
+                )
+            }
+        }
+    })
+
+    it.each([
+        { w: 180, h: 267 },
+        { w: 267, h: 180 },
+    ])('a pattern is read on the ball, in the square of the short side: $w × $h', (f) => {
+        let rings = 0
+        const look = (at: Places) => {
+            rings++
+            expect(at).toMatchObject({ rows: 22, sizeX: 1, sizeY: 1, frame: { w: 180, h: 180 } })
+            const ball = at.ball!
+            for (let i = 0; i < at.x.length; i++) {
+                expect(Math.hypot(ball.x[i], ball.y[i], ball.z[i])).toBeCloseTo(1, 12)
+                expect(at.x[i]).toBeCloseTo((ball.x[i] + 1) / 2, 12)
+                expect(at.y[i]).toBeCloseTo((ball.y[i] + 1) / 2, 12)
+                expect(at.z[i]).toBeCloseTo(ball.z[i] / 2, 12)
+            }
+        }
+        run(defaults(), { cost: () => 1, sample: (at, _ctx, out) => (look(at), void out.fill(0)) }, f)
+        expect(rings).toBe(22)
     })
 })

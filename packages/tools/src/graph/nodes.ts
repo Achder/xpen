@@ -5,7 +5,7 @@ import { clothNode, fabricColoursNode, fabricPensNode } from '../fabric/fabric'
 import { gridColoursNode } from '../grid/grid'
 import { importNode } from '../import/tool'
 import { knotColoursNode, knotPensNode, knotTubeNode } from '../knot/knot'
-import { orbColoursNode, orbSlicesNode } from '../orb/orb'
+import { ballSlicesNode, orbColoursNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
 import { bumpsNode } from '../nodes/bumps'
 import { connectRowsNode } from '../nodes/connect-rows'
@@ -104,7 +104,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         displaceColoursNode,
         twistStackNode,
         twistColoursNode,
-        orbSlicesNode,
+        ballSlicesNode,
         orbColoursNode,
         knotTubeNode,
         knotPensNode,

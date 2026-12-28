@@ -2,16 +2,13 @@ import type { Size } from '@xpen/vector/types'
 import { expect, it } from 'vitest'
 import type { ToolContext } from '../define'
 import { ballPlaces, sheetSize, type Field, type Places } from '../graph/field'
-import { simplex3 } from '../noise'
 import { bumpsNode } from './bumps'
 import { bendNode } from './folds'
 import { warpNode } from './hills'
-import { frequencyNode, noiseNode, shiftNode } from './patterns'
+import { noiseNode, shiftNode } from './patterns'
 
 const ctx = {} as ToolContext
 const bumps = (seed = 0.37) => bumpsNode.lineArt({ seed }, ctx, {}, undefined)
-const frequency = (field: Field, value: number) =>
-    frequencyNode.lineArt({ frequency: value }, ctx, { field }, undefined)
 
 /** Places given in mm on a flat sheet. */
 function flatPlaces(places: [number, number][], frame: Size): Places {
@@ -54,26 +51,6 @@ const onBall = (n: number) =>
         return [x, r * Math.cos(a), r * Math.sin(a)]
     })
 const equalCount = (a: number[], b: number[]) => a.filter((v, i) => Object.is(v, b[i])).length
-
-it('bumps give the dents of Orb bit for bit', () => {
-    /** The noise lines of `deformPoint`. */
-    const dent = (grain: number, seed: number, [x, y, z]: [number, number, number]) => {
-        const f = grain
-        const s = (Math.abs(seed) % 1) * 173.1
-        const n =
-            simplex3(x * f + s, y * f - s, z * f) + 0.5 * simplex3(x * f * 2.3 - s, y * f * 2.3 + s, z * f * 2.3 + 5.1)
-        return 1 + 0.06 * (n / 1.5)
-    }
-    const places = onBall(500)
-    const at = roundPlaces(places)
-    for (const grain of [0.5, 3, 12]) {
-        for (const seed of [0, 0.37, 1]) {
-            const got = read(frequency(bumps(seed), grain), at).map((v) => 1 + 0.06 * v)
-            const want = places.map((p) => dent(grain, seed, p))
-            expect(equalCount(got, want)).toBe(500)
-        }
-    }
-})
 
 it.each([
     { w: 180, h: 267 },

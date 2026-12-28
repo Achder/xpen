@@ -1142,7 +1142,7 @@ test('a stored Twist graph of one core node loads as the 8 nodes of the template
     expect(toolOf(g).id).toBe('twist')
 })
 
-test('a stored Orb graph of one core node loads as the 8 nodes of the template, with its values', async () => {
+test('a stored Orb graph of one core node loads as the 10 nodes of the template, with its values', async () => {
     const core = {
         ...OLD_ORB_CORE,
         slices: 40,
@@ -1155,9 +1155,12 @@ test('a stored Orb graph of one core node loads as the 8 nodes of the template, 
     storeOld('orb', oldCoreGraph('orb', core, OLD_ORB_PINNED))
     await useStudio.persist.rehydrate()
     const g = graph('orb')
-    expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS].sort())
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...SPLIT_IDS, 'core-bumps', 'core-freq'].sort())
+    expect(g.groups!.map((x) => x.name)).toEqual(['Orb Slices'])
     expect(typesOf('orb')).toMatchObject({
-        core: 'orb-slices',
+        core: 'ball-slices',
+        'core-bumps': 'bumps',
+        'core-freq': 'frequency',
         'core-hidden': 'hidden-lines',
         'core-pens': 'spread-pens',
         'core-colours': 'orb-colours',

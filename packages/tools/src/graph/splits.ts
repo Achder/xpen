@@ -2,6 +2,7 @@ import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
 import { fabricSheet } from '../fabric/fabric'
 import { gridSheet } from '../grid/grid'
+import { orbSheet } from '../orb/orb'
 import { sanitizeParams } from '../params'
 import { wavesSheet } from '../waves/waves'
 import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_SOCKETS, MAX_WIRES } from './limits'
@@ -70,6 +71,7 @@ export const twistChain: readonly SplitStep[] = [
 
 /**
  * Orb: slices → `hidden` (hidden-lines) → `pens` (spread-pens) → `colours` (orb-colours) → `bg` (background).
+ * `orb-slices` is an old type: `subGraphs` replaces it in turn.
  */
 export const orbChain: readonly SplitStep[] = [
     { suffix: '', type: 'orb-slices', input: '' },
@@ -347,6 +349,40 @@ export const subGraphs = new Map<string, SubGraph>([
                 lightPitch: { suffix: '', key: 'lightPitch' },
                 sheen: { suffix: '', key: 'sheen' },
                 gloss: { suffix: '', key: 'gloss' },
+            },
+        },
+    ],
+    [
+        'orb-slices',
+        {
+            name: 'Orb Slices',
+            sheet: orbSheet,
+            nodes: [
+                { suffix: '', type: 'ball-slices', x: 360, y: 0 },
+                { suffix: 'bumps', type: 'bumps', x: 0, y: 0 },
+                { suffix: 'freq', type: 'frequency', x: 180, y: 0 },
+            ],
+            wires: [
+                { from: 'bumps', to: 'freq', input: 'field' },
+                { from: 'freq', to: '', input: 'pattern' },
+            ],
+            // in the order of the old node
+            keys: {
+                slices: { suffix: '', key: 'slices' },
+                tilt: { suffix: '', key: 'tilt' },
+                fill: { suffix: '', key: 'fill' },
+                rotation: { suffix: '', key: 'rotation' },
+                scale: { suffix: '', key: 'scale' },
+                dents: { suffix: '', key: 'dents' },
+                grain: { suffix: 'freq', key: 'frequency' },
+                seed: { suffix: 'bumps', key: 'seed' },
+                stretch: { suffix: '', key: 'stretch' },
+                flatten: { suffix: '', key: 'flatten' },
+                taper: { suffix: '', key: 'taper' },
+                bend: { suffix: '', key: 'bend' },
+                twist: { suffix: '', key: 'twist' },
+                lobeDepth: { suffix: '', key: 'lobeDepth' },
+                lobes: { suffix: '', key: 'lobes' },
             },
         },
     ],

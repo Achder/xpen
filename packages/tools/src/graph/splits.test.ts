@@ -514,7 +514,9 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         old.exposed = old.exposed.filter((ref) => ref !== 'core.tilt' && ref !== 'core.back')
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
-        expect(params('core')).toMatchObject({ slices: 160, tilt: 1, dents: 0.06, grain: 12, fill: true })
+        expect(params('core')).toMatchObject({ slices: 160, tilt: 1, dents: 0.06, fill: true })
+        expect(params('core-freq')).toEqual({ frequency: 12 })
+        expect(g.groups).toEqual(template.graph.groups)
         expect(params('core-hidden')).toEqual({})
         expect(params('core-pens')).toEqual({ pens: [2, 3] })
         expect(params('core-colours').front).toBe('#123456')
@@ -526,6 +528,56 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('orb')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3], penMode: 'multi' })
+    })
+
+    it('a stored orb-slices graph loads as the graph of the template', () => {
+        const template = getTemplate('orb')!.graph
+        const changed = { slices: 40, tilt: 60, dents: 0.05, fill: true, seed: 0.21, twist: 90 }
+        const { seed, ...ball } = changed
+        const values: Record<string, Record<string, unknown>> = { core: ball, 'core-bumps': { seed } }
+        const moved = ['core-bumps', 'core-freq']
+        const unpinned = ['core.slices', 'core-bumps.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const number = { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 20 } }
+        const slices = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => !moved.includes(n.id))
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...defaultParams(orbSheet), ...changed }
+                        return { id: 'core', type: 'orb-slices', x: 0, y: 0, params }
+                    }),
+                number,
+            ],
+            wires: [...template.wires.filter((w) => !moved.includes(w.from)), wire('n1', 'core', 'grain')],
+            exposed: pins.map((ref) => ref.replace('core-freq.frequency', 'core.grain')),
+        }
+        const one = oldGraph('orb', { ...defaultParams(orbSheet), ...changed })
+        const old = {
+            ...one,
+            nodes: [...one.nodes, number],
+            wires: [...one.wires, wire('n1', 'core', 'grain')],
+            exposed: one.exposed.filter((ref) => ref !== 'core.slices' && ref !== 'core.seed'),
+        }
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        for (const stored of [slices, old]) {
+            const g = sanitizeGraph(stored, getNodeType, template)!
+            expect(g.nodes.slice(0, -1)).toEqual(
+                template.nodes.map((n) => {
+                    const next = { ...n, params: { ...n.params, ...values[n.id] } }
+                    return n.id === 'core-freq' ? { ...next, sockets: ['frequency'] } : next
+                })
+            )
+            const wires = [...template.wires, wire('n1', 'core-freq', 'frequency')]
+            expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+            expect(new Set(g.exposed)).toEqual(new Set(pins))
+            expect(g.groups).toEqual(template.groups)
+            // the range of Grain holds for the number too
+            expect(toolOf(g).resolve(valuesOf(g)).grain).toBe(12)
+        }
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Orb Slices', outputs: ['core'] }])
     })
 
     it('loads a Knot graph with grid lines, multi pens, changed values and two pins removed', () => {
@@ -859,6 +911,7 @@ describe('the node order of a sub graph', () => {
         ['wave-rows', 'Rows', 'Noise'],
         ['displaced-rows', 'Lines', 'Noise'],
         ['fabric-sheet', 'Flow', 'Light'],
+        ['orb-slices', 'Sphere', 'Texture'],
     ])('a new %s group shows the section %s before %s', (type, first, second) => {
         const g = addSubGraph(getTemplate('swirly')!.graph, type, { x: 0, y: 300 })
         const sections = Object.values(panelSchema(g, null)).map((spec) => spec.section ?? '')
