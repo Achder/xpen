@@ -52,8 +52,9 @@ function patternOf(p: Params): Field {
     const rippled = ripplesNode.lineArt(nodeParams(p), { frame }, { field: folds }, undefined)
     return bendNode.lineArt(nodeParams(p), { frame }, { field: rippled }, undefined)
 }
+type Run = Parameters<NonNullable<typeof clothNode.prepare>>[3]
 /** The prepared data of the Cloth node for the flat values of the tool. */
-const clothOf = (p: Params, pattern = patternOf(p), f = frame, run: { keyOf(): string; spend: Spend } = noRun) =>
+const clothOf = (p: Params, pattern = patternOf(p), f = frame, run: Run = noRun) =>
     clothNode.prepare!(nodeParams(p), { frame: f }, { pattern }, run) as Core
 
 function record() {
@@ -518,8 +519,8 @@ describe('the pattern of a Cloth', () => {
     const count = (budget: Spend, p: Params, pattern: Field, f = frame) =>
         clothOf(p, pattern, f, {
             ...noRun,
-            spend(cost, places) {
-                budget(cost, places)
+            spend(cost, places, kept) {
+                budget(cost, places, kept)
                 throw new Error('counted')
             },
         })
@@ -542,6 +543,18 @@ describe('the pattern of a Cloth', () => {
             for (let i = 0; i < 150; i++) expect(one).toThrow()
             expect(one).toThrow('too much calculation')
         })
+    })
+
+    it('flat cloths that keep too many points together are refused, in a draft too', () => {
+        const p = defaults({ rows: 400, detail: 600 })
+        for (const mode of [draftPrepare, (fn: () => unknown) => fn()]) {
+            const budget = workBudget()
+            const one = () => mode(() => count(budget, p, ZERO_FIELD))
+            // less than half a million points each, and as much calculation: far below the work limit
+            for (let i = 0; i < 20; i++) expect(one).toThrow('counted')
+            for (let i = 0; i < 20; i++) expect(one).toThrow()
+            expect(one).toThrow('The cloths of this graph have too many points')
+        }
     })
 
     it('the largest settings of Fabric need less than half of the work limit', () => {

@@ -110,17 +110,34 @@ export const MAX_COST = 10_000
  */
 export const PASS_COST = 0.1
 
-/** Counts `cost` pattern calculations for each of `places` places; throws when the sum of all calls is over the limit. */
-export type Spend = (cost: number, places: number) => void
+/**
+ * The points that the cloths of one `prepare` may keep together. A flat cloth costs almost no calculation, but each point
+ * stays in memory: 40 bytes in the prepared data and 40 in the copy of the render worker, so 0.8 GB at the limit, and
+ * the lines of the cloths on top.
+ */
+const MAX_KEPT_POINTS = 10_000_000
 
-/** The work of one `prepare`: one budget for all its nodes, as a graph can hold many heavy ones. */
+/**
+ * Counts `cost` pattern calculations for each of `places` places, and `kept` points that stay in memory after the
+ * prepare (default 0). Throws when one of the two sums of all calls is over its limit: call it before the arrays are made.
+ */
+export type Spend = (cost: number, places: number, kept?: number) => void
+
+/** The work and the kept points of one `prepare`: one budget for all its nodes, as a graph can hold many heavy ones. */
 export function workBudget(): Spend {
     let work = 0
-    return (cost, places) => {
+    let points = 0
+    return (cost, places, kept = 0) => {
         work += cost * places
+        points += kept
         // written so that NaN and Infinity are refused too
         if (!(work <= MAX_WORK)) {
             throw new Error('This pattern needs too much calculation. Use fewer octaves or fewer points.')
+        }
+        if (!(points <= MAX_KEPT_POINTS)) {
+            throw new Error(
+                'The cloths of this graph have too many points. Use fewer cloths, fewer rows or less detail.'
+            )
         }
     }
 }

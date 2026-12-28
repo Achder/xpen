@@ -382,9 +382,10 @@ function fabricGrid(p: P, frame: Size, pattern: Field, spend: Spend): Data {
     const top = frame.h / 2 - (rows * spacing) / 2
     const drawCols = p.lines !== 'rows'
     const fullCols = Math.max(1, Math.round((Math.max(20, p.detail) * (frame.w + 2 * bleedX)) / frame.w))
-    // the work of the full grid, in a draft too: the same graph is always refused or never; + 1 for the cloth itself, as
-    // a pattern can cost nothing
-    spend(pattern.cost(FULL_TOLERANCE) + 1, (rows + 1) * (fullCols + 1))
+    // the work and the points of the full grid, in a draft too: the same graph is always refused or never; + 1 for the
+    // cloth itself, as a pattern can cost nothing
+    const points = (rows + 1) * (fullCols + 1)
+    spend(pattern.cost(FULL_TOLERANCE) + 1, points, points)
     const step = (frame.w + 2 * bleedX) / fullCols
     const colStep = Math.max(1, Math.round(spacing / step))
     // A draft keeps every f-th grid column only (the last one stays at the right edge). Column lines stay in place, so
