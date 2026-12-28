@@ -56,8 +56,14 @@ export function Slider({
     const startRef = useRef(onEditStart)
     const endRef = useRef(onEditEnd)
     const endActive = useRef<(() => void) | null>(null)
+    /** Whether the value is outside the ends of the track, and whether the press now down moved the thumb. */
+    const outside = useRef(false)
+    const moved = useRef(false)
+    const changeRef = useRef(onChange)
 
     useEffect(() => {
+        changeRef.current = onChange
+        outside.current = value < range.min || value > range.max
         commitRef.current = onCommit
         startRef.current = onEditStart
         endRef.current = onEditEnd
@@ -68,10 +74,17 @@ export function Slider({
 
     function beginDrag(e: PointerEvent<HTMLInputElement>) {
         if (e.button !== 0 || endActive.current) return
-        const end = () => {
+        moved.current = false
+        const end = (ev?: Event) => {
             window.removeEventListener('pointerup', end)
             window.removeEventListener('pointercancel', end)
             endActive.current = null
+            // The thumb is at the end already, so the input reports no change for a press there.
+            if (ev?.type === 'pointerup' && outside.current && !moved.current && inputRef.current) {
+                const at = Number(inputRef.current.value)
+                changeRef.current(at)
+                commitRef.current?.(at)
+            }
             endRef.current?.()
         }
         endActive.current = end
@@ -151,7 +164,10 @@ export function Slider({
                 // a screen reader would read the place of the thumb
                 aria-valuetext={thumb === value ? undefined : format(value, step)}
                 onPointerDown={beginDrag}
-                onChange={(e) => onChange(Number(e.target.value))}
+                onChange={(e) => {
+                    moved.current = true
+                    onChange(Number(e.target.value))
+                }}
                 onDoubleClick={() => {
                     const next = reset ?? mountValue.current
                     onChange(next)

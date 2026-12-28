@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 import { Slider } from '../src'
 
@@ -74,4 +75,59 @@ test('pointercancel also ends the edit', () => {
     fireEvent.pointerDown(screen.getByRole('slider', { name: 'Scale' }))
     fireEvent(window, new Event('pointercancel'))
     expect(onEditEnd).toHaveBeenCalledTimes(1)
+})
+
+/** A slider from 0 to 1 for a value up to 10, and what it calls, in order. */
+function outside(value: number) {
+    const calls: string[] = []
+    function Host() {
+        const [v, setV] = useState(value)
+        return (
+            <Slider
+                {...base}
+                min={-10}
+                max={10}
+                range={{ min: 0, max: 1 }}
+                reset={0.3}
+                value={v}
+                onChange={(n) => {
+                    calls.push(`change ${n}`)
+                    setV(n)
+                }}
+                onCommit={(n) => calls.push(`commit ${n}`)}
+                onEditStart={() => calls.push('start')}
+                onEditEnd={() => calls.push('end')}
+            />
+        )
+    }
+    render(<Host />)
+    return { calls, input: screen.getByRole('slider', { name: 'Scale' }) }
+}
+
+test.each([
+    [5, 1],
+    [-5, 0],
+])('a press that leaves the value %d outside the slider sets the end %d, in the same edit', (value, end) => {
+    const { calls, input } = outside(value)
+    fireEvent.pointerDown(input)
+    expect(calls).toEqual(['start'])
+    fireEvent.pointerUp(window)
+    expect(calls).toEqual(['start', `change ${end}`, `commit ${end}`, 'end'])
+    // the value is in the range now: the next press changes nothing
+    fireEvent.pointerDown(input)
+    fireEvent.pointerUp(window)
+    expect(calls.slice(4)).toEqual(['start', 'end'])
+    fireEvent.doubleClick(input)
+    expect(calls.slice(6)).toEqual(['change 0.3', 'commit 0.3'])
+})
+
+test('a cancelled press and a press that moved the slider do not set the end', () => {
+    const { calls, input } = outside(5)
+    fireEvent.pointerDown(input)
+    fireEvent(window, new Event('pointercancel'))
+    expect(calls).toEqual(['start', 'end'])
+    fireEvent.pointerDown(input)
+    fireEvent.input(input, { target: { value: '0.5' } })
+    fireEvent.pointerUp(window)
+    expect(calls.slice(2)).toEqual(['start', 'change 0.5', 'end'])
 })
