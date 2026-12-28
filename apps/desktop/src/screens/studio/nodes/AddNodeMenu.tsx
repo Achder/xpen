@@ -8,6 +8,8 @@ export interface AddNodeMenuProps {
 
 const GROUPS = [
     { category: 'source', title: 'Sources' },
+    { category: 'pattern', title: 'Patterns' },
+    { category: 'points', title: 'Points' },
     { category: 'modify', title: 'Modifiers' },
 ] as const
 
@@ -54,7 +56,16 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
     }, [open])
 
     return (
-        <div ref={root} className="relative">
+        <div
+            ref={root}
+            className="relative"
+            onKeyDown={(e) => {
+                // an open menu takes the key, also with the focus on its button: the editor must not leave the group
+                if (!open || e.key !== 'Escape') return
+                e.stopPropagation()
+                close()
+            }}
+        >
             <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
                 Add node
             </Button>
@@ -64,10 +75,7 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
                     aria-label="Add node"
                     className="absolute top-full left-0 z-10 mt-1 flex max-h-[min(18rem,calc(100cqh-4rem))] w-56 flex-col gap-2 overflow-y-auto rounded-sm border border-line bg-surface p-2 shadow-xl"
                     onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                            e.stopPropagation()
-                            close()
-                        } else if (e.key === 'Enter' && e.target instanceof HTMLInputElement && matches[0]) {
+                        if (e.key === 'Enter' && e.target instanceof HTMLInputElement && matches[0]) {
                             e.preventDefault()
                             add(matches[0].type)
                         }

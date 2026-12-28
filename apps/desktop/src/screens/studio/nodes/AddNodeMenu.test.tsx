@@ -32,7 +32,7 @@ test('typing narrows the list, Enter adds the first match and closes', async () 
     expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test('the sources come first, then the modifiers, each group by name', async () => {
+test('the list has the parts in order, each by name', async () => {
     await open()
     const groups = screen.getAllByRole('heading').map((h) => ({
         title: h.textContent,
@@ -40,7 +40,7 @@ test('the sources come first, then the modifiers, each group by name', async () 
             .getAllByRole('button')
             .map((b) => b.textContent!),
     }))
-    expect(groups.map((g) => g.title)).toEqual(['Sources', 'Modifiers'])
+    expect(groups.map((g) => g.title)).toEqual(['Sources', 'Patterns', 'Points', 'Modifiers'])
     for (const { names } of groups) expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
 })
 

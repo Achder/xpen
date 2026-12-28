@@ -1,56 +1,81 @@
 import type { SocketType } from '@xpen/tools'
 import { cn } from '@xpen/ui'
-import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { memo } from 'react'
-import type { FlowNode } from './flow-model'
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
+import { memo, useEffect, useRef } from 'react'
+import type { FlowNode, FlowSocket } from './flow-model'
 
-const SOCKET_TITLES: Record<SocketType, string> = {
-    art: 'Art',
-    shapes: 'Shapes',
-    field: 'Field',
-    points: 'Points',
+/** Each socket type has a shape of its own; its colour (`wire-<type>` in styles.css) is also the one of its wires. */
+const SOCKETS: Record<SocketType, { title: string; className: string }> = {
+    art: { title: 'Art', className: 'wire-art' },
+    shapes: { title: 'Shapes', className: 'wire-shapes rounded-none' },
+    field: {
+        title: 'Field',
+        className: 'wire-field size-[11px] rounded-none [clip-path:polygon(50%_0,100%_50%,50%_100%,0_50%)]',
+    },
+    points: {
+        title: 'Points',
+        className: 'wire-points rounded-none border-2 border-(color:--xy-handle-background-color) bg-surface',
+    },
 }
 
-/** A socket: round for art, square for shapes. */
-function SocketHandle({ type, id, socket }: { type: 'source' | 'target'; id?: string; socket: SocketType }) {
+/** A socket: round for art, square for shapes, a diamond for a field, a square with a hole for points. */
+function SocketHandle({ type, socket }: { type: 'source' | 'target'; socket: FlowSocket }) {
+    const { title, className } = SOCKETS[socket.type]
     return (
         <Handle
             type={type}
             position={type === 'target' ? Position.Left : Position.Right}
-            id={id}
-            title={SOCKET_TITLES[socket]}
-            data-socket={socket}
-            className={socket === 'shapes' ? 'rounded-none' : undefined}
+            id={socket.handle}
+            title={title}
+            className={className}
         />
     )
 }
 
+/** One row for each socket of a side, with its label. */
+function SocketRows({ type, sockets }: { type: 'source' | 'target'; sockets: readonly FlowSocket[] }) {
+    return sockets.map((socket) => (
+        <div key={socket.handle} className={cn('relative px-3 pb-1.5 text-muted', type === 'source' && 'text-right')}>
+            {socket.label}
+            <SocketHandle type={type} socket={socket} />
+        </div>
+    ))
+}
+
 /**
- * A graph node in the editor: its name, an input socket on the left for each input (with the input's label when there
- * are several) and the output socket on the right. The params stay in the panel.
+ * An item of the open level: its name, the input sockets on the left and the output sockets on the right. A side with
+ * one socket has it beside the name, a side with several has a row with a label for each. A group has a double border; a
+ * node outside the open group is faint. The params stay in the panel.
  */
-const GraphNodeView = memo(function GraphNodeView({ data, selected }: NodeProps<FlowNode>) {
-    const { name, inputs, outputType } = data
-    const labelled = inputs.length > 1
+const GraphNodeView = memo(function GraphNodeView({ id, data, selected }: NodeProps<FlowNode>) {
+    const { kind, name, inputs, outputs } = data
+    // The library measures the sockets when the size of the node changes. A border socket can come, go or change place
+    // while the size stays, and its wire would end at the old place or not show.
+    const updateInternals = useUpdateNodeInternals()
+    const sockets = JSON.stringify([inputs.map((s) => s.handle), outputs.map((s) => s.handle)])
+    const measured = useRef(sockets)
+    useEffect(() => {
+        if (measured.current === sockets) return
+        measured.current = sockets
+        updateInternals(id)
+    }, [id, sockets, updateInternals])
+
     return (
         <div
             className={cn(
-                'min-w-24 rounded-md border bg-surface font-mono text-xs text-text',
-                selected ? 'border-accent' : 'border-line'
+                'min-w-24 rounded-md border bg-surface font-mono text-xs',
+                kind === 'group' && 'border-4 border-double',
+                kind === 'outside' ? 'border-dashed bg-bg text-muted' : 'text-text',
+                selected ? 'border-accent' : kind === 'group' ? 'border-muted' : 'border-line'
             )}
         >
             <div className="relative px-3 py-1.5">
                 {name}
-                {inputs.length === 1 && <SocketHandle type="target" id={inputs[0].key} socket={inputs[0].type} />}
-                {outputType && <SocketHandle type="source" socket={outputType} />}
+                {inputs.length === 1 && <SocketHandle type="target" socket={inputs[0]} />}
+                {outputs.length === 1 && <SocketHandle type="source" socket={outputs[0]} />}
             </div>
-            {labelled &&
-                inputs.map((input) => (
-                    <div key={input.key} className="relative px-3 pb-1.5 text-muted">
-                        {input.label}
-                        <SocketHandle type="target" id={input.key} socket={input.type} />
-                    </div>
-                ))}
+            {inputs.length > 1 && <SocketRows type="target" sockets={inputs} />}
+            {outputs.length > 1 && <SocketRows type="source" sockets={outputs} />}
         </div>
     )
 })

@@ -40,7 +40,24 @@
         --xy-controls-box-shadow: none;
         --xy-attribution-background-color: color-mix(in srgb, var(--color-surface) 70%, transparent);
     }
-    /* A socket: a small circle, accent under the pointer and while a wire is drawn from or to it. */
+    /* The colour of a socket type, on its handles and its wires (a selected wire and a handle in use are accent). */
+    .wire-art {
+        --wire: var(--color-muted);
+    }
+    .wire-shapes {
+        --wire: var(--color-wire-shapes);
+    }
+    .wire-field {
+        --wire: var(--color-wire-field);
+    }
+    .wire-points {
+        --wire: var(--color-wire-points);
+    }
+    [class*='wire-'] {
+        --xy-edge-stroke: var(--wire);
+        --xy-handle-background-color: var(--wire);
+    }
+    /* A socket: small (its shape is in GraphNodeView), accent under the pointer and while a wire is drawn from or to it. */
     .react-flow__handle {
         width: 8px;
         height: 8px;

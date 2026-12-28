@@ -1,67 +1,118 @@
-import { getNodeType, nodeName, type Graph, type NodeInput, type SocketType, type Wire } from '@xpen/tools'
+import type { levelOf, LevelItem, LevelWire, SocketType, Wire } from '@xpen/tools'
 import type { Edge, Node } from '@xyflow/react'
 
-/** A graph node as the library shows it: its name and sockets, no params. */
-export type FlowNode = Node<{ name: string; inputs: readonly NodeInput[]; outputType: SocketType | null }, 'graph'>
-
-const NO_INPUTS: readonly NodeInput[] = []
+/** What the editor shows: the items and wires of the open group, or of the top level. */
+export type Level = ReturnType<typeof levelOf>
+export interface FlowSocket {
+    handle: string
+    label: string
+    type: SocketType
+}
+/** An item of the level as the library shows it: its name and sockets, no params. */
+export type FlowNode = Node<
+    { kind: LevelItem['kind']; name: string; inputs: readonly FlowSocket[]; outputs: readonly FlowSocket[] },
+    'graph'
+>
 
 export const edgeId = (w: Wire) => `${w.from}>${w.to}.${w.input}`
 
+const sameSockets = (a: readonly FlowSocket[], b: readonly FlowSocket[]) =>
+    a.length === b.length &&
+    a.every((s, i) => s.handle === b[i].handle && s.label === b[i].label && s.type === b[i].type)
+
+/** What the user can do with an item. Only the Plot node (a node with no output) and the outside items must stay. */
+function limits({ kind, outputs }: LevelItem): Partial<FlowNode> {
+    if (kind === 'outside') return { draggable: false, selectable: false, focusable: false, deletable: false }
+    return { deletable: kind === 'group' || outputs.length > 0 }
+}
+
 /**
- * The library nodes for a graph. A node of `prev` with the same id keeps its view state (selected, measured); a node
- * that is dragged keeps its position. A node of `prev` where nothing changed stays the same object.
+ * The library nodes for a level. A node of `prev` (the same level before) with the same id keeps its view state
+ * (selected, measured); a node that is dragged keeps its position. A node of `prev` where nothing changed stays the
+ * same object.
  */
-export function flowNodes(prev: readonly FlowNode[], graph: Graph): FlowNode[] {
+export function flowNodes(prev: readonly FlowNode[], level: Level): FlowNode[] {
     const before = new Map(prev.map((n) => [n.id, n]))
-    return graph.nodes.map((n) => {
-        const type = getNodeType(n.type)
-        const name = nodeName(graph, n.id)
-        const inputs = type?.inputs ?? NO_INPUTS
-        const outputType = type?.output ?? null
-        const p = before.get(n.id)
-        const position = p?.dragging ? p.position : { x: n.x, y: n.y }
+    return level.items.map((item) => {
+        const { id, kind, name, inputs, outputs } = item
+        const p = before.get(id)
+        const position = p?.dragging ? p.position : { x: item.x, y: item.y }
         if (
             p &&
             p.position.x === position.x &&
             p.position.y === position.y &&
             p.data.name === name &&
-            p.data.inputs === inputs &&
-            p.data.outputType === outputType
+            sameSockets(p.data.inputs, inputs) &&
+            sameSockets(p.data.outputs, outputs)
         )
             return p
-        // Only the Plot node (no output) cannot be deleted; a node of an unknown type can.
-        const deletable = type?.output !== null
-        return { ...p, id: n.id, type: 'graph', position, data: { name, inputs, outputType }, deletable }
+        return {
+            ...p,
+            id,
+            type: 'graph',
+            position,
+            data: { kind, name, inputs, outputs },
+            ...limits(item),
+            ...(kind === 'group' && { ariaLabel: `${name}, group` }),
+        }
     })
 }
 
-/** The library edges for a graph. An edge of `prev` with the same id (the same wire) stays, with its selection. */
-export function flowEdges(prev: readonly Edge[], graph: Graph): Edge[] {
+/**
+ * The library edges for a level. An edge of `prev` with the same id (the same wire) between the same sockets stays; one
+ * whose end is now in a group keeps its selection.
+ */
+export function flowEdges(prev: readonly Edge[], level: Level): Edge[] {
     const before = new Map(prev.map((e) => [e.id, e]))
-    return graph.wires.map((w) => {
-        const id = edgeId(w)
-        return before.get(id) ?? { id, source: w.from, target: w.to, targetHandle: w.input }
+    const typeOf = new Map(level.items.flatMap((i) => i.outputs.map((o) => [`${i.id}\0${o.handle}`, o.type])))
+    return level.wires.map(({ wire, source, sourceHandle, target, targetHandle }: LevelWire) => {
+        const id = edgeId(wire)
+        const p = before.get(id)
+        if (
+            p &&
+            p.source === source &&
+            p.sourceHandle === sourceHandle &&
+            p.target === target &&
+            p.targetHandle === targetHandle
+        )
+            return p
+        const className = `wire-${typeOf.get(`${source}\0${sourceHandle}`)}`
+        return { ...p, id, source, sourceHandle, target, targetHandle, className }
     })
 }
 
-/** The box a new node keeps free, px; a node of the graph counts as a box of this size too. */
+/** The box a new node keeps free, px; an item of the level counts as a box of this size too. */
 const SPOT_W = 160
 const SPOT_H = 72
 const SPOT_STEP = 80
 
-/** `at`, moved down by 80 px while a node of the graph overlaps a 160 x 72 box there: a new node does not hide one. */
-export function freeSpot(graph: Graph, at: { x: number; y: number }): { x: number; y: number } {
+/** `at`, moved down by 80 px while an item overlaps a 160 x 72 box there: a new node does not hide one. */
+export function freeSpot(
+    items: readonly { x: number; y: number }[],
+    at: { x: number; y: number }
+): { x: number; y: number } {
     let y = at.y
     const taken = (n: { x: number; y: number }) =>
         n.x < at.x + SPOT_W && at.x < n.x + SPOT_W && n.y < y + SPOT_H && y < n.y + SPOT_H
-    while (graph.nodes.some(taken)) y += SPOT_STEP
+    while (items.some(taken)) y += SPOT_STEP
     return { x: at.x, y }
 }
 
-/** The wire of a library connection; null when it has no target handle. */
-export function wireOf(c: { source: string; target: string; targetHandle?: string | null }): Wire | null {
-    return c.targetHandle ? { from: c.source, to: c.target, input: c.targetHandle } : null
+/**
+ * The wire between the real nodes for a library connection or edge of this level. null for an unknown socket, and for
+ * a wire that this level would not show: between two outside items, or from a group into itself.
+ */
+export function wireOf(
+    level: Level,
+    c: { source: string; sourceHandle?: string | null; target: string; targetHandle?: string | null }
+): Wire | null {
+    const source = level.items.find((i) => i.id === c.source)
+    const target = level.items.find((i) => i.id === c.target)
+    const output = source?.outputs.find((o) => o.handle === c.sourceHandle)
+    const input = target?.inputs.find((i) => i.handle === c.targetHandle)
+    if (!source || !target || !output || !input || source === target) return null
+    if (source.kind === 'outside' && target.kind === 'outside') return null
+    return { from: output.from, ...input.wire }
 }
 
 /**

@@ -1,6 +1,7 @@
 import { Button, ErrorNote } from '@xpen/ui'
 import {
     exposedKey,
+    groupPath,
     nodeName,
     panelSchema,
     structureKey,
@@ -151,16 +152,33 @@ export function StudioScreen({
     useTemplates((s) => s.templates)
     const template = findTemplate(templateId)
     const toolName = template?.name ?? 'Template'
-    // The panel shows the pinned params, or all params of the selected node (while the graph has that node). A template
-    // change or closing the editor gives back the pinned params.
+    // The panel shows the pinned params (in an open group: the ones of its nodes), all params of the selected node or
+    // the pinned ones of the selected group. An item counts as selected only on the open level. A template change or
+    // closing the editor gives back the top level with nothing selected.
     const [selected, setSelected] = useState<string | null>(initialSelectedNode ?? null)
+    /** The ids of the open group and the groups around it, from the outermost; empty at the top level. */
+    const [openPath, setOpenPath] = useState<string[]>([])
     const [seen, setSeen] = useState({ templateId, editorOpen })
+    // An open group that the graph has no more (undo, a preset) gives its place to the nearest group around it.
+    const open = openPath.filter((id) => graph.groups?.some((g) => g.id === id)).at(-1) ?? null
+    const pathNow = groupPath(graph, open).map((g) => g.id)
     if (seen.templateId !== templateId || seen.editorOpen !== editorOpen) {
         setSeen({ templateId, editorOpen })
-        if (seen.templateId !== templateId || !editorOpen) setSelected(null)
+        if (seen.templateId !== templateId || !editorOpen) {
+            setSelected(null)
+            setOpenPath([])
+        }
+    } else if (pathNow.join() !== openPath.join()) {
+        setOpenPath(pathNow)
+        if (open !== openPath.at(-1)) setSelected(null)
     }
-    const selectedNode = selected !== null && graph.nodes.some((n) => n.id === selected) ? selected : null
-    const schema = useMemo(() => panelSchema(graph, selectedNode), [graph, selectedNode])
+    const level = open ?? undefined
+    const selectedNode = graph.nodes.some((n) => n.id === selected && n.group === level) ? selected : null
+    const selectedItem = graph.groups?.some((g) => g.id === selected && g.parent === level) ? selected : selectedNode
+    /** What the panel is about; null: the whole graph. */
+    const shownItem = selectedItem ?? open
+    const schema = useMemo(() => panelSchema(graph, shownItem), [graph, shownItem])
+    const noParams = selectedNode === null ? 'This group has no pinned parameters' : 'This node has no parameters'
     const pins = useMemo(() => {
         const exposed = new Set(graph.exposed)
         const keyOf = (key: string) => exposedKey(graph, key)
@@ -397,8 +415,13 @@ export function StudioScreen({
                                     key={templateId}
                                     templateId={templateId}
                                     graph={graph}
-                                    selected={selectedNode}
+                                    selected={selectedItem}
                                     onSelect={setSelected}
+                                    open={open}
+                                    onOpen={(id) => {
+                                        setOpenPath(groupPath(graph, id).map((g) => g.id))
+                                        setSelected(null)
+                                    }}
                                 />
                             </Suspense>
                         </section>
@@ -433,21 +456,23 @@ export function StudioScreen({
                     </div>
                 )}
                 <PresetMenu key={templateId} templateId={templateId} graph={graph} />
-                {selectedNode !== null && (
+                {shownItem !== null && (
                     <div className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
                             <span className="min-w-0 truncate text-sm font-semibold text-text">
-                                {nodeName(graph, selectedNode)}
+                                {nodeName(graph, shownItem)}
                             </span>
-                            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
-                                Show pinned
-                            </Button>
+                            {selectedItem !== null && (
+                                <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                                    Show pinned
+                                </Button>
+                            )}
                         </div>
                         {Object.keys(schema).length === 0 ? (
-                            <p className="text-sm text-muted">This node has no parameters.</p>
+                            <p className="text-sm text-muted">{noParams}.</p>
                         ) : (
                             visibleParams(schema, params, mode).length === 0 && (
-                                <p className="text-sm text-muted">This node has no parameters in this mode.</p>
+                                <p className="text-sm text-muted">{noParams} in this mode.</p>
                             )
                         )}
                     </div>

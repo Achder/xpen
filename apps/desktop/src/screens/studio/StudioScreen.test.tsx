@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { getTemplate, gridTool, valuesOf, withValue, type ParamValue } from '@xpen/tools'
+import { getTemplate, gridTool, groupItems, valuesOf, withValue, type ParamValue } from '@xpen/tools'
 import type { Size } from '@xpen/vector/types'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ServerInfo } from '../../lib/server'
@@ -9,8 +9,18 @@ import { useSettings } from '../../state/settings'
 import { resetStudioStore, useStudio } from '../../state/studio'
 import { resetTemplatesStore } from '../../state/templates'
 import { FakeClient, fakePlotter, fakeProfile, fakeStatus } from '../../test/fake-client'
+import type { NodeEditorProps } from './nodes/NodeEditor'
 import { createPrepareRunner, type AnyTool } from './prepare-runner'
 import { StudioScreen } from './StudioScreen'
+
+// The library of the real editor needs a layout. This one shows nothing and gives the test what the screen passes in.
+let editor: NodeEditorProps | null = null
+vi.mock('./nodes/NodeEditor', () => ({
+    default: (props: NodeEditorProps) => {
+        editor = props
+        return null
+    },
+}))
 
 const info: ServerInfo = { url: 'http://fake', embedded: false, simulate: false }
 const initialSettings = useSettings.getInitialState()
@@ -24,6 +34,7 @@ function lightGrid() {
 }
 
 beforeEach(async () => {
+    editor = null
     resetServerStore()
     resetStudioStore()
     resetTemplatesStore()
@@ -285,6 +296,93 @@ test('closing the node editor gives back the pinned params', () => {
 
     act(() => useStudio.getState().setEditorOpen(false))
     expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+})
+
+/** The screen with the node editor open, and what it passes to the editor. */
+async function withEditor() {
+    useStudio.getState().setEditorOpen(true)
+    render(<StudioScreen />)
+    await waitFor(() => expect(editor).not.toBeNull())
+    return {
+        view: () => ({ open: editor!.open, selected: editor!.selected }),
+        open: (id: string | null) => act(() => editor!.onOpen(id)),
+        select: (id: string | null) => act(() => editor!.onSelect(id)),
+    }
+}
+/** One undo step: the items in a new group. */
+function group(templateId: string, ids: string[]) {
+    const s = useStudio.getState()
+    useStudio.setState({ graphs: { ...s.graphs, [templateId]: groupItems(s.graphs[templateId], ids) } })
+}
+
+test('Review Focus 5: undo of the open group goes to its parent level and clears the selection', async () => {
+    const e = await withEditor()
+    act(() => group('grid', ['core-noise', 'core-octaves']))
+    act(() => group('grid', ['core-freq']))
+    // g1 (noise, octaves) and g2 (freq) are in core-group; a third one is in g1
+    act(() => group('grid', ['core-noise']))
+    e.open('g3')
+    e.select('core-noise')
+    expect(e.view()).toEqual({ open: 'g3', selected: 'core-noise' })
+
+    act(() => useStudio.temporal.getState().undo())
+    expect(e.view()).toEqual({ open: 'g1', selected: null })
+    // the nearest one that is left: g1 and g2 go in one step
+    act(() => useStudio.temporal.getState().undo(2))
+    expect(e.view()).toEqual({ open: 'core-group', selected: null })
+    // a redo does not open it again
+    act(() => useStudio.temporal.getState().redo(3))
+    expect(e.view()).toEqual({ open: 'core-group', selected: null })
+})
+
+test('a selection counts only on the open level', async () => {
+    const e = await withEditor()
+    e.select('core-group')
+    expect(e.view().selected).toBe('core-group')
+    e.open('core-group')
+    expect(e.view()).toEqual({ open: 'core-group', selected: null })
+    e.select('core-hidden')
+    expect(e.view().selected).toBeNull()
+    e.select('core-noise')
+    expect(e.view().selected).toBe('core-noise')
+    e.open(null)
+    expect(e.view()).toEqual({ open: null, selected: null })
+})
+
+test('an open group shows its pinned params, a selected node in it all its params', async () => {
+    const e = await withEditor()
+    act(() => useStudio.getState().setExposed('grid', ['core-noise.time'], false))
+    expect(controls().getByLabelText('Border')).toBeInTheDocument()
+
+    e.open('core-group')
+    expect(controls().getByText('Warped Grid')).toBeInTheDocument()
+    expect(controls().getByLabelText('Noise Freq')).toBeInTheDocument()
+    expect(controls().queryByLabelText('Time')).toBeNull()
+    expect(controls().queryByLabelText('Border')).toBeNull()
+    expect(controls().queryByRole('button', { name: /^Pin / })).toBeNull()
+    expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
+
+    e.select('core-noise')
+    expect(controls().getByLabelText('Time')).toBeInTheDocument()
+    expect(controls().getByRole('button', { name: 'Pin Time' })).toBeInTheDocument()
+    await userEvent.click(controls().getByRole('button', { name: 'Show pinned' }))
+    expect(e.view()).toEqual({ open: 'core-group', selected: null })
+    expect(controls().getByLabelText('Noise Freq')).toBeInTheDocument()
+})
+
+test('a template change and a closed editor go back to the top level', async () => {
+    const e = await withEditor()
+    e.open('core-group')
+    act(() => useStudio.getState().setTemplate('swirly'))
+    expect(e.view().open).toBeNull()
+    act(() => useStudio.getState().setTemplate('grid'))
+    expect(e.view().open).toBeNull()
+
+    e.open('core-group')
+    act(() => useStudio.getState().setEditorOpen(false))
+    expect(controls().getByLabelText('Border')).toBeInTheDocument()
+    act(() => useStudio.getState().setEditorOpen(true))
+    expect(e.view().open).toBeNull()
 })
 
 test('a selected node without params says so', () => {

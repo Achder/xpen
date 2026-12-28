@@ -71,10 +71,10 @@ export interface StudioState {
     /** The working graph becomes the template's graph. */
     resetParams(templateId: string): void
     // Graph edits of a template's working graph: each is one undo step, and none when the graph stays the same.
-    /** Adds a node of `type` at `at` (id `n<k>`). */
-    addNode(templateId: string, type: string, at: { x: number; y: number }): void
-    /** Removes the nodes (never the output node) with their wires and pins, and the wires. */
-    removeElements(templateId: string, nodeIds: readonly string[], wires: readonly Wire[]): void
+    /** Adds a node of `type` at `at` (id `n<k>`), in `group` (none: the top level). */
+    addNode(templateId: string, type: string, at: { x: number; y: number }, group?: string | null): void
+    /** Removes the nodes (never the output node) and the groups `ids` with their wires and pins, and the wires. */
+    removeElements(templateId: string, ids: readonly string[], wires: readonly Wire[]): void
     /** A drag: like setParam, moves inside a gesture or within 400 ms of each other are one undo step. */
     moveNodes(templateId: string, moves: readonly { id: string; x: number; y: number }[]): void
     /** Adds the wire when the graph stays valid; it replaces the wire into the same socket. */
@@ -357,11 +357,11 @@ export const useStudio = create<StudioState>()(
                     const template = findTemplate(templateId)
                     if (template) editGraph(templateId, () => template.graph)
                 },
-                addNode(templateId, type, at) {
-                    editGraph(templateId, (graph) => addNode(graph, type, at))
+                addNode(templateId, type, at, group) {
+                    editGraph(templateId, (graph) => addNode(graph, type, at, getNodeType, group))
                 },
-                removeElements(templateId, nodeIds, wires) {
-                    editGraph(templateId, (graph) => removeWires(removeNodes(graph, nodeIds), wires))
+                removeElements(templateId, ids, wires) {
+                    editGraph(templateId, (graph) => removeWires(removeNodes(graph, ids), wires))
                 },
                 moveNodes(templateId, moves) {
                     dragEdit = true

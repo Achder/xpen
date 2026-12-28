@@ -1,6 +1,6 @@
-import { getTemplate, type Graph } from '@xpen/tools'
+import { getTemplate, groupItems, levelOf, type Graph } from '@xpen/tools'
 import { describe, expect, test } from 'vitest'
-import { edgeId, flowEdges, flowNodes, freeSpot, wireOf } from './flow-model'
+import { edgeId, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode, type Level } from './flow-model'
 
 const knot = getTemplate('knot')!.graph
 /** The nodes of the Knot template, in the order of its graph. */
@@ -10,35 +10,40 @@ const withMerge: Graph = {
     nodes: [...knot.nodes, { id: 'n1', type: 'merge', x: 10, y: 20, params: {} }],
 }
 
+const top = (graph: Graph) => levelOf(graph, null)
+const grid = getTemplate('grid')!.graph
+/** The Warped Grid group, open. */
+const inside = () => levelOf(grid, 'core-group')
+
 describe('flowNodes', () => {
     test('nodes carry the socket types of their node type', () => {
-        const nodes = flowNodes([], getTemplate('swirly')!.graph)
+        const nodes = flowNodes([], top(getTemplate('swirly')!.graph))
         const node = (id: string) => nodes.find((n) => n.id === id)!.data
-        expect(node('core').outputType).toBe('shapes')
+        expect(node('core').outputs.map((o) => o.type)).toEqual(['shapes'])
         expect(node('core').inputs).toEqual([])
         expect(node('core-colours').inputs.map((i) => i.type)).toEqual(['shapes'])
-        expect(node('core-colours').outputType).toBe('art')
+        expect(node('core-colours').outputs.map((o) => o.type)).toEqual(['art'])
         expect(node('core-bg').inputs.map((i) => i.type)).toEqual(['art'])
-        expect(node('plot').outputType).toBeNull()
+        expect(node('plot').outputs).toEqual([])
     })
 
     test('gives one library node per graph node', () => {
-        const nodes = flowNodes([], withMerge)
+        const nodes = flowNodes([], top(withMerge))
         expect(nodes.map((n) => n.id)).toEqual([...KNOT_IDS, 'n1'])
         expect(nodes.every((n) => n.type === 'graph')).toBe(true)
         const merge = nodes.find((n) => n.id === 'n1')!
         expect(merge.position).toEqual({ x: 10, y: 20 })
         expect(merge.data.name).toBe('Merge')
-        expect(merge.data.inputs.map((i) => i.key)).toEqual(['back', 'front'])
-        expect(merge.data.outputType).toBe('art')
+        expect(merge.data.inputs.map((i) => i.handle)).toEqual(['back', 'front'])
+        expect(merge.data.outputs.map((o) => o.type)).toEqual(['art'])
         expect(nodes.find((n) => n.id === 'core')!.data.name).toBe('Knot Tube')
         expect(nodes.find((n) => n.id === 'place')!.position).toEqual({ x: 1100, y: 0 })
     })
 
     test('the Plot node is the only one that cannot be deleted', () => {
-        const nodes = flowNodes([], withMerge)
+        const nodes = flowNodes([], top(withMerge))
         expect(nodes.filter((n) => n.deletable === false).map((n) => n.id)).toEqual(['plot'])
-        expect(nodes.find((n) => n.id === 'plot')!.data.outputType).toBeNull()
+        expect(nodes.find((n) => n.id === 'plot')!.data.outputs).toEqual([])
     })
 
     test('names come from nodeName (labels and numbers)', () => {
@@ -50,52 +55,71 @@ describe('flowNodes', () => {
                 { id: 'n3', type: 'merge', x: 0, y: 0, label: 'Mine', params: {} },
             ],
         }
-        const nodes = flowNodes([], graph)
+        const nodes = flowNodes([], top(graph))
         expect(nodes.find((n) => n.id === 'n2')!.data.name).toBe('Merge 2')
         expect(nodes.find((n) => n.id === 'n3')!.data.name).toBe('Mine')
     })
 
-    test('a prev node keeps its view state', () => {
-        const prev = flowNodes([], knot).map((n) =>
+    test('a node keeps its view state while its level stays', () => {
+        const prev = flowNodes([], top(knot)).map((n) =>
             n.id === 'core' ? { ...n, selected: true, measured: { width: 80, height: 30 } } : n
         )
         const moved = { ...knot, nodes: knot.nodes.map((n) => (n.id === 'core' ? { ...n, x: 5 } : n)) }
-        const core = flowNodes(prev, moved).find((n) => n.id === 'core')!
+        const core = flowNodes(prev, top(moved)).find((n) => n.id === 'core')!
         expect(core.selected).toBe(true)
         expect(core.measured).toEqual({ width: 80, height: 30 })
         expect(core.position).toEqual({ x: 5, y: 0 })
     })
 
     test('a prev node that did not change stays the same object', () => {
-        const prev = flowNodes([], knot)
+        const prev = flowNodes([], top(knot))
         const moved = { ...knot, nodes: knot.nodes.map((n) => (n.id === 'core' ? { ...n, x: 5 } : n)) }
-        const next = flowNodes(prev, moved)
+        const next = flowNodes(prev, top(moved))
         expect(next.find((n) => n.id === 'place')).toBe(prev.find((n) => n.id === 'place'))
         expect(next.find((n) => n.id === 'core')).not.toBe(prev.find((n) => n.id === 'core'))
     })
 
     test('a dragged node keeps its position while the graph has another', () => {
-        const prev = flowNodes([], knot).map((n) =>
+        const prev = flowNodes([], top(knot)).map((n) =>
             n.id === 'core' ? { ...n, dragging: true, position: { x: 99, y: 42 } } : n
         )
-        const core = flowNodes(prev, knot).find((n) => n.id === 'core')!
+        const core = flowNodes(prev, top(knot)).find((n) => n.id === 'core')!
         expect(core.position).toEqual({ x: 99, y: 42 })
         expect(core.dragging).toBe(true)
     })
 
+    test('a group whose sockets change is a new object and keeps its view state', () => {
+        const prev = flowNodes([], top(grid)).map((n) => ({ ...n, selected: n.id === 'core-group' }))
+        const groups = grid.groups!.map((g) => ({ ...g, inputs: [{ node: 'core-displace', input: 'y' }] }))
+        const next = flowNodes(prev, top({ ...grid, groups }))
+        const group = next.find((n) => n.id === 'core-group')!
+        expect(group.data.inputs.map((i) => i.handle)).toEqual(['core-displace.y'])
+        expect(group.selected).toBe(true)
+        expect(next.find((n) => n.id === 'plot')).toBe(prev.find((n) => n.id === 'plot'))
+    })
+
+    test('an outside item cannot be moved, selected or deleted; a group can', () => {
+        const state = (n?: FlowNode) => [n?.draggable, n?.selectable, n?.deletable].map((x) => x !== false)
+        const outside = flowNodes([], inside()).find((n) => n.id === 'out:core-hidden')
+        expect(outside?.connectable).not.toBe(false)
+        expect(state(outside)).toEqual([false, false, false])
+        expect(state(flowNodes([], top(grid)).find((n) => n.id === 'core-group'))).toEqual([true, true, true])
+    })
+
     test('a node that is not in the graph is dropped', () => {
-        const prev = flowNodes([], withMerge)
-        expect(flowNodes(prev, knot).map((n) => n.id)).toEqual(KNOT_IDS)
+        const prev = flowNodes([], top(withMerge))
+        expect(flowNodes(prev, top(knot)).map((n) => n.id)).toEqual(KNOT_IDS)
     })
 })
 
 describe('flowEdges', () => {
     test('gives one library edge per wire', () => {
-        const edges = flowEdges([], knot)
+        const edges = flowEdges([], top(knot))
         expect(edges).toHaveLength(7)
         expect(edges[0]).toMatchObject({
             id: edgeId({ from: 'core', to: 'core-hidden', input: 'shapes' }),
             source: 'core',
+            sourceHandle: 'out',
             target: 'core-hidden',
             targetHandle: 'shapes',
         })
@@ -103,16 +127,30 @@ describe('flowEdges', () => {
     })
 
     test('a prev edge keeps its selection', () => {
-        const prev = flowEdges([], knot).map((e) => (e.id === 'core-colours>place.art' ? { ...e, selected: true } : e))
-        const edges = flowEdges(prev, knot)
+        const prev = flowEdges([], top(knot)).map((e) =>
+            e.id === 'core-colours>place.art' ? { ...e, selected: true } : e
+        )
+        const edges = flowEdges(prev, top(knot))
         expect(edges.find((e) => e.id === 'core-colours>place.art')!.selected).toBe(true)
         expect(edges.find((e) => e.id === 'place>border.art')!.selected).toBeFalsy()
     })
 
+    test('an edge moves to the group when its node goes into one', () => {
+        const prev = flowEdges([], top(knot))
+        const grouped = groupItems(knot, ['core-hidden', 'core-pens'])
+        const edges = flowEdges(prev, top(grouped))
+        expect(edges.find((e) => e.id === 'core>core-hidden.shapes')).toMatchObject({
+            source: 'core',
+            target: 'g1',
+            targetHandle: 'core-hidden.shapes',
+        })
+        expect(edges.find((e) => e.id === 'place>border.art')).toBe(prev.find((e) => e.id === 'place>border.art'))
+    })
+
     test('an edge whose wire is gone is dropped', () => {
-        const prev = flowEdges([], knot)
+        const prev = flowEdges([], top(knot))
         const fewer = { ...knot, wires: knot.wires.slice(1) }
-        expect(flowEdges(prev, fewer).map((e) => e.id)).toEqual([
+        expect(flowEdges(prev, top(fewer)).map((e) => e.id)).toEqual([
             'core-hidden>core-pens.shapes',
             'core-pens>core-join.shapes',
             'core-join>core-colours.shapes',
@@ -124,22 +162,71 @@ describe('flowEdges', () => {
 })
 
 describe('wireOf', () => {
-    test('a connection with a target handle is a wire', () => {
-        expect(wireOf({ source: 'a', target: 'b', targetHandle: 'front' })).toEqual({
-            from: 'a',
-            to: 'b',
-            input: 'front',
-        })
+    test('gives the real wire for a connection to a group socket and to an outside item', () => {
+        const wire = { from: 'core', to: 'core-hidden', input: 'shapes' }
+        expect(
+            wireOf(top(grid), {
+                source: 'core-group',
+                sourceHandle: 'core',
+                target: 'core-hidden',
+                targetHandle: 'shapes',
+            })
+        ).toEqual(wire)
+        expect(
+            wireOf(inside(), {
+                source: 'core',
+                sourceHandle: 'out',
+                target: 'out:core-hidden',
+                targetHandle: 'shapes',
+            })
+        ).toEqual(wire)
+        // into a group
+        const level = top(groupItems(knot, ['core-hidden', 'core-pens']))
+        expect(
+            wireOf(level, { source: 'core', sourceHandle: 'out', target: 'g1', targetHandle: 'core-hidden.shapes' })
+        ).toEqual(wire)
     })
 
-    test('a connection without a target handle is no wire', () => {
-        expect(wireOf({ source: 'a', target: 'b', targetHandle: null })).toBeNull()
-        expect(wireOf({ source: 'a', target: 'b' })).toBeNull()
+    test('every edge of a level gives its wire', () => {
+        for (const level of [top(knot), top(grid), inside()]) {
+            expect(flowEdges([], level).map((e) => wireOf(level, e))).toEqual(level.wires.map((w) => w.wire))
+        }
+    })
+
+    test('a connection with no or an unknown handle is no wire', () => {
+        const c = { source: 'core', sourceHandle: 'out', target: 'core-hidden', targetHandle: 'shapes' }
+        expect(wireOf(top(knot), c)).not.toBeNull()
+        for (const bad of [
+            { targetHandle: null },
+            { sourceHandle: null },
+            { targetHandle: 'nope' },
+            { source: 'nope' },
+            { target: 'nope' },
+        ])
+            expect(wireOf(top(knot), { ...c, ...bad })).toBeNull()
+    })
+
+    test('a wire that this level would not show is refused', () => {
+        const outputs = [{ handle: 'out', label: 'Output', type: 'art' as const, from: 'a' }]
+        const inputs = [{ handle: 'art', label: 'Art', type: 'art' as const, wire: { to: 'b', input: 'art' } }]
+        const item = { name: '', x: 0, y: 0, inputs, outputs }
+        const level: Level = {
+            items: [
+                { ...item, id: 'out:a', kind: 'outside' },
+                { ...item, id: 'out:b', kind: 'outside' },
+                { ...item, id: 'g1', kind: 'group' },
+            ],
+            wires: [],
+        }
+        const c = (source: string, target: string) => ({ source, sourceHandle: 'out', target, targetHandle: 'art' })
+        expect(wireOf(level, c('out:a', 'out:b'))).toBeNull()
+        expect(wireOf(level, c('g1', 'g1'))).toBeNull()
+        expect(wireOf(level, c('g1', 'out:b'))).not.toBeNull()
     })
 })
 
 describe('freeSpot', () => {
-    const at = (x: number, y: number): Graph => ({ ...knot, nodes: [{ id: 'a', type: 'merge', x, y, params: {} }] })
+    const at = (x: number, y: number) => [{ x, y }]
     test('keeps a spot that no node overlaps', () => {
         expect(freeSpot(at(0, 0), { x: 160, y: 0 })).toEqual({ x: 160, y: 0 })
         expect(freeSpot(at(0, 0), { x: 0, y: 72 })).toEqual({ x: 0, y: 72 })
@@ -147,10 +234,7 @@ describe('freeSpot', () => {
     test('moves down by 80 while a node (taken as 160 x 72 too) overlaps a 160 x 72 box there', () => {
         expect(freeSpot(at(0, 0), { x: 100, y: 10 })).toEqual({ x: 100, y: 90 })
         expect(freeSpot(at(0, 0), { x: -100, y: -40 })).toEqual({ x: -100, y: 120 })
-        const stacked: Graph = {
-            ...knot,
-            nodes: [0, 80, 160].map((y, i) => ({ id: `n${i}`, type: 'merge', x: 0, y, params: {} })),
-        }
+        const stacked = [0, 80, 160].map((y) => ({ x: 0, y }))
         expect(freeSpot(stacked, { x: 0, y: 0 })).toEqual({ x: 0, y: 240 })
     })
 })

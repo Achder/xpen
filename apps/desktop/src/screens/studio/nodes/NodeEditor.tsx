@@ -1,4 +1,4 @@
-import { canConnect, type Graph } from '@xpen/tools'
+import { canConnect, groupPath, levelOf, type Graph } from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -9,24 +9,30 @@ import {
     type Edge,
     type EdgeChangeset,
     type NodeChangeset,
+    type NodeMouseHandler,
     type OnBeforeDelete,
     type OnNodeDrag,
     type OnSelectionChangeFunc,
     useReactFlow,
 } from '@xyflow/react'
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useStudio } from '../../../state/studio'
+import { findTemplate } from '../../../state/templates'
 import { AddNodeMenu } from './AddNodeMenu'
-import { deleteAllowed, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode } from './flow-model'
+import { deleteAllowed, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode, type Level } from './flow-model'
 import { flowNodeTypes } from './GraphNodeView'
+import { GroupPath } from './GroupPath'
 import { TemplateActions } from './TemplateActions'
 
 export interface NodeEditorProps {
     templateId: string
     graph: Graph
-    /** The node whose params the panel shows; null for the pinned params. */
+    /** The node or group whose params the panel shows; null for the pinned params. */
     selected: string | null
     onSelect(id: string | null): void
+    /** The group whose content shows; null for the top level. */
+    open: string | null
+    onOpen(id: string | null): void
 }
 
 const FIT_VIEW_OPTIONS = { maxZoom: 1 }
@@ -52,11 +58,15 @@ function withSelection(nodes: FlowNode[], id: string | null): FlowNode[] {
 function AddNode({
     templateId,
     graph,
+    level,
+    open,
     container,
     onSelect,
 }: {
     templateId: string
     graph: Graph
+    level: Level
+    open: string | null
     container: RefObject<HTMLDivElement | null>
     onSelect(id: string): void
 }) {
@@ -69,7 +79,7 @@ function AddNode({
                     x: rect ? rect.left + rect.width / 2 : 0,
                     y: rect ? rect.top + rect.height / 2 : 0,
                 })
-                useStudio.getState().addNode(templateId, type, freeSpot(graph, at))
+                useStudio.getState().addNode(templateId, type, freeSpot(level.items, at), open)
                 const nodes = useStudio.getState().graphs[templateId]?.nodes ?? []
                 if (nodes.length > graph.nodes.length) onSelect(nodes[nodes.length - 1].id)
             }}
@@ -77,26 +87,84 @@ function AddNode({
     )
 }
 
+/** Whether a key goes to a text field, which has its own use for Escape. */
+const inTextField = (target: Element) => target.matches('input, textarea, select, [contenteditable]')
+
 /**
- * The graph of a template as nodes and wires. The store owns the graph: the library only shows it and reports the
- * gestures, which become store actions; its own changes (selection, sizes, a drag in progress) stay in the view.
+ * The graph of a template as nodes and wires, one level at a time: the top level or the content of the open group.
+ * Double-click or Enter on a group opens it, Escape goes one level up.
  */
-export default function NodeEditor({ templateId, graph, selected, onSelect }: NodeEditorProps) {
-    const [nodes, setNodes] = useState(() => withSelection(flowNodes([], graph), selected))
-    const [edges, setEdges] = useState(() => flowEdges([], graph))
-    // The view follows a new graph, and a selection made outside (the panel), while rendering: no extra frame.
-    const [shown, setShown] = useState({ graph, selected })
-    if (shown.graph !== graph || shown.selected !== selected) {
-        setShown({ graph, selected })
-        let next = shown.graph === graph ? nodes : flowNodes(nodes, graph)
-        if (shown.selected !== selected) next = withSelection(next, selected)
-        setNodes(next)
-        if (shown.graph !== graph) setEdges(flowEdges(edges, graph))
+export default function NodeEditor(props: NodeEditorProps) {
+    const { graph, open, onOpen } = props
+    const container = useRef<HTMLDivElement>(null)
+
+    // The item with the focus goes away with its level: the editor itself takes the focus, so that its keys still work.
+    function openLevel(id: string | null) {
+        container.current?.focus({ preventScroll: true })
+        onOpen(id)
     }
 
-    const container = useRef<HTMLDivElement>(null)
+    function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+        // React also reports the keys of a dialog that is opened from here but sits elsewhere in the document.
+        if (!(e.target instanceof Element) || !e.currentTarget.contains(e.target)) return
+        if (e.key === 'Escape' && open !== null && !inTextField(e.target)) {
+            openLevel(groupPath(graph, open).at(-2)?.id ?? null)
+        } else if (e.key === 'Enter' && e.target.matches('.react-flow__node')) {
+            // The library selects the node with this key too; that selection goes away with the level.
+            const id = e.target.getAttribute('data-id')
+            if (id !== null && graph.groups?.some((g) => g.id === id)) openLevel(id)
+        }
+    }
+
+    // A size container (its height comes from the section around it): the Add node list fits its height (cqh).
+    return (
+        <div
+            ref={container}
+            tabIndex={-1}
+            className="size-full [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            onKeyDown={onKeyDown}
+        >
+            {/* A new flow for each level: it measures the items and fits the view as on opening the editor. */}
+            <LevelFlow key={open ?? ''} {...props} onOpen={openLevel} containerRef={container} />
+        </div>
+    )
+}
+
+/**
+ * One level. The store owns the graph: the library only shows it and reports the gestures, which become store actions;
+ * its own changes (selection, sizes, a drag in progress) stay in the view.
+ */
+function LevelFlow({
+    templateId,
+    graph,
+    selected,
+    onSelect,
+    open,
+    onOpen,
+    containerRef,
+}: NodeEditorProps & { containerRef: RefObject<HTMLDivElement | null> }) {
+    const level = useMemo(() => levelOf(graph, open), [graph, open])
+    const [nodes, setNodes] = useState(() => withSelection(flowNodes([], level), selected))
+    const [edges, setEdges] = useState(() => flowEdges([], level))
+    // The view follows a new graph, and a selection made outside (the panel), while rendering: no extra frame.
+    const [shown, setShown] = useState({ level, selected })
+    if (shown.level !== level || shown.selected !== selected) {
+        setShown({ level, selected })
+        let next = shown.level === level ? nodes : flowNodes(nodes, level)
+        if (shown.selected !== selected) next = withSelection(next, selected)
+        setNodes(next)
+        if (shown.level !== level) setEdges(flowEdges(edges, level))
+    }
+
     // Set while a drag is open: a cancelled drag ends through onNodesChange and never calls onNodeDragStop.
     const dragging = useRef(false)
+    // A level that goes away during a drag (Escape, undo) ends it.
+    useEffect(
+        () => () => {
+            if (dragging.current) useStudio.getState().endEdit()
+        },
+        []
+    )
 
     const onNodesChange = useCallback(
         (changes: NodeChangeset<FlowNode>) => {
@@ -137,25 +205,25 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
 
     const isValidConnection = useCallback(
         (c: Edge | Connection) => {
-            const wire = wireOf(c)
+            const wire = wireOf(level, c)
             return wire !== null && canConnect(graph, wire)
         },
-        [graph]
+        [graph, level]
     )
     const onConnect = useCallback(
         (c: Connection) => {
-            const wire = wireOf(c)
+            const wire = wireOf(level, c)
             if (wire) useStudio.getState().connect(templateId, wire)
         },
-        [templateId]
+        [templateId, level]
     )
 
-    // The library deletes nothing itself: the store removes the nodes and wires, and the view follows the graph.
+    // The library deletes nothing itself: the store removes the nodes, groups and wires, and the view follows the graph.
     const onBeforeDelete = useCallback<OnBeforeDelete<FlowNode, Edge>>(
         async ({ nodes: gone, edges: cut }) => {
             // Its delete key listens on the whole document: leave a key that was meant for a control elsewhere.
-            if (!deleteAllowed(container.current, document.activeElement)) return false
-            const wires = cut.flatMap((e) => wireOf(e) ?? [])
+            if (!deleteAllowed(containerRef.current, document.activeElement)) return false
+            const wires = cut.flatMap((e) => wireOf(level, e) ?? [])
             if (gone.length > 0 || wires.length > 0)
                 useStudio.getState().removeElements(
                     templateId,
@@ -164,48 +232,65 @@ export default function NodeEditor({ templateId, graph, selected, onSelect }: No
                 )
             return false
         },
-        [templateId]
+        [templateId, level, containerRef]
     )
 
     const onSelectionChange = useCallback<OnSelectionChangeFunc<FlowNode, Edge>>(
         ({ nodes: picked }) => onSelect(picked.length === 1 ? picked[0].id : null),
         [onSelect]
     )
+    // No zoom with it: the library ignores a double-click on an item that can be dragged.
+    const onNodeDoubleClick = useCallback<NodeMouseHandler<FlowNode>>(
+        (_event, node) => {
+            if (node.data.kind === 'group') onOpen(node.id)
+        },
+        [onOpen]
+    )
 
-    // A size container (its height comes from the section around it): the Add node list fits its height (cqh).
     return (
-        <div ref={container} className="size-full [container-type:size]">
-            <ReactFlow<FlowNode, Edge>
-                nodes={nodes}
-                edges={edges}
-                nodeTypes={flowNodeTypes}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
-                onNodeDragStart={onNodeDragStart}
-                onNodeDragStop={onNodeDragStop}
-                isValidConnection={isValidConnection}
-                onConnect={onConnect}
-                onBeforeDelete={onBeforeDelete}
-                deleteKeyCode={DELETE_KEYS}
-                onSelectionChange={onSelectionChange}
-                fitView
-                fitViewOptions={FIT_VIEW_OPTIONS}
-                // the default 0.5 cannot fit the 8-node chain of Swirly at the default editor height
-                minZoom={0.25}
-                forceColorMode="dark"
-            >
-                {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}
-                {/* Above the zoom controls and the minimap (all panels have z-index 5). */}
-                <Panel position="top-left" className="z-10">
-                    <AddNode templateId={templateId} graph={graph} container={container} onSelect={onSelect} />
-                </Panel>
-                <Panel position="top-right" className="z-10">
-                    <TemplateActions templateId={templateId} graph={graph} />
-                </Panel>
-                <Background />
-                <Controls showInteractive={false} />
-                <MiniMap position="bottom-right" width={120} height={80} pannable />
-            </ReactFlow>
-        </div>
+        <ReactFlow<FlowNode, Edge>
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={flowNodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDragStop={onNodeDragStop}
+            onNodeDoubleClick={onNodeDoubleClick}
+            isValidConnection={isValidConnection}
+            onConnect={onConnect}
+            onBeforeDelete={onBeforeDelete}
+            deleteKeyCode={DELETE_KEYS}
+            onSelectionChange={onSelectionChange}
+            fitView
+            fitViewOptions={FIT_VIEW_OPTIONS}
+            // the default 0.5 cannot fit the 8-node chain of Swirly at the default editor height
+            minZoom={0.25}
+            forceColorMode="dark"
+        >
+            {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}
+            {/* Above the zoom controls and the minimap (all panels have z-index 5). */}
+            <Panel position="top-left" className="z-10 flex items-start gap-2">
+                <AddNode
+                    templateId={templateId}
+                    graph={graph}
+                    level={level}
+                    open={open}
+                    container={containerRef}
+                    onSelect={onSelect}
+                />
+                <GroupPath
+                    root={findTemplate(templateId)?.name ?? 'Template'}
+                    path={groupPath(graph, open)}
+                    onOpen={onOpen}
+                />
+            </Panel>
+            <Panel position="top-right" className="z-10">
+                <TemplateActions templateId={templateId} graph={graph} />
+            </Panel>
+            <Background />
+            <Controls showInteractive={false} />
+            <MiniMap position="bottom-right" width={120} height={80} pannable />
+        </ReactFlow>
     )
 }
