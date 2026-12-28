@@ -624,6 +624,22 @@ test('each added node gets its own seed, in one undo step; a copy keeps it', () 
     expect(node('grid', 'n1')!.params.seed).toBe(0.25)
 })
 
+test('adding a Warped Grid is one undo step and two have different seeds', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25).mockReturnValueOnce(0.75)
+    const s = () => useStudio.getState()
+    const before = graph('swirly')
+    s().addNode('swirly', 'warped-grid', { x: 0, y: 200 })
+    s().addNode('swirly', 'warped-grid', { x: 0, y: 300 }, 'n1-group')
+    random.mockRestore()
+    expect(node('swirly', 'n1-noise')!.params.seed).toBe(0.25)
+    expect(node('swirly', 'n2-noise')!.params.seed).toBe(0.75)
+    expect(graph('swirly').groups!.map((g) => g.parent)).toEqual([undefined, 'n1-group'])
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(2)
+    undo()
+    undo()
+    expect(graph('swirly')).toBe(before)
+})
+
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
     s().setTemplate('swirly')

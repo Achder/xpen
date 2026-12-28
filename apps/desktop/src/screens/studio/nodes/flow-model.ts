@@ -96,6 +96,7 @@ export function freeSpot(
     type: string,
     at: { x: number; y: number }
 ): { x: number; y: number } {
+    // a sub graph is no node type: its group shows one output, which takes no room
     const { inputs = [], sockets = [], output = null } = getNodeType(type) ?? {}
     const box = { ...at, inputs: [...inputs, ...sockets], outputs: output === null ? [] : [output] }
     return { x: at.x, y: at.y + roomBelow([box], items) }

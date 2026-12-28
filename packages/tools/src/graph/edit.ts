@@ -1,7 +1,9 @@
 import { defaultParams } from '../params'
 import { checkStructure, MAX_NODES, socketType, structureOf } from './graph'
-import { freeId, groupsIn, idsOf, withBorders, withGroups } from './groups'
+import { freeId, groupPath, groupsIn, idsOf, withBorders, withGroups } from './groups'
+import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
 import { getNodeType } from './nodes'
+import { expandSubGraphs, partId, subGraphs, subGroupId } from './splits'
 import type { Graph, GraphNode, NodeLookup, Wire } from './types'
 
 const sameWire = (a: Wire, b: Wire) => a.from === b.from && a.to === b.to && a.input === b.input
@@ -28,6 +30,38 @@ export function addNode(
     if (inGroup) node.group = group
     if (nodeType.sockets?.length) node.sockets = [...nodeType.sockets]
     return { ...graph, nodes: [...graph.nodes, node] }
+}
+
+/**
+ * The graph with a new group of the nodes of a sub graph (`subGraphs`), at the values of its sheet, all its params
+ * pinned. The graph itself when there is no room, and for an unknown type or group.
+ */
+export function addSubGraph(graph: Graph, type: string, at: { x: number; y: number }, group?: string | null): Graph {
+    const sub = subGraphs.get(type)
+    if (!sub || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return graph
+    const groups = graph.groups ?? []
+    if (graph.nodes.length + sub.nodes.length > MAX_NODES || groups.length >= MAX_GROUPS) return graph
+    const inGroup = typeof group === 'string'
+    if (inGroup && !groups.some((g) => g.id === group)) return graph
+    if (inGroup && groupPath(graph, group).length >= MAX_GROUP_DEPTH) return graph
+
+    // A deleted node can leave the rest of its group: all the new ids must be free, not only the first.
+    const used = idsOf(graph)
+    const tried = new Set(used)
+    let id: string
+    do id = freeId(tried, 'n')
+    while (used.has(subGroupId(id)) || sub.nodes.some((n) => used.has(partId(id, n.suffix))))
+
+    // One node of the old type, replaced as in a stored graph. The result needs no `sanitizeGraph`, which would clear
+    // the loaded files.
+    const node: GraphNode = { id, type, x: at.x, y: at.y, params: defaultParams(sub.sheet) }
+    if (inGroup) node.group = group
+    const pins = Object.keys(sub.keys).map((key) => `${id}.${key}`)
+    return expandSubGraphs({
+        ...graph,
+        nodes: [...graph.nodes, node],
+        exposed: [...graph.exposed, ...pins],
+    }) as Graph
 }
 
 /**

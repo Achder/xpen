@@ -1,5 +1,6 @@
 import {
     addNode,
+    addSubGraph,
     connect,
     duplicateItems,
     getNodeType,
@@ -18,6 +19,7 @@ import {
     setExposed,
     showOnGroup,
     showSocket,
+    subGraphs,
     templates,
     toolOf,
     ungroup,
@@ -78,7 +80,7 @@ export interface StudioState {
     /** The working graph becomes the template's graph. */
     resetParams(templateId: string): void
     // Graph edits of a template's working graph: each is one undo step, and none when the graph stays the same.
-    /** Adds a node of `type` at `at` (id `n<k>`), in `group` (none: the top level). */
+    /** Adds a node of `type` (a group for a type in `subGraphs`) at `at`, in `group` (none: the top level). */
     addNode(templateId: string, type: string, at: { x: number; y: number }, group?: string | null): void
     /** Removes the nodes (never the output node) and the groups `ids` with their wires and pins, and the wires. */
     removeElements(templateId: string, ids: readonly string[], wires: readonly Wire[]): void
@@ -378,13 +380,16 @@ export const useStudio = create<StudioState>()(
                 },
                 addNode(templateId, type, at, group) {
                     editGraph(templateId, (graph) => {
-                        const next = addNode(graph, type, at, getNodeType, group)
-                        if (next === graph) return graph
-                        // A seed of its own: two nodes with the default seed would give the same pattern.
-                        const { params } = next.nodes[next.nodes.length - 1]
-                        const specs: ParamSchema = getNodeType(type)!.params
-                        for (const [key, spec] of Object.entries(specs)) {
-                            if (spec.kind === 'seed') params[key] = Math.random()
+                        const next = subGraphs.has(type)
+                            ? addSubGraph(graph, type, at, group)
+                            : addNode(graph, type, at, getNodeType, group)
+                        // A seed of its own: two nodes with the default seed would give the same pattern. The new nodes
+                        // are the last ones.
+                        for (const { type, params } of next.nodes.slice(graph.nodes.length)) {
+                            const specs: ParamSchema = getNodeType(type)!.params
+                            for (const [key, spec] of Object.entries(specs)) {
+                                if (spec.kind === 'seed') params[key] = Math.random()
+                            }
                         }
                         return next
                     })

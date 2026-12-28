@@ -1,4 +1,4 @@
-import { nodeTypes } from '@xpen/tools'
+import { nodeTypes, subGraphs } from '@xpen/tools'
 import { Button, TextField } from '@xpen/ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -16,9 +16,14 @@ const GROUPS = [
 
 const rank = (category: string) => GROUPS.findIndex((g) => g.category === category)
 
-/** The node types that can be added (of the groups shown, not the output node), in the order shown: by group, then name. */
-const addable = [...nodeTypes.values()]
-    .filter((t) => t.output !== null && rank(t.category) >= 0)
+/**
+ * What can be added, in the order shown (by group, then name): the node types of the groups shown, not the output node,
+ * and the sub graphs. Each of these is a source.
+ */
+const addable = [
+    ...[...nodeTypes.values()].filter((t) => t.output !== null && rank(t.category) >= 0),
+    ...[...subGraphs].map(([type, { name }]) => ({ type, name, category: 'source' as const })),
+]
     .map((t) => ({ type: t.type, name: t.name, category: t.category }))
     .sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name))
 

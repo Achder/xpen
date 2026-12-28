@@ -1,9 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { addNode, canConnect, connect, moveNodes, removeNodes, removeWires, setExposed, showSocket } from './edit'
-import { MAX_NODES, structureKey, structureOf } from './graph'
+import { gridSheet } from '../grid/grid'
+import { getTemplate } from '../templates'
+import {
+    addNode,
+    addSubGraph,
+    canConnect,
+    connect,
+    moveNodes,
+    removeNodes,
+    removeWires,
+    setExposed,
+    showSocket,
+} from './edit'
+import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
+import { groupPath, nodesIn } from './groups'
+import { MAX_GROUP_DEPTH, MAX_GROUPS } from './limits'
 import { getNodeType } from './nodes'
 import { graphOf, testTypes } from './test-nodes'
 import type { Graph } from './types'
+import { toolOf, valuesOf } from './values'
 
 const G = () =>
     graphOf(
@@ -44,6 +59,92 @@ describe('addNode', () => {
         expect(addNode(g, 'src', { x: 0, y: Infinity }, testTypes)).toBe(g)
         const full = { ...g, nodes: Array.from({ length: MAX_NODES }, (_, i) => ({ ...g.nodes[0], id: `s${i}` })) }
         expect(addNode(full, 'src', { x: 0, y: 0 }, testTypes)).toBe(full)
+    })
+})
+
+describe('addSubGraph', () => {
+    const swirly = getTemplate('swirly')!.graph
+    const add = (g: Graph, group?: string | null) => addSubGraph(g, 'warped-grid', { x: 30, y: 40 }, group)
+    const groupIds = (g: Graph) => (g.groups ?? []).map((x) => x.id)
+
+    it('adds a Warped Grid group', async () => {
+        const g = pure((x) => add(x), swirly)
+        expect(g.groups).toEqual([{ id: 'n1-group', name: 'Warped Grid', x: 30, y: 40, inputs: [], outputs: ['n1'] }])
+        expect(sanitizeGraph(g)).toEqual(g)
+        // the same objects: a loaded file in another node stays
+        swirly.nodes.forEach((n, i) => expect(g.nodes[i]).toBe(n))
+        const pins = g.exposed.slice(swirly.exposed.length)
+        const own = g.nodes.slice(swirly.nodes.length)
+        expect(pins.sort()).toEqual(own.flatMap((n) => Object.keys(n.params).map((key) => `${n.id}.${key}`)).sort())
+
+        /** The line art after Hidden Lines, with fewer lines than the sheet has: the colours change no line. */
+        const visibleLines = async (graph: Graph, points: string) => {
+            const small = {
+                ...graph,
+                nodes: graph.nodes.map((n) =>
+                    n.id === points ? { ...n, params: { ...n.params, columns: 20, rows: 30 } } : n
+                ),
+            }
+            const cut = connect(small, { from: 'core-hidden', to: 'core-colours', input: 'shapes' })
+            const bare = connect(cut, { from: 'core-colours', to: 'plot', input: 'art' })
+            const tool = toolOf(bare)
+            const values = valuesOf(bare)
+            const ctx = { frame: { w: 100, h: 150 } }
+            return tool.lineArt(values, ctx, await tool.prepare!(values, ctx))
+        }
+        const wired = connect(g, { from: 'n1', to: 'core-hidden', input: 'shapes' })
+        const art = await visibleLines(wired, 'n1-points')
+        expect(art.length).toBeGreaterThan(0)
+        expect(art).toEqual(await visibleLines(getTemplate('grid')!.graph, 'core-points'))
+        expect(own.find((n) => n.id === 'n1-points')!.params.rows).toBe(gridSheet.yShapes.default)
+    })
+
+    it('adds it into an open group, and two times', () => {
+        const one = add(swirly)
+        const two = add(one, 'n1-group')
+        expect(two.groups![1]).toMatchObject({ id: 'n2-group', name: 'Warped Grid 2', parent: 'n1-group' })
+        expect(nodesIn(two, 'n2-group')).toHaveLength(7)
+        expect(sanitizeGraph(two)).toEqual(two)
+
+        // n1 is free again, but the ids of its other nodes and its group are not
+        const three = add(removeNodes(one, ['n1']))
+        expect(groupIds(three)).toEqual(['n1-group', 'n2-group'])
+        expect(sanitizeGraph(three)).toEqual(three)
+    })
+
+    it('refuses it without room', () => {
+        const fill = (count: number): Graph => ({
+            ...swirly,
+            nodes: [
+                ...swirly.nodes,
+                ...Array.from({ length: count - swirly.nodes.length }, (_, i) => ({ ...swirly.nodes[0], id: `m${i}` })),
+            ],
+        })
+        const nested = (count: number, parent: (i: number) => string | undefined): Graph => ({
+            ...swirly,
+            groups: Array.from({ length: count }, (_, i) => ({
+                id: `g${i}`,
+                name: `G ${i}`,
+                x: 0,
+                y: 0,
+                inputs: [],
+                outputs: [],
+                ...(parent(i) !== undefined && { parent: parent(i) }),
+            })),
+        })
+        const chain = nested(MAX_GROUP_DEPTH, (i) => (i > 0 ? `g${i - 1}` : undefined))
+        const refused = (g: Graph, group?: string) => expect(add(g, group)).toBe(g)
+
+        refused(fill(195))
+        expect(add(fill(MAX_NODES - 7)).nodes).toHaveLength(MAX_NODES)
+        refused(nested(MAX_GROUPS, () => undefined))
+        refused(chain, `g${MAX_GROUP_DEPTH - 1}`)
+        const deep = add(chain, `g${MAX_GROUP_DEPTH - 2}`)
+        expect(groupPath(deep, 'n1-group')).toHaveLength(MAX_GROUP_DEPTH)
+
+        refused(swirly, 'nope')
+        expect(addSubGraph(swirly, 'noise', { x: 0, y: 0 })).toBe(swirly)
+        expect(addSubGraph(swirly, 'warped-grid', { x: NaN, y: 0 })).toBe(swirly)
     })
 })
 

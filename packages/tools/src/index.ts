@@ -3,7 +3,17 @@ export * from './params'
 export { PEN_SLOTS, isPenSlot, spreadPen } from './pens'
 export * from './registry'
 export * from './graph/types'
-export { addNode, canConnect, connect, moveNodes, removeNodes, removeWires, setExposed, showSocket } from './graph/edit'
+export {
+    addNode,
+    addSubGraph,
+    canConnect,
+    connect,
+    moveNodes,
+    removeNodes,
+    removeWires,
+    setExposed,
+    showSocket,
+} from './graph/edit'
 export { MAX_NODES, checkStructure, sanitizeGraph, structureKey, structureOf, withoutFiles } from './graph/graph'
 export {
     duplicateItems,
@@ -23,7 +33,7 @@ export {
 export { getNodeType, nodeTypes } from './graph/nodes'
 export { exposedKey, missingNodeTypes, nodeName, panelSchema } from './graph/panel'
 export { graphFromValues, toolOf, valuesOf, withValue } from './graph/values'
-export type { SplitStep } from './graph/splits'
+export { subGraphs, type SplitStep } from './graph/splits'
 export { getTemplate, splitTemplate, templates } from './templates'
 export { placementParams } from './placement'
 export { draftPrepare } from './draft'

@@ -1,3 +1,5 @@
+import type { ParamSchema } from '../define'
+import { gridSheet } from '../grid/grid'
 import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import type { NodeLookup } from './types'
@@ -159,6 +161,8 @@ export const coreSplits = new Map<string, readonly SplitStep[]>([
 export interface SubGraph {
     /** The name of the group. */
     name: string
+    /** Has the default of each param of the old node, for a new group. */
+    sheet: ParamSchema
     /** `x`, `y`: from the old node. The node with `suffix: ''` keeps the old id and is the output. */
     nodes: readonly { suffix: string; type: string; x: number; y: number }[]
     /** Between these nodes, by suffix. */
@@ -176,6 +180,7 @@ export const subGraphs = new Map<string, SubGraph>([
         'warped-grid',
         {
             name: 'Warped Grid',
+            sheet: gridSheet,
             nodes: [
                 // Two rows, so that the open group fits the low editor at a readable zoom. Displace Points is right of
                 // Frequency: the wire between the rows goes forward and through no node.
@@ -220,6 +225,9 @@ export const subGraphs = new Map<string, SubGraph>([
 
 /** The id of a node that replaces the node `id`. */
 export const partId = (id: string, suffix: string) => (suffix === '' ? id : `${id}-${suffix}`)
+
+/** The id of the group that replaces the node `id`. */
+export const subGroupId = (id: string) => `${id}-group`
 
 /** The param keys of a node type, also of an old type that a sub graph replaces. */
 export const paramKeys = (type: string, types: NodeLookup = getNodeType) =>
@@ -368,7 +376,7 @@ export function expandSubGraphs(raw: unknown): unknown {
         names.add(name)
         const [x, y] = [own(node, 'x'), own(node, 'y')]
         const level = own(node, 'group')
-        found.set(id, { node, sub, group: `${id}-group`, name, level, x: finite(x) ? x : 0, y: finite(y) ? y : 0 })
+        found.set(id, { node, sub, group: subGroupId(id), name, level, x: finite(x) ? x : 0, y: finite(y) ? y : 0 })
     }
     if (found.size === 0) return raw
 

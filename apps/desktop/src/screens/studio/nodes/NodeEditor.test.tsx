@@ -125,6 +125,27 @@ test('a new node goes into the open group and is selected', async () => {
     expect(currentGraph(useStudio.getState()).nodes).toHaveLength(before + 2)
 })
 
+test('a Warped Grid from the menu is one selected group, in view', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    // a column of items with no room between them: the free place is below the view
+    const column = ['core-group', 'core-hidden', 'core-pens', 'core-join']
+    useStudio.getState().moveNodes(
+        'grid',
+        column.map((id, i) => ({ id, x: 0, y: 100 * i }))
+    )
+    render(<Editor start={null} />)
+    const viewport = () => document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform
+    const before = viewport()
+    await userEvent.click(button('Add node'))
+    await userEvent.click(button('Warped Grid'))
+    expect(view).toEqual({ open: null, selected: 'n1-group' })
+    await waitFor(() => expect(picked()).toEqual(['n1-group']))
+    expect(viewport()).not.toBe(before)
+    width.mockRestore()
+    height.mockRestore()
+})
+
 test('the delete key on a group removes its content in one undo step', async () => {
     render(<Editor start="core-group" />)
     const before = currentGraph(useStudio.getState())
