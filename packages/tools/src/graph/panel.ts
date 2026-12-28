@@ -15,11 +15,14 @@ const MAX_TYPE_LENGTH = 40
  * `keys` with those of each sub graph (`subGraphs`) in the order of the old node, in the places that they have in the
  * list; the other keys stay where they are. A copy has other ids, so the parts are found by their wires, from the
  * output node up. A part that no wire leads to is the only free node of its type in the group of the output node, when
- * no other sub graph there lacks it too. A part that is not found is left out.
+ * no other sub graph there lacks it too; a node that feeds a part of another sub graph is not free. A part that is not
+ * found is left out.
  */
 function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool): string[] {
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
     const sourceOf = new Map(graph.wires.map((w) => [`${w.to}.${w.input}`, w.from]))
+    const targetsOf = new Map(graph.nodes.map((n) => [n.id, [] as string[]]))
+    for (const w of graph.wires) targetsOf.get(w.from)!.push(w.to)
     const placeOf = new Map(keys.map((flat, i) => [flat, i]))
     const found = graph.nodes.flatMap(({ id, type, group }) =>
         [...subGraphs.values()]
@@ -36,29 +39,39 @@ function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool
                 parts: new Map([['', id]]),
             }))
     )
-    const used = new Set<string>()
+    type Found = (typeof found)[number]
+    /** Node id → the sub graph that it is a part of. */
+    const partOf = new Map<string, Found>()
+    for (const sub of found) partOf.set(sub.parts.get('')!, sub)
     /** Finds the parts of all sub graphs by wire, and where no wire leads to one, with `free`. */
-    const findParts = (free: (type: string, group: string | undefined) => string | undefined) => {
-        for (const { group, steps, parts } of found) {
+    const findParts = (free: (type: string, sub: Found) => string | undefined) => {
+        for (const sub of found) {
+            const { steps, parts } = sub
             for (const { from, to, input, type } of steps) {
                 if (parts.has(from)) continue
                 const source = parts.has(to) ? sourceOf.get(`${parts.get(to)}.${input}`) : undefined
-                const id = source !== undefined && typeOf.get(source) === type ? source : free(type, group)
-                if (id === undefined || used.has(id)) continue
-                used.add(id)
+                const id = source !== undefined && typeOf.get(source) === type ? source : free(type, sub)
+                if (id === undefined || partOf.has(id)) continue
+                partOf.set(id, sub)
                 parts.set(from, id)
             }
         }
     }
     // first the wires of all: a node that one of them leads to is not free
     findParts(() => undefined)
-    findParts((type, group) => {
-        const free = graph.nodes.filter((n) => n.type === type && n.group === group && !used.has(n.id))
-        if (free.length !== 1) return undefined
+    findParts((type, sub) => {
         const lacking = found.filter(
-            (f) => f.group === group && f.steps.some((s) => s.type === type && !f.parts.has(s.from))
+            (f) => f.group === sub.group && f.steps.some((s) => s.type === type && !f.parts.has(s.from))
         )
-        return lacking.length === 1 ? free[0].id : undefined
+        if (lacking.length !== 1) return undefined
+        const free = graph.nodes.filter(
+            (n) =>
+                n.type === type &&
+                n.group === sub.group &&
+                !partOf.has(n.id) &&
+                targetsOf.get(n.id)!.every((to) => (partOf.get(to) ?? sub) === sub)
+        )
+        return free.length === 1 ? free[0].id : undefined
     })
 
     const out = [...keys]

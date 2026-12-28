@@ -293,6 +293,14 @@ describe('the panel of a sub graph in another graph', () => {
         // the wires of all come first: n1 lacks its Hills, but the ones of n2 are not free
         const wired = ungroup(ungroup(removeNodes(both, ['n1-hills']), 'n1-group'), 'n2-group')
         expect(refs(wired)).toEqual([...orderWithout(type, ['n1-hills']), ...sheetOrder(type, 'n2')])
+        // a new Hills that feeds the Octaves of a Warped Grid on the same level is not the one that n2 lacks
+        let mixed = addSubGraph(addSubGraph(swirly(), 'warped-grid', at), type, at)
+        mixed = ungroup(ungroup(removeNodes(mixed, ['n1-noise', 'n2-hills']), 'n1-group'), 'n2-group')
+        mixed = setExposed(addNode(mixed, 'hills', at), ['n3.style', 'n3.octaves', 'n3.seed'], true)
+        mixed = connect(mixed, { from: 'n3', to: 'n1-octaves', input: 'field' })
+        const last = Object.keys(panelSchema(mixed, null)).map((flat) => exposedKey(mixed, flat)!)
+        expect(last.slice(-3)).toEqual(['n3.style', 'n3.octaves', 'n3.seed'])
+        expect(shown(mixed, 'n2')).toEqual(orderWithout(type, ['n2-hills'], 'n2'))
     })
 
     it('a pattern node that two sources share is ordered one time, and no param is lost', () => {
