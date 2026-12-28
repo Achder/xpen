@@ -316,7 +316,7 @@ describe('row noise', () => {
         const down = Array.from({ length: 2000 }, (_, k): [number, number] => [0.3, k * 1e-4])
         const values = valuesAt(behind, down, 60)
         const steps = values.slice(1).map((v, k) => Math.abs(v - values[k]))
-        expect(Math.max(...steps)).toBeLessThan(0.05)
+        expect(Math.max(...steps)).toBeLessThan(0.01)
         expect(Math.max(...steps)).toBeGreaterThan(0)
     })
 
