@@ -2,7 +2,16 @@ import type { Size } from '@xpen/vector/types'
 import { colorParams, colorRamp } from '../color/mix'
 import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { isDraft } from '../draft'
-import { FULL_TOLERANCE, sheetSize, type Field, type Places, type Side, type Spend } from '../graph/field'
+import {
+    FULL_TOLERANCE,
+    limited,
+    MAX_PEAK,
+    sheetSize,
+    type Field,
+    type Places,
+    type Side,
+    type Spend,
+} from '../graph/field'
 import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
 import { dot, lambert, normalize, type Vec3 } from '../mesh3d'
 import { isMulti } from '../border'
@@ -235,20 +244,13 @@ const RAD = Math.PI / 180
 /** A draft keeps fewer grid columns, at most this far apart (mm), unless Detail already puts them further apart. */
 const DRAFT_STEP_MM = 2
 /**
- * The largest value of a pattern: the grid makes no room for more, so a larger one is cut. Octaves with 16 octaves and
- * gain 1 has 8, Folds with Ripples at most 1.35.
- */
-const MAX_PEAK = 8
-/**
- * The same for its sideways move, as a part of the mean side of the sheet: Folds has at most 0.14 when that side is about
- * 1 mm or more.
+ * The largest sideways move of a pattern, as a part of the mean side of the sheet; the grid makes no room for more than
+ * this and `MAX_PEAK`. Folds has at most 0.14 when that side is about 1 mm or more.
  */
 const MAX_SIDE = 0.25
 
 /** `v` from 0 to `max`; a damaged value (NaN) counts as `max`. */
 const upTo = (v: number, max: number) => (Number.isNaN(v) ? max : Math.max(0, Math.min(max, v)))
-/** `v` from `-max` to `max`; a value that is not finite counts as 0. */
-const limited = (v: number, max: number) => (Number.isFinite(v) ? Math.max(-max, Math.min(max, v)) : 0)
 
 /** Where the points of the flat cloth are, in mm. */
 interface Flat {

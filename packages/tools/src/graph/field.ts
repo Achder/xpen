@@ -102,6 +102,14 @@ export interface Field {
 /** The field of an input with no wire. */
 export const ZERO_FIELD: Field = { cost: () => 0, sample: (at, _ctx, out) => void out.fill(0, 0, at.x.length) }
 
+/**
+ * The largest value of a pattern that Cloth, Ball Slices and Ribbon Lines take: a larger one is cut. Octaves with 16
+ * octaves and gain 1 has 8, Folds with Ripples at most 1.35.
+ */
+export const MAX_PEAK = 8
+/** `v` from `-max` to `max`; a value that is not finite counts as 0. */
+export const limited = (v: number, max: number) => (Number.isFinite(v) ? Math.max(-max, Math.min(max, v)) : 0)
+
 /** The error of a field value that a full result accepts. The work is counted at it, in a draft too. */
 export const FULL_TOLERANCE = 1e-4
 /** A draft leaves out the parts of a field that together move a point by less than this (mm). */

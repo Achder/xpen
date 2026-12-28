@@ -3,7 +3,7 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
-import { FULL_TOLERANCE, ZERO_FIELD, type Field, type Places, type Spend } from '../graph/field'
+import { FULL_TOLERANCE, limited, MAX_PEAK, ZERO_FIELD, type Field, type Places, type Spend } from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
@@ -240,11 +240,6 @@ const POINTS = 240
 
 const RAD = Math.PI / 180
 
-/** The largest value of a pattern, as in Cloth: a larger one is cut. */
-const MAX_PEAK = 8
-/** `v` from `-MAX_PEAK` to `MAX_PEAK`; a value that is not finite counts as 0. */
-const limited = (v: number) => (Number.isFinite(v) ? Math.max(-MAX_PEAK, Math.min(MAX_PEAK, v)) : 0)
-
 /**
  * Moves the point (x, y, z) of the sphere (axis x), after its dents, by the deforms, in this order, each one control:
  * Lobes (ribs around the axis), Twist (degrees turned from pole to pole), Taper (the +x end grows, the −x end shrinks),
@@ -286,7 +281,7 @@ export function deformPoint(p: P, x: number, y: number, z: number, out: number[]
  * The slice rings as closed polylines in view units (y up), front to back. Ring i cuts the unit sphere at x across
  * its axis; the pattern moves every ring point in or out by Dents, then `deformPoint` moves it, then the sphere is turned
  * by `tilt` about y and seen along z: at small tilts the rings are thin ellipses side by side, at 90° they would be
- * circles seen face on. For a sheet with a short side of 100 mm.
+ * circles seen face on. For tests: a sheet with a short side of 100 mm, and the work is not counted.
  */
 export function orbSlices(p: P, pattern: Field): number[][] {
     return orbRings(p, pattern, 100, () => {}).map((r) => r.line)
@@ -339,7 +334,7 @@ function orbRings(p: P, pattern: Field, side: number, spend: Spend): { line: num
         const line: number[] = []
         let depth = 0
         for (let k = 0; k < count; k++) {
-            const m = dented ? 1 + p.dents * limited(values[k]) : 1
+            const m = dented ? 1 + p.dents * limited(values[k], MAX_PEAK) : 1
             deformPoint(p, ball.x[k] * m, ball.y[k] * m, ball.z[k] * m, q)
             // turned about y: +x goes away from the viewer
             line.push(q[0] * tc + q[2] * ts, q[1])
