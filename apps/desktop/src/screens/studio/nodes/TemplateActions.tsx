@@ -71,7 +71,7 @@ export function TemplateActions({ templateId, graph }: TemplateActionsProps) {
                     onClick={() => setNaming(true)}
                 >
                     <span className="@max-[600px]:hidden">Save as template…</span>
-                    <span className="@min-[600px]:hidden">Save as…</span>
+                    <span className="@min-[600px]:hidden">Save as</span>
                 </Button>
                 {current && (
                     <Button

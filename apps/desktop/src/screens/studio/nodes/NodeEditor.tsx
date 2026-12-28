@@ -388,7 +388,12 @@ function LevelFlow({
                 />
             </Panel>
             <Background />
-            <Controls showInteractive={false} fitViewOptions={fitOptions(open)} />
+            {/* In a very low editor nearer to the bottom: its top would be behind the path of an open group. */}
+            <Controls
+                showInteractive={false}
+                fitViewOptions={fitOptions(open)}
+                className="[@container_(height<175px)]:mb-[3px]!"
+            />
             <MiniMap position="bottom-right" width={120} height={80} pannable />
         </ReactFlow>
     )
