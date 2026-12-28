@@ -103,19 +103,30 @@ function LevelToolbar({
         const bottom = Math.max(...boxes.map((b) => b.y + b.height))
         const { padding } = fitOptions(open)
         const v = getViewport()
+        type View = typeof v
+        const top = parseInt(padding.top)
         // the zoom buttons (left) and the minimap (right) cover the bottom corners, with their margin of 15 px
-        const inCorner =
+        const inCorner = (v: View) =>
             bottom * v.zoom + v.y > height - 95 && (x * v.zoom + v.x < 41 || right * v.zoom + v.x > width - 135)
         const visible =
-            !inCorner &&
+            !inCorner(v) &&
             x * v.zoom + v.x >= 0 &&
             right * v.zoom + v.x <= width &&
-            y * v.zoom + v.y >= parseInt(padding.top) &&
+            y * v.zoom + v.y >= top &&
             bottom * v.zoom + v.y <= height
         if (visible) return
         const bounds = { x, y, width: right - x, height: bottom - y }
         // the zoom of now is the largest one: it gets smaller only when the items need it
-        void setViewport(getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding))
+        const centred = getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding)
+        // The shortest way into view: the node made just before is above, and must not go under the toolbar.
+        const { zoom } = centred
+        const near = {
+            x: Math.min(Math.max(v.x, width * 0.05 - x * zoom), width * 0.95 - right * zoom),
+            y: Math.max(Math.min(v.y, height * 0.95 - bottom * zoom), top - y * zoom),
+            zoom,
+        }
+        const views = zoom < v.zoom ? [] : [near, { ...near, x: centred.x }]
+        void setViewport(views.find((view) => !inCorner(view)) ?? centred)
     }
     function run(action: () => void) {
         const made = edit(action)
