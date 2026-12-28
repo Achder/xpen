@@ -75,6 +75,11 @@ export type ParamSpec =
           step: number
           default: number
           reset?: number
+          /**
+           * The size of the range that is usual for the param, where `max - min` is far larger: an offset copy moves the
+           * value by a part of it. Default: `max - min`.
+           */
+          usualRange?: number
           /** Shown after the value, e.g. '°', 'mm' or '%'. */
           unit?: string
           /**

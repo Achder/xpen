@@ -8,7 +8,7 @@ import type { AnyTool } from './prepare-runner'
 const CHANCE = 0.6
 /** The offset strength (%) the amounts below are for; the strength slider scales them. */
 export const DEFAULT_STRENGTH = 25
-/** How far a number moves at most at the default strength: this part of its value, or of its range when larger. */
+/** How far a number moves at most at the default strength: this part of its value, or of its (usual) range when larger. */
 const OF_VALUE = 0.08
 const OF_RANGE = 0.03
 /** How far a point moves at most at the default strength, in frame fractions. */
@@ -63,7 +63,8 @@ export function offsetParams(
         const spec = tool.params[key]
         if (spec.kind === 'number') {
             const v = params[key] as number
-            const amp = k * Math.max(Math.abs(v) * OF_VALUE, (spec.max - spec.min) * OF_RANGE, spec.step)
+            const range = spec.usualRange ?? spec.max - spec.min
+            const amp = k * Math.max(Math.abs(v) * OF_VALUE, range * OF_RANGE, spec.step)
             out[key] = sanitizeParams({ [key]: spec }, { [key]: v + a * amp })[key]
         } else {
             const p = params[key] as Point

@@ -1,4 +1,14 @@
-import { defaultParams, gridTool, tools, visibleParams, type ParamSpec, type Point } from '@xpen/tools'
+import {
+    addNode,
+    defaultParams,
+    getTemplate,
+    gridTool,
+    toolOf,
+    tools,
+    visibleParams,
+    type ParamSpec,
+    type Point,
+} from '@xpen/tools'
 import { describe, expect, it } from 'vitest'
 import { packGeometry } from '@xpen/vector/packed'
 import { canOffset, copyPenMap, defaultCopyPen, joinGeometry, offsetParams, remapPens } from './offset-copy'
@@ -63,6 +73,19 @@ it('an offset copy of Grid is unchanged', () => {
         xStrokeWidth: 0.185,
         yStrokeWidth: 0.026,
     })
+})
+
+it('an offset copy moves the frequency of a node with no sheet as little as the one of Grid', () => {
+    const tool = toolOf(addNode(getTemplate('swirly')!.graph, 'frequency', { x: 0, y: 0 }))
+    const params = { ...defaultParams(tool.params), frequency: 0.78821 }
+    const spec = tool.params.frequency as { step: number }
+    // the largest move on 7b7b71b, where the range was 0.1 to 3
+    const most = Math.max(0.08 * params.frequency, 0.03 * 2.9) + spec.step
+    const moves = Array.from({ length: 200 }, (_, i) =>
+        Math.abs((offsetParams(tool, params, i / 200).frequency as number) - params.frequency)
+    )
+    expect(Math.max(...moves)).toBeLessThanOrEqual(most)
+    expect(moves.filter((m) => m > 0).length).toBeGreaterThan(50)
 })
 
 describe('offset strength', () => {

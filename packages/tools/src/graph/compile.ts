@@ -144,6 +144,8 @@ export function compileGraph(
             if (over.reset !== undefined) out.reset = over.reset
             if (over.min !== undefined) out.min = over.min
             if (over.max !== undefined) out.max = over.max
+            // the sheet's own range is the usual one
+            if (over.min !== undefined && over.max !== undefined) delete out.usualRange
             if (over.step !== undefined) out.step = over.step
             if (over.visual !== undefined) out.visual = over.visual
         }

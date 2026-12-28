@@ -3,6 +3,7 @@ import type { ParamValue, Tool, ToolContext } from '../define'
 import { draftPrepare } from '../draft'
 import { compileGraph } from '../graph/compile'
 import { ZERO_FIELD, type Field, type FieldContext, type Points } from '../graph/field'
+import { subGraphs } from '../graph/splits'
 import { allPoints } from '../graph/test-nodes'
 import type { GraphStructure } from '../graph/types'
 import { defaultParams } from '../params'
@@ -63,15 +64,9 @@ function atomGraph(): GraphStructure {
     }
 }
 
-/** The keys of the Grid tool that have another name on the atoms. */
-const RENAMED: Record<string, string> = {
-    noiseFreq: 'frequency',
-    xShapes: 'columns',
-    yShapes: 'rows',
-    xAmp: 'xAmount',
-    yAmp: 'yAmount',
-}
-const renamed = (key: string) => (Object.hasOwn(RENAMED, key) ? RENAMED[key] : key)
+/** Key of the Grid tool → its place on the atoms. */
+const RENAMED = subGraphs.get('warped-grid')!.keys
+const renamed = (key: string) => (Object.hasOwn(RENAMED, key) ? RENAMED[key].key : key)
 const atomValues = (p: Values): Values => Object.fromEntries(Object.entries(p).map(([k, v]) => [renamed(k), v]))
 const gridValues = (over: Values = {}): Values => ({ ...defaultParams(gridTool.params), ...over })
 

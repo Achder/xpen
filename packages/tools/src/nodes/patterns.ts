@@ -95,7 +95,10 @@ export const frequencyNode = defineNode({
     category: 'pattern',
     inputs: [field],
     output: 'field',
-    params: { frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50 } },
+    params: {
+        // usual: 0.1 to 3, the range of the Grid sheet
+        frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50, usualRange: 2.9 },
+    },
     lineArt: ({ frequency }, _ctx, { field: input }) => ({
         cost: input.cost,
         sample(at, ctx, out) {
