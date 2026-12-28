@@ -6,6 +6,7 @@ import {
     addSubGraph,
     canConnect,
     connect,
+    hasRoom,
     moveNodes,
     removeNodes,
     removeWires,
@@ -238,6 +239,27 @@ describe('connect', () => {
         expect(connect(g, { from: 'a', to: 'i', input: 'art' }, testTypes)).toBe(g)
         expect(connect(g, { from: 'i', to: 'a', input: 'art' }, testTypes)).toBe(g)
         expect(connect(g, { from: 'o', to: 'i', input: 'art' }, testTypes)).toBe(g)
+    })
+})
+
+describe('hasRoom', () => {
+    it('is true just when a node or a sub graph can be added', () => {
+        const at = { x: 0, y: 0 }
+        const filled = (count: number): Graph => {
+            const g = getTemplate('grid')!.graph
+            const more = Array.from({ length: count - g.nodes.length }, (_, i) => ({
+                ...g.nodes.find((n) => n.id === 'core-noise')!,
+                id: `s${i}`,
+            }))
+            return { ...g, nodes: [...g.nodes, ...more] }
+        }
+        for (const count of [30, MAX_NODES - 1, MAX_NODES]) {
+            const g = filled(count)
+            expect(hasRoom(g, 'noise')).toBe(count < MAX_NODES)
+            expect(addNode(g, 'noise', at) !== g).toBe(count < MAX_NODES)
+            expect(hasRoom(g, 'warped-grid')).toBe(count === 30)
+            expect(addSubGraph(g, 'warped-grid', at) !== g).toBe(count === 30)
+        }
     })
 })
 

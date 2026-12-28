@@ -9,6 +9,20 @@ import type { Graph, GraphNode, NodeLookup, Wire } from './types'
 const sameWire = (a: Wire, b: Wire) => a.from === b.from && a.to === b.to && a.input === b.input
 const sameSocket = (a: Wire, b: Wire) => a.to === b.to && a.input === b.input
 
+/** Whether a new node or sub graph of `type` has room in `group` (none: the top level). */
+export function hasRoom(graph: Graph, type: string, group?: string | null): boolean {
+    const sub = subGraphs.get(type)
+    if (!sub) return graph.nodes.length < MAX_NODES
+    return (
+        graph.nodes.length + sub.nodes.length <= MAX_NODES &&
+        (graph.groups?.length ?? 0) < MAX_GROUPS &&
+        // `expandSubGraphs` drops the pins and wires over these limits
+        graph.exposed.length + Object.keys(sub.keys).length <= MAX_EXPOSED &&
+        graph.wires.length + sub.wires.length <= MAX_WIRES &&
+        groupPath(graph, group ?? null).length < MAX_GROUP_DEPTH
+    )
+}
+
 /**
  * The graph with a new node of `type` at `at`, in `group` (none: the top level); the graph itself for an unknown type
  * or group, the output type or no room.
@@ -21,7 +35,7 @@ export function addNode(
     group?: string | null
 ): Graph {
     const nodeType = types(type)
-    if (!nodeType || nodeType.output === null || graph.nodes.length >= MAX_NODES) return graph
+    if (!nodeType || nodeType.output === null || !hasRoom(graph, type, group)) return graph
     if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return graph
     const inGroup = typeof group === 'string'
     if (inGroup && !graph.groups?.some((g) => g.id === group)) return graph
@@ -38,16 +52,9 @@ export function addNode(
  */
 export function addSubGraph(graph: Graph, type: string, at: { x: number; y: number }, group?: string | null): Graph {
     const sub = subGraphs.get(type)
-    if (!sub || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return graph
-    const groups = graph.groups ?? []
-    if (graph.nodes.length + sub.nodes.length > MAX_NODES || groups.length >= MAX_GROUPS) return graph
-    const params = Object.keys(sub.keys)
-    // `expandSubGraphs` drops the pins and wires over these limits
-    if (graph.exposed.length + params.length > MAX_EXPOSED) return graph
-    if (graph.wires.length + sub.wires.length > MAX_WIRES) return graph
+    if (!sub || !Number.isFinite(at.x) || !Number.isFinite(at.y) || !hasRoom(graph, type, group)) return graph
     const inGroup = typeof group === 'string'
-    if (inGroup && !groups.some((g) => g.id === group)) return graph
-    if (inGroup && groupPath(graph, group).length >= MAX_GROUP_DEPTH) return graph
+    if (inGroup && !graph.groups?.some((g) => g.id === group)) return graph
 
     // A deleted node can leave the rest of its group: all the new ids must be free, not only the first.
     const used = idsOf(graph)
@@ -60,7 +67,7 @@ export function addSubGraph(graph: Graph, type: string, at: { x: number; y: numb
     // the loaded files.
     const node: GraphNode = { id, type, x: at.x, y: at.y, params: defaultParams(sub.sheet) }
     if (inGroup) node.group = group
-    const pins = params.map((key) => `${id}.${key}`)
+    const pins = Object.keys(sub.keys).map((key) => `${id}.${key}`)
     return expandSubGraphs({
         ...graph,
         nodes: [...graph.nodes, node],

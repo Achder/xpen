@@ -1,8 +1,11 @@
-import { nodeTypes, subGraphs } from '@xpen/tools'
+import { hasRoom, nodeTypes, subGraphs, type Graph } from '@xpen/tools'
 import { Button, TextField } from '@xpen/ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 export interface AddNodeMenuProps {
+    graph: Graph
+    /** The open group, where a new node goes; null for the top level. */
+    group: string | null
     onAdd(type: string): void
 }
 
@@ -27,8 +30,8 @@ const addable = [
     .map((t) => ({ type: t.type, name: t.name, category: t.category }))
     .sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name))
 
-/** A button that opens a searchable list of node types; picking one (or Enter on the first match) adds it. */
-export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
+/** A button that opens a searchable list of node types; picking one (or Enter on the first match with room) adds it. */
+export function AddNodeMenu({ graph, group, onAdd }: AddNodeMenuProps) {
     const [open, setOpen] = useState(false)
     const [query, setQuery] = useState('')
     const root = useRef<HTMLDivElement>(null)
@@ -36,6 +39,12 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
         const q = query.trim().toLowerCase()
         return addable.filter((t) => t.name.toLowerCase().includes(q))
     }, [query])
+    /** The entries that the graph has no room for; only the open menu needs them. */
+    const noRoom = useMemo(
+        () => new Set(open ? addable.filter((t) => !hasRoom(graph, t.type, group)).map((t) => t.type) : []),
+        [open, graph, group]
+    )
+    const first = matches.find((t) => !noRoom.has(t.type))
 
     function close() {
         setOpen(false)
@@ -88,24 +97,32 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
                     aria-label="Add node"
                     className="absolute top-full left-0 z-10 mt-1 flex max-h-[min(18rem,calc(100cqh-4rem))] w-56 flex-col gap-2 overflow-y-auto rounded-sm border border-line bg-surface p-2 shadow-xl"
                     onKeyDown={(e) => {
-                        if (e.key === 'Enter' && e.target instanceof HTMLInputElement && matches[0]) {
+                        if (e.key === 'Enter' && e.target instanceof HTMLInputElement && first) {
                             e.preventDefault()
-                            add(matches[0].type)
+                            add(first.type)
                         }
                     }}
                 >
                     <TextField label="Search nodes" value={query} onChange={setQuery} />
+                    {noRoom.size > 0 && (
+                        <p role="status" className="text-xs text-muted">
+                            {noRoom.size === addable.length
+                                ? 'The graph is full. Delete nodes to add more.'
+                                : 'Some nodes have no room here.'}
+                        </p>
+                    )}
                     {GROUPS.map(({ category, title }) => {
-                        const group = matches.filter((t) => t.category === category)
+                        const entries = matches.filter((t) => t.category === category)
                         return (
-                            group.length > 0 && (
+                            entries.length > 0 && (
                                 <div key={category} className="flex flex-col gap-0.5">
                                     <h3 className="text-xs text-muted">{title}</h3>
-                                    {group.map((t) => (
+                                    {entries.map((t) => (
                                         <button
                                             key={t.type}
                                             type="button"
-                                            className="rounded-sm px-2 py-1 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                                            disabled={noRoom.has(t.type)}
+                                            className="rounded-sm px-2 py-1 text-left text-sm text-text not-disabled:hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
                                             onClick={() => add(t.type)}
                                         >
                                             {t.name}

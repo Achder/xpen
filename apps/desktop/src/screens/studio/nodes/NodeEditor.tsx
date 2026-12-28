@@ -128,6 +128,8 @@ function LevelToolbar({
         // An opaque ground: a disabled button is see-through, and nodes can be under it.
         <div className="flex gap-2 rounded-sm bg-surface">
             <AddNodeMenu
+                graph={graph}
+                group={open}
                 onAdd={(type) => {
                     const rect = container.current?.getBoundingClientRect()
                     const at = screenToFlowPosition({
