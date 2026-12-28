@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
-import { addNode, addSubGraph, connect, removeNodes, setExposed, showSocket } from './edit'
+import { addNode, addSubGraph, connect, removeNodes, removeWires, setExposed, showSocket } from './edit'
 import { getNodeType } from './nodes'
 import { partId, subGraphs } from './splits'
 import type { Graph } from './types'
 import { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
-import { duplicateItems, groupItems, renameGroup } from './groups'
+import { duplicateItems, groupItems, renameGroup, ungroup } from './groups'
 import { toolOf } from './values'
 import { getTemplate, templates } from '../templates'
 import { hiddenParams, sha, specRow } from '../test-variants'
@@ -242,13 +242,57 @@ describe('the panel of a sub graph in another graph', () => {
         expect(shown(copied)).toEqual(sheetOrder(type))
     })
 
-    it.each([
-        ['warped-grid', 'n1-noise'],
-        ['wave-rows', 'n1-noise'],
-        ['displaced-rows', 'n1-hills'],
-    ])('%s without %s keeps the order of the other params', (type, gone) => {
+    /** The order of the old node, without the params of the nodes `gone`. */
+    const orderWithout = (type: string, gone: readonly string[], id = 'n1') =>
+        sheetOrder(type, id).filter((ref) => !gone.includes(ref.split('.')[0]))
+    const unwired = (g: Graph) =>
+        removeWires(
+            g,
+            g.wires.filter((w) => /^n\d/.test(w.from))
+        )
+
+    it.each(
+        [...subGraphs].flatMap(([type, { nodes }]) =>
+            nodes.filter((n) => n.suffix !== '').map((n) => [type, partId('n1', n.suffix)])
+        )
+    )('%s without %s keeps the order, with the other nodes wired or not', (type, gone) => {
         const less = removeNodes(addSubGraph(swirly(), type, at), [gone])
-        expect(shown(less)).toEqual(sheetOrder(type).filter((ref) => !ref.startsWith(`${gone}.`)))
+        expect(shown(less)).toEqual(orderWithout(type, [gone]))
+        expect(shown(unwired(less))).toEqual(orderWithout(type, [gone]))
+    })
+
+    it('finds the nodes behind a Warp that is wired straight into Lifted Rows', () => {
+        const g = addSubGraph(swirly(), 'displaced-rows', at)
+        const warp = { from: 'n1-warp', to: 'n1', input: 'pattern' }
+        expect(shown(connect(g, warp))).toEqual(sheetOrder('displaced-rows'))
+        const less = connect(removeNodes(g, ['n1-freq']), warp)
+        expect(shown(less)).toEqual(orderWithout('displaced-rows', ['n1-freq']))
+        // the wire says which of two Hills it is
+        const more = setExposed(addNode(less, 'hills', at, getNodeType, 'n1-group'), ['n2.seed'], true)
+        expect(shown(more)).toEqual(orderWithout('displaced-rows', ['n1-freq']))
+        expect(shown(more, 'n2')).toEqual(['n2.seed'])
+    })
+
+    it('never takes a node of another group or copy', () => {
+        const type = 'displaced-rows'
+        const both = addSubGraph(addSubGraph(swirly(), type, at), type, at)
+        /** All refs in panel order, without the params of the template. */
+        const refs = (g: Graph) => {
+            const own = new Set([...sheetOrder(type), ...sheetOrder(type, 'n2')])
+            return Object.keys(panelSchema(g, null))
+                .map((flat) => exposedKey(g, flat)!)
+                .filter((ref) => own.has(ref))
+        }
+        // n1 has no Hills, n2 has no wire to its own: a node alone in its group is not for the other group
+        const apart = unwired(removeNodes(both, ['n1-hills']))
+        expect(refs(apart)).toEqual([...orderWithout(type, ['n1-hills']), ...sheetOrder(type, 'n2')])
+        // on one level nothing says whose Hills it is: the params stay in node order
+        const flat = ungroup(ungroup(apart, 'n1-group'), 'n2-group')
+        const inNodeOrder = Object.keys(toolOf(flat).params).map((key) => exposedKey(flat, key)!)
+        expect(refs(flat)).toEqual(inNodeOrder.filter((ref) => refs(flat).includes(ref)))
+        // the wires of all come first: n1 lacks its Hills, but the ones of n2 are not free
+        const wired = ungroup(ungroup(removeNodes(both, ['n1-hills']), 'n1-group'), 'n2-group')
+        expect(refs(wired)).toEqual([...orderWithout(type, ['n1-hills']), ...sheetOrder(type, 'n2')])
     })
 
     it('a pattern node that two sources share is ordered one time, and no param is lost', () => {

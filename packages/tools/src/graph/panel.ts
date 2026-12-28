@@ -13,35 +13,62 @@ const MAX_TYPE_LENGTH = 40
 
 /**
  * `keys` with those of each sub graph (`subGraphs`) in the order of the old node, in the places that they have in the
- * list; the other keys stay where they are. The parts are found by their wires, from the output node up: a copy has
- * other ids. A part that is not found is left out.
+ * list; the other keys stay where they are. A copy has other ids, so the parts are found by their wires, from the
+ * output node up. A part that no wire leads to is the only free node of its type in the group of the output node, when
+ * no other sub graph there lacks it too. A part that is not found is left out.
  */
 function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool): string[] {
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
     const sourceOf = new Map(graph.wires.map((w) => [`${w.to}.${w.input}`, w.from]))
     const placeOf = new Map(keys.map((flat, i) => [flat, i]))
+    const found = graph.nodes.flatMap(({ id, type, group }) =>
+        [...subGraphs.values()]
+            .filter((sub) => sub.nodes.some((n) => n.suffix === '' && n.type === type))
+            .map((sub) => ({
+                group,
+                moved: sub.keys,
+                // the wires are listed from the sources down
+                steps: [...sub.wires].reverse().map((w) => ({
+                    ...w,
+                    type: sub.nodes.find((n) => n.suffix === w.from)!.type,
+                })),
+                /** Suffix → node id. */
+                parts: new Map([['', id]]),
+            }))
+    )
     const used = new Set<string>()
-    const out = [...keys]
-    for (const { id, type } of graph.nodes) {
-        for (const { nodes, wires, keys: moved } of subGraphs.values()) {
-            const typeOfPart = new Map(nodes.map((n) => [n.suffix, n.type]))
-            if (typeOfPart.get('') !== type) continue
-            /** Suffix → node id. */
-            const parts = new Map([['', id]])
-            // the wires are listed from the sources down
-            for (const w of [...wires].reverse()) {
-                const from = parts.has(w.to) ? sourceOf.get(`${parts.get(w.to)}.${w.input}`) : undefined
-                if (from === undefined || used.has(from) || typeOf.get(from) !== typeOfPart.get(w.from)) continue
-                used.add(from)
-                parts.set(w.from, from)
+    /** Finds the parts of all sub graphs by wire, and where no wire leads to one, with `free`. */
+    const findParts = (free: (type: string, group: string | undefined) => string | undefined) => {
+        for (const { group, steps, parts } of found) {
+            for (const { from, to, input, type } of steps) {
+                if (parts.has(from)) continue
+                const source = parts.has(to) ? sourceOf.get(`${parts.get(to)}.${input}`) : undefined
+                const id = source !== undefined && typeOf.get(source) === type ? source : free(type, group)
+                if (id === undefined || used.has(id)) continue
+                used.add(id)
+                parts.set(from, id)
             }
-            const ordered = Object.values(moved)
-                .filter((to) => parts.has(to.suffix))
-                .map((to) => flatKey(parts.get(to.suffix)!, to.key))
-                .filter((flat) => placeOf.has(flat))
-            const places = ordered.map((flat) => placeOf.get(flat)!).sort((a, b) => a - b)
-            ordered.forEach((flat, i) => (out[places[i]] = flat))
         }
+    }
+    // first the wires of all: a node that one of them leads to is not free
+    findParts(() => undefined)
+    findParts((type, group) => {
+        const free = graph.nodes.filter((n) => n.type === type && n.group === group && !used.has(n.id))
+        if (free.length !== 1) return undefined
+        const lacking = found.filter(
+            (f) => f.group === group && f.steps.some((s) => s.type === type && !f.parts.has(s.from))
+        )
+        return lacking.length === 1 ? free[0].id : undefined
+    })
+
+    const out = [...keys]
+    for (const { moved, parts } of found) {
+        const ordered = Object.values(moved)
+            .filter((to) => parts.has(to.suffix))
+            .map((to) => flatKey(parts.get(to.suffix)!, to.key))
+            .filter((flat) => placeOf.has(flat))
+        const places = ordered.map((flat) => placeOf.get(flat)!).sort((a, b) => a - b)
+        ordered.forEach((flat, i) => (out[places[i]] = flat))
     }
     return out
 }
