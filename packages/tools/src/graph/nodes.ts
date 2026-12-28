@@ -1,7 +1,7 @@
 import { borderNode, plotNode } from '../border'
 import { cityColoursNode, cityMapNode, cityPensNode } from '../city/city'
 import { displaceColoursNode, liftedRowsNode } from '../displace/displace'
-import { fabricColoursNode, fabricPensNode, fabricSheetNode } from '../fabric/fabric'
+import { clothNode, fabricColoursNode, fabricPensNode } from '../fabric/fabric'
 import { gridColoursNode } from '../grid/grid'
 import { importNode } from '../import/tool'
 import { knotColoursNode, knotPensNode, knotTubeNode } from '../knot/knot'
@@ -107,7 +107,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         knotTubeNode,
         knotPensNode,
         knotColoursNode,
-        fabricSheetNode,
+        clothNode,
         fabricPensNode,
         fabricColoursNode,
         gridColoursNode,

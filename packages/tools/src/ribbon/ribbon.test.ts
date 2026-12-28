@@ -416,8 +416,8 @@ describe('the Ribbon nodes in odd graphs', () => {
         }
     })
 
-    it('fills the faces of Fabric Sheet with the background colour, so they hide and the lines show', async () => {
-        const tool = chain('fabric-sheet', 'hidden-lines', 'fabric-pens', 'join-edges', 'ribbon-colours')
+    it('fills the faces of Cloth with the background colour, so they hide and the lines show', async () => {
+        const tool = chain('cloth', 'hidden-lines', 'fabric-pens', 'join-edges', 'ribbon-colours')
         const { calls } = await run(tool, { rows: 8, background: '#123456', lineColor: '#abcdef' })
         const faces = calls.filter((c) => c.kind === 'path' && c.style.fill !== undefined)
         expect(faces.length).toBeGreaterThan(0)

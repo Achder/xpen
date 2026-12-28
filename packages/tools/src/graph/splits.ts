@@ -1,5 +1,6 @@
 import type { ParamSchema } from '../define'
 import { displaceSheet } from '../displace/displace'
+import { fabricSheet } from '../fabric/fabric'
 import { gridSheet } from '../grid/grid'
 import { sanitizeParams } from '../params'
 import { wavesSheet } from '../waves/waves'
@@ -93,6 +94,7 @@ export const knotChain: readonly SplitStep[] = [
 /**
  * Fabric: sheet → `hidden` (hidden-lines) → `pens` (fabric-pens) → `join` (join-edges) → `colours` (fabric-colours) →
  * `bg` (background).
+ * `fabric-sheet` is an old type: `subGraphs` replaces it in turn.
  */
 export const fabricChain: readonly SplitStep[] = [
     { suffix: '', type: 'fabric-sheet', input: '' },
@@ -304,6 +306,47 @@ export const subGraphs = new Map<string, SubGraph>([
                 coverage: { suffix: '', key: 'coverage' },
                 areaScale: { suffix: '', key: 'areaScale' },
                 softness: { suffix: '', key: 'softness' },
+            },
+        },
+    ],
+    [
+        'fabric-sheet',
+        {
+            name: 'Fabric Sheet',
+            sheet: fabricSheet,
+            nodes: [
+                { suffix: '', type: 'cloth', x: 540, y: 0 },
+                { suffix: 'folds', type: 'folds', x: 0, y: 0 },
+                // in a lower row: a wire from Folds to Bend goes free above it
+                { suffix: 'ripples', type: 'ripples', x: 140, y: 80 },
+                { suffix: 'bend', type: 'bend', x: 340, y: 0 },
+            ],
+            wires: [
+                { from: 'folds', to: 'ripples', input: 'field' },
+                { from: 'ripples', to: 'bend', input: 'field' },
+                { from: 'bend', to: '', input: 'pattern' },
+            ],
+            // in the order of the old node
+            keys: {
+                fill: { suffix: '', key: 'fill' },
+                folds: { suffix: 'folds', key: 'folds' },
+                foldScale: { suffix: 'folds', key: 'foldScale' },
+                foldDepth: { suffix: '', key: 'foldDepth' },
+                sharpness: { suffix: 'folds', key: 'sharpness' },
+                flowAngle: { suffix: 'folds', key: 'flowAngle' },
+                slide: { suffix: 'folds', key: 'slide' },
+                warp: { suffix: 'bend', key: 'warp' },
+                warpScale: { suffix: 'bend', key: 'warpScale' },
+                noise: { suffix: 'ripples', key: 'noise' },
+                seed: { suffix: 'folds', key: 'seed' },
+                rows: { suffix: '', key: 'rows' },
+                detail: { suffix: '', key: 'detail' },
+                lines: { suffix: '', key: 'lines' },
+                tilt: { suffix: '', key: 'tilt' },
+                lightYaw: { suffix: '', key: 'lightYaw' },
+                lightPitch: { suffix: '', key: 'lightPitch' },
+                sheen: { suffix: '', key: 'sheen' },
+                gloss: { suffix: '', key: 'gloss' },
             },
         },
     ],

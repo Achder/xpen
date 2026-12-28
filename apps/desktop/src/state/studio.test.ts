@@ -670,6 +670,21 @@ test('adding Displaced Rows from the menu is one undo step', () => {
     expect(graph('swirly')).toBe(before)
 })
 
+test('adding Fabric Sheet from the menu is one undo step', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25)
+    const before = graph('swirly')
+    useStudio.getState().addNode('swirly', 'fabric-sheet', { x: 0, y: 200 })
+    random.mockRestore()
+    const added = graph('swirly').nodes.filter((n) => n.group === 'n1-group')
+    expect(added.map((n) => n.type).sort()).toEqual(['bend', 'cloth', 'folds', 'ripples'])
+    expect(graph('swirly').nodes).toHaveLength(before.nodes.length + 4)
+    expect(graph('swirly').groups!.map((g) => g.name)).toEqual(['Fabric Sheet'])
+    expect(node('swirly', 'n1-folds')!.params.seed).toBe(0.25)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+    undo()
+    expect(graph('swirly')).toBe(before)
+})
+
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
     s().setTemplate('swirly')
@@ -1211,7 +1226,7 @@ test('a stored Knot graph of one core node loads as the 8 nodes of the template,
     expect(toolOf(g).id).toBe('knot')
 })
 
-test('a stored Fabric graph of one core node loads as the 9 nodes of the template, with its values', async () => {
+test('a stored Fabric graph of one core node loads as the 12 nodes of the template, with its values', async () => {
     const core = {
         ...OLD_FABRIC_CORE,
         fill: false,
@@ -1226,10 +1241,17 @@ test('a stored Fabric graph of one core node loads as the 9 nodes of the templat
     await useStudio.persist.rehydrate()
     const g = graph('fabric')
     expect(g.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'core-bg', 'place', 'border', 'plot'].sort()
+        [
+            ...['core', 'core-folds', 'core-ripples', 'core-bend'],
+            ...['core-hidden', 'core-pens', 'core-join', 'core-colours', 'core-bg', 'place', 'border', 'plot'],
+        ].sort()
     )
+    expect(g.groups!.map((x) => x.name)).toEqual(['Fabric Sheet'])
     expect(typesOf('fabric')).toMatchObject({
-        core: 'fabric-sheet',
+        core: 'cloth',
+        'core-folds': 'folds',
+        'core-ripples': 'ripples',
+        'core-bend': 'bend',
         'core-hidden': 'hidden-lines',
         'core-pens': 'fabric-pens',
         'core-join': 'join-edges',

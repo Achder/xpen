@@ -283,7 +283,7 @@ function gradient(size: Size, angle: number, start: string, end: string): Linear
 
 /**
  * Draws a gradient background, then the lines of the shapes in one gradient across the frame, with no fill. A source
- * that ignores `fillOpacity` (Fabric Sheet) gets the background colour, so its faces hide and the lines show.
+ * that ignores `fillOpacity` (Cloth) gets the background colour, so its faces hide and the lines show.
  */
 export const gridColoursNode = defineNode({
     type: 'grid-colours',

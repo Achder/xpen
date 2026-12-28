@@ -953,7 +953,7 @@ export const ribbonBandsNode = defineNode({
 
 /**
  * Draws a plain background, then the lines of the shapes in one color, with no fill. A source that ignores
- * `fillOpacity` (Fabric Sheet) gets the background color, so its faces hide and the lines show.
+ * `fillOpacity` (Cloth) gets the background color, so its faces hide and the lines show.
  */
 export const ribbonColoursNode = defineNode({
     type: 'ribbon-colours',

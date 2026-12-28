@@ -1,5 +1,5 @@
 import type { Size } from '@xpen/vector/types'
-import { fabricSheet, foldRate, makeFolds, profile, random, type Fold } from '../fabric/fabric'
+import { fabricSheet } from '../fabric/fabric'
 import {
     MAX_COST,
     millimetres,
@@ -16,6 +16,69 @@ const field = { key: 'field', label: 'Field', type: 'field' } as const
 
 /** The fold size of a pattern that has none: the default of the Fabric tool. */
 const FOLD_SIZE = fabricSheet.foldScale.default
+
+const TAU = Math.PI * 2
+const RAD = Math.PI / 180
+
+/** A small seeded random generator (mulberry32), 0..1. */
+function random(seed: number): () => number {
+    let a = Math.round(seed * 1e6) >>> 0
+    return () => {
+        a = (a + 0x6d2b79f5) >>> 0
+        let t = a
+        t = Math.imul(t ^ (t >>> 15), t | 1)
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+interface Fold {
+    /** Unit vector across the fold (the crests run perpendicular to it). */
+    dx: number
+    dy: number
+    /** Radians per mm across the fold. */
+    k: number
+    phase: number
+    /** Share of the depth, all folds together sum to 1. */
+    weight: number
+    /** The sideways gather, in mm. */
+    gather: number
+}
+
+/** Radians per mm across fold `i`; `rand`: the random numbers of the seed, of which it takes the next one. */
+const foldRate = (foldSize: number, size: number, i: number, rand: () => number) =>
+    TAU / Math.max(1, foldSize * size * Math.pow(0.62, i) * (0.85 + 0.3 * rand()))
+
+/** The big folds: the first runs along Fold Angle, the others are smaller and turned a little. */
+function makeFolds(p: Record<'folds' | 'foldScale' | 'flowAngle' | 'slide' | 'seed', number>, size: number): Fold[] {
+    const rand = random(p.seed)
+    const count = Math.max(1, Math.min(6, Math.round(p.folds)))
+    const folds: Fold[] = []
+    let total = 0
+    for (let i = 0; i < count; i++) {
+        const angle = (p.flowAngle + 90 + (i === 0 ? 0 : (rand() - 0.5) * 70)) * RAD
+        const k = foldRate(p.foldScale, size, i, rand)
+        const weight = 1 / (1 + 0.8 * i)
+        total += weight
+        folds.push({
+            dx: Math.cos(angle),
+            dy: Math.sin(angle),
+            k,
+            phase: rand() * TAU,
+            weight,
+            gather: 0,
+        })
+    }
+    for (const f of folds) {
+        f.weight /= total
+        // the gather slope stays below 1/2, so the cloth never folds over sideways by itself
+        f.gather = (0.5 * p.slide * f.weight) / f.k
+    }
+    return folds
+}
+
+/** Fold profile -1..1: Sharpness > 1 narrows the crests and widens the troughs, like cloth hanging over a ridge. */
+const profile = (s: number, sharpness: number) => 2 * Math.pow(0.5 + 0.5 * Math.sin(s), sharpness) - 1
 
 /** The mean side of the sheet, in mm. */
 const meanSide = ({ w, h }: Size) => (w + h) / 2
@@ -117,7 +180,7 @@ export const ripplesNode = defineNode({
                 const { x, y, scale, moveX, moveY, size } = placesIn(at, ctx)
                 const ownSeed = seedOf(seed, ctx.variant)
                 // 2.7 ripples on each main fold
-                const rate = (foldRate(foldSize, size, 0, random(ownSeed)) / (Math.PI * 2)) * 2.7
+                const rate = (foldRate(foldSize, size, 0, random(ownSeed)) / TAU) * 2.7
                 const z = ownSeed * 17.3 + 5.3
                 for (let i = 0, n = x.length; i < n; i++) {
                     out[i] += height * simplex3((x[i] * scale + moveX) * rate, (y[i] * scale + moveY) * rate, z)

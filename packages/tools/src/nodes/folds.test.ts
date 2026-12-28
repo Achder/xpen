@@ -1,9 +1,7 @@
 import type { Size } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from '../define'
-import { makeFolds, profile } from '../fabric/fabric'
 import { PASS_COST, sheetSize, ZERO_FIELD, type Field, type Places } from '../graph/field'
-import { simplex3 } from '../noise'
 import { bendNode, foldsNode, ripplesNode } from './folds'
 import { hillsNode } from './hills'
 import { shiftNode, waveNode } from './patterns'
@@ -43,69 +41,6 @@ function read(field: Field, at: Places, variant: 0 | 1 = 0) {
 const spread = (n: number) =>
     Array.from({ length: n }, (_, i): [number, number] => [(i * 0.618034) % 1, (i * 0.754878) % 1])
 const equalCount = (a: number[], b: number[]) => a.filter((v, i) => Object.is(v, b[i])).length
-
-type Sheet = typeof cloth & { warp: number; warpScale: number; noise: number }
-
-/** The value and the sideways move of Fabric Sheet at a place in mm: a copy of its `sheetPoint`. */
-function sheetPoint(p: Sheet, size: number, x: number, y: number) {
-    const made = makeFolds(p, size)
-    const z0 = p.seed * 17.3
-    let qx = x
-    let qy = y
-    if (p.warp > 0) {
-        const ws = Math.max(1, p.warpScale * size)
-        const amount = p.warp * p.foldScale * size * 0.5
-        qx += amount * simplex3(x / ws, y / ws, z0)
-        qy += amount * simplex3(x / ws + 31.7, y / ws - 17.1, z0)
-    }
-    let z = 0
-    let sx = 0
-    let sy = 0
-    for (const f of made) {
-        const s = (qx * f.dx + qy * f.dy) * f.k + f.phase
-        z += f.weight * profile(s, p.sharpness)
-        const g = f.gather * Math.cos(s)
-        sx += g * f.dx
-        sy += g * f.dy
-    }
-    if (p.noise > 0) {
-        const ns = (made[0].k / (Math.PI * 2)) * 2.7
-        z += p.noise * 0.35 * simplex3(qx * ns, qy * ns, z0 + 5.3)
-    }
-    return [z, sx, sy]
-}
-
-describe('folds, ripples and bend give the cloth of Fabric bit for bit', () => {
-    const frames = [sheet, { w: 267, h: 180 }, { w: 97.3, h: 401.7 }]
-    const settings = [0, 0.25].flatMap((warp) =>
-        [0, 0.15].flatMap((noise) =>
-            [1, 3, 6].map((count) => ({ ...cloth, warp, warpScale: 0.6, noise, folds: count }))
-        )
-    )
-    it.each(frames)('$w × $h', (frame) => {
-        const mm = spread(200).map(([x, y]) => [x * (frame.w + 40) - 20, y * (frame.h + 40) - 20])
-        const at: Places = {
-            ...placesOf(
-                mm.map(([x, y]) => [x / frame.w, y / frame.h]),
-                frame
-            ),
-            mmX: Float64Array.from(mm, (p) => p[0]),
-            mmY: Float64Array.from(mm, (p) => p[1]),
-        }
-        for (const p of settings) {
-            const got = read(bend(ripples(folds(p), p.noise), p.warp, p.warpScale), at)
-            const want = mm.map(([x, y]) => sheetPoint(p, (frame.w + frame.h) / 2, x, y))
-            expect(
-                [got.values, got.sideX, got.sideY].map((v, k) =>
-                    equalCount(
-                        v,
-                        want.map((w) => w[k])
-                    )
-                )
-            ).toEqual([200, 200, 200])
-        }
-    })
-})
 
 it('Review Focus 3: nodes with nothing to do', () => {
     expect(bend(ZERO_FIELD, 1)).toBe(ZERO_FIELD)

@@ -226,6 +226,9 @@ test('a stored user template with an old Fabric core and a Merge node loads; the
     expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
         [
             'core',
+            'core-folds',
+            'core-ripples',
+            'core-bend',
             'core-hidden',
             'core-pens',
             'core-join',
@@ -237,7 +240,8 @@ test('a stored user template with an old Fabric core and a Merge node loads; the
             'plot',
         ].sort()
     )
-    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('fabric-sheet')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('cloth')
+    expect(t.graph.groups!.map((g) => g.name)).toEqual(['Fabric Sheet'])
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.fill).toBe(false)
     expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.columnPen).toBe(3)
     expect(
