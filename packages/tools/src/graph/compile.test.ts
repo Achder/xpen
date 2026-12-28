@@ -1088,18 +1088,30 @@ describe('number wires', () => {
 
     it('offset copies keep what drives a param that they keep', () => {
         // `n` of `src` is not kept, `inset` of `inset` is
-        const nodes = { s: 'src', i: 'inset', far: 'number', m: 'math', other: 'number', o: 'out' }
+        const nodes = {
+            s: 'src',
+            i: 'inset',
+            far: 'number',
+            m: 'math',
+            other: 'number',
+            sd: 'number',
+            ns: 'noise',
+            o: 'out',
+        }
         const wires = [
             ['s', 'i', 'art'],
             ['i', 'o', 'art'],
             ['far', 'm', 'a'],
             ['m', 'i', 'inset'],
             ['other', 's', 'n'],
+            ['sd', 'ns', 'seed'],
         ].map(([from, to, input]) => ({ from, to, input }))
         const tool = compileGraph({ nodes: Object.entries(nodes).map(([id, type]) => ({ id, type })), wires }, lookup)
         const kept = (node: string, key: string) => tool.fixedInCopies.has(tool.flatKey(node, key))
         expect([kept('i', 'inset'), kept('m', 'a'), kept('m', 'b'), kept('far', 'value')]).toEqual(Array(4).fill(true))
         expect(kept('other', 'value')).toBe(false)
+        // another seed would be another drawing
+        expect(kept('sd', 'value')).toBe(true)
         // a wired param has no value of its own, a slider end changes no art
         expect([kept('s', 'n'), kept('other', 'min'), kept('other', 'max')]).toEqual(Array(3).fill(true))
     })

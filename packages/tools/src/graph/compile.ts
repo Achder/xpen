@@ -481,6 +481,8 @@ export function compileGraph(
     for (const { id } of structure.nodes) {
         if (node(id).fixedInCopies) for (const flat of flatKeys.get(id)!.values()) addWithDrivers(fixedInCopies, flat)
     }
+    // a copy with another seed would be another drawing
+    for (const flat of wired.keys()) if (params[flat].kind === 'seed') addWithDrivers(fixedInCopies, flat)
     for (const flat of [...wired.keys(), ...sliderEnds]) fixedInCopies.add(flat)
 
     const nodes = structure.nodes.map((n) => node(n.id))

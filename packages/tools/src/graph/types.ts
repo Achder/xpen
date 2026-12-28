@@ -280,8 +280,8 @@ export interface CompiledTool extends Tool<any, any> {
     owners: Record<string, { node: string; key: string }>
     flatKey(node: string, key: string): string
     /**
-     * The params of a node that stays in place and of each number node that drives one; also each wired param (it has
-     * no value of its own) and each slider end (it changes no art).
+     * The params of a node that stays in place and of each number node that drives one of them or a seed; also each
+     * wired param (it has no value of its own) and each slider end (it changes no art).
      */
     fixedInCopies: ReadonlySet<string>
     /** Flat key of each param with a number wire → the node that the wire comes from. */
