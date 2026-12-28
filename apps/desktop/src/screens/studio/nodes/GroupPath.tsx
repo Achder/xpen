@@ -15,14 +15,14 @@ export function GroupPath({ root, path, onOpen }: GroupPathProps) {
     return (
         <nav
             aria-label="Open group"
-            className="max-w-[45cqw] rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
+            className="max-w-[calc(100cqw-30px)] rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
         >
-            <ol className="flex flex-wrap items-center gap-x-1.5">
+            <ol className="flex items-center gap-x-1.5">
                 {above.map(({ id, name }) => (
                     <li key={id ?? ''} className="flex min-w-0 items-center gap-1.5">
                         <button
                             type="button"
-                            className="max-w-40 truncate rounded-sm hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+                            className="max-w-40 min-w-0 truncate rounded-sm hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
                             onClick={() => onOpen(id)}
                         >
                             {name}
@@ -30,7 +30,7 @@ export function GroupPath({ root, path, onOpen }: GroupPathProps) {
                         <span aria-hidden="true">›</span>
                     </li>
                 ))}
-                <li aria-current="location" className="max-w-40 truncate text-text">
+                <li aria-current="location" className="max-w-40 min-w-0 truncate text-text">
                     {path[path.length - 1].name}
                 </li>
             </ol>

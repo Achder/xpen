@@ -59,7 +59,7 @@ export function TemplateActions({ templateId, graph }: TemplateActionsProps) {
 
     return (
         <div className="flex flex-col items-end gap-2">
-            <div className="flex gap-2">
+            <div className="flex gap-2 rounded-sm bg-surface">
                 <Button size="sm" variant="secondary" disabled={naming} onClick={() => setNaming(true)}>
                     Save as template…
                 </Button>

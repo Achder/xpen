@@ -1,4 +1,4 @@
-import { canConnect, groupPath, levelOf, type Graph } from '@xpen/tools'
+import { canConnect, groupPath, itemSize, levelOf, type Graph, type LevelItem } from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -13,7 +13,9 @@ import {
     type OnBeforeDelete,
     type OnNodeDrag,
     type OnSelectionChangeFunc,
+    getViewportForBounds,
     useReactFlow,
+    useReactFlowStoreApi,
 } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useStudio } from '../../../state/studio'
@@ -37,7 +39,12 @@ export interface NodeEditorProps {
     onOpen(id: string | null): void
 }
 
-const FIT_VIEW_OPTIONS = { maxZoom: 1 }
+/** The default 0.5 cannot fit the 8-node chain of Swirly at the default editor height. */
+const MIN_ZOOM = 0.25
+/** The view starts below the toolbar: the buttons, and in a group the line of its path. */
+const FIT_TOP_LEVEL = { maxZoom: 1, padding: { top: '52px', x: '5%', bottom: '5%' } } as const
+const FIT_GROUP = { maxZoom: 1, padding: { top: '84px', x: '5%', bottom: '5%' } } as const
+const fitOptions = (open: string | null) => (open === null ? FIT_TOP_LEVEL : FIT_GROUP)
 /** The library deletes on Backspace only by default; a keyboard with a Delete key must work too. */
 const DELETE_KEYS = ['Backspace', 'Delete']
 
@@ -59,38 +66,75 @@ function selectOnly(nodes: FlowNode[], ids: readonly string[]): FlowNode[] {
 }
 
 /**
- * The add-node menu; a new node goes to the centre of the visible flow area (below the nodes there), and is selected, so
- * that the panel and the delete key act on it.
+ * The buttons of a level. What an action makes comes into view when it is outside: a new node starts at the centre of
+ * the visible area, and moves below the nodes there.
  */
-function AddNode({
+function LevelToolbar({
     templateId,
     graph,
     level,
     open,
+    ids,
+    edit,
     container,
-    onSelect,
+    actionsRef,
 }: {
     templateId: string
     graph: Graph
     level: Level
     open: string | null
+    /** The selected items. */
+    ids: readonly string[]
+    /** Runs a store action, selects the items that it brings to this level and gives them back. */
+    edit(action: () => void): readonly LevelItem[]
     container: RefObject<HTMLDivElement | null>
-    onSelect(id: string): void
+    actionsRef: RefObject<GroupKeys | null>
 }) {
-    const { screenToFlowPosition } = useReactFlow()
+    const { screenToFlowPosition, getViewport, setViewport } = useReactFlow()
+    const { optionsStore } = useReactFlowStoreApi()
+
+    function reveal(items: readonly LevelItem[]) {
+        const { clientWidth: width, clientHeight: height } = container.current ?? { clientWidth: 0, clientHeight: 0 }
+        if (items.length === 0 || width === 0 || height === 0) return
+        const boxes = items.map((i) => ({ x: i.x, y: i.y, ...itemSize(i) }))
+        const x = Math.min(...boxes.map((b) => b.x))
+        const y = Math.min(...boxes.map((b) => b.y))
+        const right = Math.max(...boxes.map((b) => b.x + b.width))
+        const bottom = Math.max(...boxes.map((b) => b.y + b.height))
+        const { padding } = fitOptions(open)
+        const v = getViewport()
+        const visible =
+            x * v.zoom + v.x >= 0 &&
+            right * v.zoom + v.x <= width &&
+            y * v.zoom + v.y >= parseInt(padding.top) &&
+            bottom * v.zoom + v.y <= height
+        if (visible) return
+        const bounds = { x, y, width: right - x, height: bottom - y }
+        // the zoom of now is the largest one: it gets smaller only when the items need it
+        void setViewport(getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding))
+    }
+    function run(action: () => void) {
+        const made = edit(action)
+        // The frame of a box selection would stay above the new items and take their clicks.
+        if (made.length > 0) optionsStore.setState({ nodesSelectionActive: false })
+        reveal(made)
+    }
+
     return (
-        <AddNodeMenu
-            onAdd={(type) => {
-                const rect = container.current?.getBoundingClientRect()
-                const at = screenToFlowPosition({
-                    x: rect ? rect.left + rect.width / 2 : 0,
-                    y: rect ? rect.top + rect.height / 2 : 0,
-                })
-                useStudio.getState().addNode(templateId, type, freeSpot(level.items, at), open)
-                const nodes = useStudio.getState().graphs[templateId]?.nodes ?? []
-                if (nodes.length > graph.nodes.length) onSelect(nodes[nodes.length - 1].id)
-            }}
-        />
+        // An opaque ground: a disabled button is see-through, and nodes can be under it.
+        <div className="flex gap-2 rounded-sm bg-surface">
+            <AddNodeMenu
+                onAdd={(type) => {
+                    const rect = container.current?.getBoundingClientRect()
+                    const at = screenToFlowPosition({
+                        x: rect ? rect.left + rect.width / 2 : 0,
+                        y: rect ? rect.top + rect.height / 2 : 0,
+                    })
+                    run(() => useStudio.getState().addNode(templateId, type, freeSpot(level.items, type, at), open))
+                }}
+            />
+            <GroupActions ref={actionsRef} templateId={templateId} graph={graph} ids={ids} run={run} />
+        </div>
     )
 }
 
@@ -200,25 +244,26 @@ function LevelFlow({
     )
 
     /**
-     * Runs a store action and selects the items that it brings to this level: the group, its content or the copies.
-     * False when nothing changed.
+     * Runs a store action, selects the items that it brings to this level (the group, its content, the copies or a new
+     * node) and gives them back.
      */
-    function editItems(action: () => void): boolean {
+    function editItems(action: () => void): readonly LevelItem[] {
         // a dragged item that goes away would leave the undo step of the drag open
-        if (dragging.current) return false
+        if (dragging.current) return []
         action()
         const after = useStudio.getState().graphs[templateId]
-        if (!after || after === graph) return false
+        if (!after || after === graph) return []
         const before = new Set(level.items.map((i) => i.id))
         const next = levelOf(after, open)
-        const ids = next.items.flatMap((i) => (i.kind === 'outside' || before.has(i.id) ? [] : [i.id]))
+        const made = next.items.filter((i) => i.kind !== 'outside' && !before.has(i.id))
+        const ids = made.map((i) => i.id)
         setNodes((nds) => selectOnly(flowNodes(nds, next), ids))
         // a box selection holds wires too: the delete key must not remove them with the new items
         setEdges((eds) => eds.map((e) => (e.selected ? { ...e, selected: false } : e)))
         onSelect(ids.length === 1 ? ids[0] : null)
         // the element with the focus can be gone or disabled now: the next shortcut needs the focus in the editor
         containerRef.current?.focus({ preventScroll: true })
-        return true
+        return made
     }
 
     const onNodesChange = useCallback(
@@ -319,29 +364,23 @@ function LevelFlow({
             zoomOnDoubleClick={false}
             onSelectionChange={onSelectionChange}
             fitView
-            fitViewOptions={FIT_VIEW_OPTIONS}
-            // the default 0.5 cannot fit the 8-node chain of Swirly at the default editor height
-            minZoom={0.25}
+            fitViewOptions={fitOptions(open)}
+            minZoom={MIN_ZOOM}
             forceColorMode="dark"
         >
             {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}
             {/* Above the zoom controls and the minimap (all panels have z-index 5). */}
-            {/* The path goes to a second line before it reaches the template buttons on the right. */}
-            <Panel position="top-left" className="z-10 flex max-w-[calc(100cqw-19rem)] flex-wrap items-start gap-2">
-                <AddNode
+            {/* The path always has a line of its own: beside the buttons there is no room for it in a narrow editor. */}
+            <Panel position="top-left" className="z-10 flex flex-col items-start gap-1.5">
+                <LevelToolbar
                     templateId={templateId}
                     graph={graph}
                     level={level}
                     open={open}
-                    container={containerRef}
-                    onSelect={onSelect}
-                />
-                <GroupActions
-                    ref={actionsRef}
-                    templateId={templateId}
-                    graph={graph}
                     ids={nodes.flatMap((n) => (n.selected ? [n.id] : []))}
                     edit={editItems}
+                    container={containerRef}
+                    actionsRef={actionsRef}
                 />
                 <GroupPath
                     root={findTemplate(templateId)?.name ?? 'Template'}
@@ -350,7 +389,7 @@ function LevelFlow({
                 />
             </Panel>
             <Background />
-            <Controls showInteractive={false} />
+            <Controls showInteractive={false} fitViewOptions={fitOptions(open)} />
             <MiniMap position="bottom-right" width={120} height={80} pannable />
         </ReactFlow>
     )

@@ -737,6 +737,13 @@ test('each group action is one undo step and starts no new tool', () => {
     expect(steps()).toBe(before + 1)
     expect(graph('grid').groups).toHaveLength(2)
 
+    // a drag just before does not take the group into its step
+    s().moveNodes('grid', [{ id: 'plot', x: 1, y: 1 }])
+    s().groupItems('grid', ['core-hidden'])
+    expect(steps()).toBe(before + 3)
+    undo()
+    undo()
+
     // nothing to do: no step
     s().groupItems('grid', ['plot'])
     s().renameGroup('grid', 'core-group', ' ')

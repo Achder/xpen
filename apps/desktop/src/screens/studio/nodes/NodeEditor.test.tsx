@@ -91,6 +91,7 @@ test('Escape in the add menu, in a text field or outside the editor stays in the
     await userEvent.click(add)
     await key('Escape')
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(add).toHaveFocus()
     // the menu is open, but the focus is on its button or on a node
     for (const other of [add, item('core-freq')]) {
         await userEvent.click(add)
@@ -113,11 +114,15 @@ test('Escape in the add menu, in a text field or outside the editor stays in the
 
 test('a new node goes into the open group and is selected', async () => {
     render(<Editor start="core-group" />)
+    const before = currentGraph(useStudio.getState()).nodes.length
     await userEvent.click(screen.getByRole('button', { name: 'Add node' }))
     await userEvent.click(screen.getByRole('button', { name: 'Noise' }))
     const added = currentGraph(useStudio.getState()).nodes.at(-1)!
     expect(added).toMatchObject({ type: 'noise', group: 'core-group' })
     expect(view).toEqual({ open: 'core-group', selected: added.id })
+    // the menu is gone, the shortcuts still work
+    shortcut('d')
+    expect(currentGraph(useStudio.getState()).nodes).toHaveLength(before + 2)
 })
 
 test('the delete key on a group removes its content in one undo step', async () => {

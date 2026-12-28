@@ -225,16 +225,14 @@ describe('wireOf', () => {
     })
 })
 
-describe('freeSpot', () => {
-    const at = (x: number, y: number) => [{ x, y }]
-    test('keeps a spot that no node overlaps', () => {
-        expect(freeSpot(at(0, 0), { x: 160, y: 0 })).toEqual({ x: 160, y: 0 })
-        expect(freeSpot(at(0, 0), { x: 0, y: 72 })).toEqual({ x: 0, y: 72 })
-    })
-    test('moves down by 80 while a node (taken as 160 x 72 too) overlaps a 160 x 72 box there', () => {
-        expect(freeSpot(at(0, 0), { x: 100, y: 10 })).toEqual({ x: 100, y: 90 })
-        expect(freeSpot(at(0, 0), { x: -100, y: -40 })).toEqual({ x: -100, y: 120 })
-        const stacked = [0, 80, 160].map((y) => ({ x: 0, y }))
-        expect(freeSpot(stacked, { x: 0, y: 0 })).toEqual({ x: 0, y: 240 })
-    })
+test('freeSpot moves a new node below what it would cover, by the heights of both', () => {
+    const box = (y: number, inputs: number) => ({ x: 0, y, inputs: Array(inputs).fill(null), outputs: [null] })
+    expect(freeSpot([box(0, 1)], 'noise', { x: 160, y: 0 })).toEqual({ x: 160, y: 0 })
+    // three inputs: three rows below the name
+    const low = freeSpot([box(0, 3)], 'noise', { x: 100, y: 75 })
+    expect(low.x).toBe(100)
+    expect(low.y).toBeGreaterThanOrEqual(98)
+    // Displace Points is as high itself
+    expect(freeSpot([box(80, 1)], 'noise', { x: 0, y: 0 }).y).toBe(0)
+    expect(freeSpot([box(80, 1)], 'displace-points', { x: 0, y: 0 }).y).toBeGreaterThanOrEqual(112)
 })

@@ -390,6 +390,18 @@ test('the panel renames the open or selected group; sockets are offered only in 
     expect(list()).toBeInTheDocument()
 })
 
+test('selecting another item keeps the name that is being typed, for the first group', async () => {
+    const e = await withEditor()
+    act(() => group('grid', ['core-pens']))
+    e.select('core-group')
+    await userEvent.type(controls().getByRole('textbox', { name: 'Group name' }), ' 7')
+    // a click on another item: the field loses the focus, then the selection changes
+    act(() => (document.activeElement as HTMLElement).blur())
+    e.select('g1')
+    expect(useStudio.getState().graphs.grid.groups!.map((g) => g.name)).toEqual(['Warped Grid 7', 'Group'])
+    expect(controls().getByRole('textbox', { name: 'Group name' })).toHaveValue('Group')
+})
+
 test('a param change gives the editor no new callback: it would render every node again', async () => {
     await withEditor()
     const { graph, onOpen, onSelect } = editor!

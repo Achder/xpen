@@ -1,4 +1,13 @@
-import type { levelOf, LevelItem, LevelWire, SocketType, Wire } from '@xpen/tools'
+import {
+    getNodeType,
+    roomBelow,
+    type ItemBox,
+    type levelOf,
+    type LevelItem,
+    type LevelWire,
+    type SocketType,
+    type Wire,
+} from '@xpen/tools'
 import type { Edge, Node } from '@xyflow/react'
 
 /** What the editor shows: the items and wires of the open group, or of the top level. */
@@ -81,21 +90,15 @@ export function flowEdges(prev: readonly Edge[], level: Level): Edge[] {
     })
 }
 
-/** The box a new node keeps free, px; an item of the level counts as a box of this size too. */
-const SPOT_W = 160
-const SPOT_H = 72
-const SPOT_STEP = 80
-
-/** `at`, moved down by 80 px while an item overlaps a 160 x 72 box there: a new node does not hide one. */
+/** `at`, moved down when a new node of `type` would cover one of `items` there. */
 export function freeSpot(
-    items: readonly { x: number; y: number }[],
+    items: readonly ItemBox[],
+    type: string,
     at: { x: number; y: number }
 ): { x: number; y: number } {
-    let y = at.y
-    const taken = (n: { x: number; y: number }) =>
-        n.x < at.x + SPOT_W && at.x < n.x + SPOT_W && n.y < y + SPOT_H && y < n.y + SPOT_H
-    while (items.some(taken)) y += SPOT_STEP
-    return { x: at.x, y }
+    const { inputs = [], output = null } = getNodeType(type) ?? {}
+    const box = { ...at, inputs, outputs: output === null ? [] : [output] }
+    return { x: at.x, y: at.y + roomBelow([box], items) }
 }
 
 /**

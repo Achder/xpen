@@ -45,6 +45,9 @@ test('another group does not get the name that was typed for the first one', asy
     await userEvent.type(screen.getByRole('textbox'), ' x')
     rerender(<Name id="g1" />)
     expect(screen.getByRole('textbox')).toHaveValue('Group')
+    await userEvent.click(screen.getByRole('textbox'))
+    await userEvent.tab()
+    expect(['core-group', 'g1'].map((id) => group(id).name)).toEqual(['Warped Grid', 'Group'])
 })
 
 test('a socket with a crossing wire cannot be hidden', async () => {
@@ -79,4 +82,6 @@ test('a socket that the inner group hides now can still be taken from the open o
     await userEvent.click(boxes()[0])
     expect(group('core-group').inputs).toEqual([])
     expect(screen.queryByRole('checkbox', { checked: true })).toBeNull()
+    // the row is gone: on the page, a Backspace would delete the selected item
+    expect(screen.getByRole('group', { name: 'Show on group' })).toHaveFocus()
 })

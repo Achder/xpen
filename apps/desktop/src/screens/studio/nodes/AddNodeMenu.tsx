@@ -36,9 +36,13 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
         setQuery('')
     }
 
+    /** Before the element with the focus goes away: on the page the keys of the editor would do nothing. */
+    const focusButton = () => root.current?.querySelector('button')?.focus()
+
     function add(type: string) {
-        onAdd(type)
+        focusButton()
         close()
+        onAdd(type)
     }
 
     // The search field has the focus on open; a click outside closes. So does Escape, wherever the focus is: the open
@@ -55,6 +59,7 @@ export function AddNodeMenu({ onAdd }: AddNodeMenuProps) {
         const onKey = (e: KeyboardEvent) => {
             if (e.key !== 'Escape') return
             e.stopPropagation()
+            focusButton()
             setOpen(false)
             setQuery('')
         }

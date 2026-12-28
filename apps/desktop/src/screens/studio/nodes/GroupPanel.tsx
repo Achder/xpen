@@ -1,6 +1,6 @@
 import { groupPath, levelOf, nodesIn, type Graph, type GraphGroup } from '@xpen/tools'
 import { TextField } from '@xpen/ui'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useStudio } from '../../../state/studio'
 
 export interface GroupNameProps {
@@ -78,6 +78,7 @@ export function ShowOnGroup({
     open: string
     item: string
 }) {
+    const list = useRef<HTMLFieldSetElement>(null)
     const parent = groupPath(graph, open).at(-2)?.id ?? null
     const border = socketsOf(graph, parent, open)
     const shown = new Set(border.map((s) => s.key))
@@ -91,10 +92,14 @@ export function ShowOnGroup({
     const inner = new Set(nodesIn(graph, item))
     const hidden = border.filter((b) => inner.has(b.socket.node) && !own.some((s) => s.key === b.key))
     const sockets = [...own, ...hidden]
-    if (sockets.length === 0) return null
     return (
-        <fieldset className="flex flex-col">
+        <fieldset
+            ref={list}
+            tabIndex={-1}
+            className="flex flex-col rounded-sm focus-visible:outline-2 focus-visible:outline-accent"
+        >
             <legend className="text-xs text-muted">Show on group</legend>
+            {sockets.length === 0 && <p className="text-xs text-muted">No sockets.</p>}
             {sockets.map(({ key, label, socket }) => (
                 <label key={key} className="flex min-h-7 items-center gap-2.5 text-xs text-text">
                     <input
@@ -102,7 +107,11 @@ export function ShowOnGroup({
                         className="xp-switch disabled:cursor-not-allowed disabled:opacity-40"
                         checked={shown.has(key)}
                         disabled={wired.has(key)}
-                        onChange={(e) => useStudio.getState().showOnGroup(templateId, open, socket, e.target.checked)}
+                        onChange={(e) => {
+                            // This row goes away: with the focus on the page, the next Backspace would delete the item.
+                            if (hidden.some((h) => h.key === key)) list.current?.focus()
+                            useStudio.getState().showOnGroup(templateId, open, socket, e.target.checked)
+                        }}
                     />
                     <span className="min-w-0">
                         {label}
