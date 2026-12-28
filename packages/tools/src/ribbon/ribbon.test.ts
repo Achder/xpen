@@ -495,6 +495,17 @@ describe('the patterns of Ribbon Lines', () => {
         expect(courses).not.toEqual(centerlines(p, frame, frame.h / 2, 0, still, still))
     })
 
+    // a square Wave jumps: the repair cannot prevent every crossing there
+    it.each(patterns.filter(([name]) => !name.includes('Wave')))(
+        'Review Focus 1: no course crosses itself with a smooth pattern: %s',
+        (_name, pattern) => {
+            const p = params({ generations: 10, variation: 2, wobble: 100, curl: 1.5, size: 120 })
+            for (const [xs, ys] of centerlines(p, frame, frame.h / 2, 0, pattern, pattern)) {
+                expect(crossings([xs.flatMap((x, i) => [x, ys[i]])])).toBe(0)
+            }
+        }
+    )
+
     it('Review Focus 2: each ribbon has its own swirls', () => {
         const p = params({ generations: 2, sides: 0 })
         const courses = [0, 1, 2].map((r) => JSON.stringify(centerlines(p, frame, 100, r, noise, noise)))

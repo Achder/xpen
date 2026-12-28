@@ -626,6 +626,9 @@ interface Track {
     z: number
 }
 
+/** Whether a pattern can change the lines: an input with no wire is 0 everywhere. */
+const isRead = (strength: number, field: Field) => strength > 0 && field !== ZERO_FIELD
+
 /** What each further ribbon adds to the seed. */
 const RIBBON_SEED = 0.1234567
 
@@ -768,7 +771,7 @@ export function offsetPath(p: P, field: Field, ribbon: number, frame: Size, t: n
     const angle = (p.shiftAngle * Math.PI) / 180
     const f = p.wobbleBends * NOISE_BENDS
     const wobble = (lane: number) => {
-        if (p.wobble === 0) return 0
+        if (!isRead(p.wobble, field)) return 0
         const [here, newest] = readTrack({ field, lane, ribbon, z: 0 }, frame, Float64Array.of(s * f, 0))
         return 0.5 * p.wobble * (here - newest)
     }
@@ -790,12 +793,13 @@ const LEAN_SPEED = 0.8
  * a draft too: the same graph is always refused or never.
  */
 function countWork(p: P, frame: Size, swirl: Field, wobble: Field, spend: Spend) {
-    // two swirls for each unit; the ends of the three tracks and of their blocks
+    // One unit is two swirls. Each of the three tracks can read up to 131 places beyond its length: 5 at its ends, and
+    // 126 to fill its first and last block. That is 393 together, so less than 6 blocks and 12.
     const grid = (halfLength(p, frame) / p.size) * GRID_PER_UNIT * (1 + LENGTH_SPEED + LEAN_SPEED)
-    const places = (Math.ceil(grid) + 6 * BLOCK) * p.generations * p.ribbons
-    spend((p.variation > 0 ? swirl.cost(FULL_TOLERANCE) : 0) + 1, places)
+    const places = (Math.ceil(grid) + 6 * BLOCK + 12) * p.generations * p.ribbons
+    spend((isRead(p.variation, swirl) ? swirl.cost(FULL_TOLERANCE) : 0) + 1, places)
     // two places for each of the two directions
-    if (p.wobble > 0) spend(wobble.cost(FULL_TOLERANCE), 4 * p.generations * p.ribbons)
+    if (isRead(p.wobble, wobble)) spend(wobble.cost(FULL_TOLERANCE), 4 * p.generations * p.ribbons)
 }
 
 /**
@@ -861,7 +865,7 @@ export function centerlines(p: P, frame: Size, y: number, ribbon: number, swirl:
         // One unit of the pattern is about two swirls, and it moves on a little from the oldest course to the newest.
         // It goes with the bend phase, so each bend keeps its shape from course to course.
         const track = (signal: number, lane: number, z: number) =>
-            v > 0 ? noiseTrack({ field: swirl, lane, ribbon, z }, frame, kept[g][signal]) : () => 0
+            isRead(v, swirl) ? noiseTrack({ field: swirl, lane, ribbon, z }, frame, kept[g][signal]) : () => 0
         const angleNoise = track(0, 0, t * 0.15)
         const phaseNoise = track(1, 31.7, t * 0.1)
         const leanNoise = track(2, 63.1, t * 0.1)

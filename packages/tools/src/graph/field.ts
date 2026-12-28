@@ -40,7 +40,9 @@ export interface Places {
     ball?: { x: Float64Array; y: Float64Array; z: Float64Array }
     /**
      * All these places lie on one line of a source with several signals: the lane of the signal, and what the line adds
-     * to the seed. A node that makes new places gives none.
+     * to the seed. A node that makes new places gives none. On a strand x is no part of the frame: it runs along the
+     * line in the unit of the source (Ribbon Lines: 1 is two swirls), also below 0 and above 1, and y is only
+     * another number for each line.
      */
     strand?: { lane: number; seed: number }
 }
