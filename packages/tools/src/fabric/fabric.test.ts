@@ -392,6 +392,8 @@ describe('the pattern of a Cloth', () => {
         // values above 2
         ['Combine(Folds, Folds, Folds)', add(add(folds, folds), folds)],
         ['Octaves', octavesNode.lineArt({ octaves: 8, gain: 1, lacunarity: 1 }, at, { field: folds }, undefined)],
+        // values up to 8, the largest that Octaves makes from a pattern of 1
+        ['16 Octaves', octavesNode.lineArt({ octaves: 16, gain: 1, lacunarity: 1 }, at, { field: folds }, undefined)],
         ['a side value of 1e300', farSide],
     ])('Review Focus 1: another pattern shapes the cloth: %s', (_name, pattern) => {
         const f = { w: 180, h: 267 }
@@ -421,6 +423,22 @@ describe('the pattern of a Cloth', () => {
             }
             expect(open).toBe(0)
         }
+    })
+
+    it('a value up to 8 is not cut', () => {
+        const p = defaults({ rows: 10, detail: 20 })
+        const level = (value: number): Field => ({
+            peak: 8,
+            cost: () => 1,
+            sample: (places, _ctx, out) => void out.fill(value, 0, places.x.length),
+        })
+        const y = (value: number) => clothOf(p, level(value)).pts[1]
+        const one = y(0) - y(1)
+        expect(one).toBeGreaterThan(1)
+        expect(y(0) - y(8)).toBeCloseTo(8 * one, 6)
+        expect(y(0) - y(-8)).toBeCloseTo(-8 * one, 6)
+        // the cloth makes no room for more
+        expect(y(9)).toBe(y(8))
     })
 
     it('without a pattern the cloth is flat', () => {
@@ -481,16 +499,16 @@ describe('the pattern of a Cloth', () => {
         }
         const p = defaults({ rows: 400, detail: 600, foldDepth: 0.6, tilt: 80 })
         const size = ({ rows, cols }: Core) => (rows + 1) * (cols + 1)
-        const twice = size(clothOf(p, { ...pattern, peak: 2 }))
-        expect(twice).toBeGreaterThan(size(clothOf(p, pattern)))
+        const largest = size(clothOf(p, { ...pattern, peak: 8 }))
+        expect(largest).toBeGreaterThan(size(clothOf(p, pattern)))
         for (const peak of [1e300, Infinity, NaN]) {
             const data = clothOf(p, { ...pattern, peak })
-            expect(size(data)).toBe(twice)
+            expect(size(data)).toBe(largest)
             expect(allFinite(data)).toBe(true)
         }
         for (const bad of [1e300, Infinity, NaN]) {
             const data = clothOf(p, { ...pattern, peak: bad, foldSize: bad, sideMax: () => bad })
-            expect(size(data)).toBeLessThan(3e6)
+            expect(size(data)).toBeLessThan(6e6)
             expect(allFinite(data)).toBe(true)
         }
         expect(size(clothOf(p, { ...pattern, peak: -5, sideMax: () => -1e9 }))).toBeGreaterThan(400 * 600)

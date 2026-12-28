@@ -235,10 +235,10 @@ const RAD = Math.PI / 180
 /** A draft keeps fewer grid columns, at most this far apart (mm), unless Detail already puts them further apart. */
 const DRAFT_STEP_MM = 2
 /**
- * The largest value of a pattern: the grid makes no room for more, so a larger one is cut. Folds with Ripples has at most
- * 1.35.
+ * The largest value of a pattern: the grid makes no room for more, so a larger one is cut. Octaves with 16 octaves and
+ * gain 1 has 8, Folds with Ripples at most 1.35.
  */
-const MAX_PEAK = 2
+const MAX_PEAK = 8
 /**
  * The same for its sideways move, as a part of the mean side of the sheet: Folds has at most 0.14 when that side is about
  * 1 mm or more.
