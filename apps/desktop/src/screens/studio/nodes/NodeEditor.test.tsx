@@ -279,3 +279,23 @@ test('the shortcuts belong to the editor: not in a text field, the add menu or e
     expect(shortcut('d')).toBe(true)
     expect(steps()).toBe(before)
 })
+
+test.each([
+    { place: 'behind the zoom buttons', x: 10, moves: true },
+    { place: 'between the two', x: 400, moves: false },
+    { place: 'behind the minimap', x: 630, moves: true },
+])('a copy at the bottom of the view, $place: the view moves: $moves', async ({ x, moves }) => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    // the copy goes below its original, and ends 6 px above the bottom
+    useStudio.getState().moveNodes('grid', [{ id: 'core-hidden', x, y: 290 }])
+    render(<Editor start={null} />)
+    const viewport = () => document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform
+    const before = viewport()
+    await pick('core-hidden')
+    shortcut('d')
+    await waitFor(() => expect(picked()).toEqual(['n1']))
+    expect(viewport() !== before).toBe(moves)
+    width.mockRestore()
+    height.mockRestore()
+})

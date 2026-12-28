@@ -103,7 +103,11 @@ function LevelToolbar({
         const bottom = Math.max(...boxes.map((b) => b.y + b.height))
         const { padding } = fitOptions(open)
         const v = getViewport()
+        // the zoom buttons (left) and the minimap (right) cover the bottom corners, with their margin of 15 px
+        const inCorner =
+            bottom * v.zoom + v.y > height - 95 && (x * v.zoom + v.x < 41 || right * v.zoom + v.x > width - 135)
         const visible =
+            !inCorner &&
             x * v.zoom + v.x >= 0 &&
             right * v.zoom + v.x <= width &&
             y * v.zoom + v.y >= parseInt(padding.top) &&

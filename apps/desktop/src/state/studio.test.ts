@@ -607,6 +607,23 @@ test('addNode then undo removes the node; moves in a gesture are one undo step',
     expect(node('grid', 'core')).toMatchObject({ x: start.x, y: start.y })
 })
 
+test('each added node gets its own seed, in one undo step; a copy keeps it', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25).mockReturnValueOnce(0.75)
+    const s = () => useStudio.getState()
+    s().addNode('grid', 'noise', { x: 0, y: 200 })
+    s().addNode('grid', 'noise', { x: 0, y: 300 })
+    random.mockRestore()
+    expect(node('grid', 'n1')!.params).toEqual({ ...defaultParams(nodeTypes.get('noise')!.params), seed: 0.25 })
+    expect(node('grid', 'n2')!.params.seed).toBe(0.75)
+    s().duplicateItems('grid', ['n1'])
+    expect(graph('grid').nodes.at(-1)).toMatchObject({ type: 'noise', params: { seed: 0.25 } })
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(3)
+    undo()
+    undo()
+    expect(node('grid', 'n2')).toBeUndefined()
+    expect(node('grid', 'n1')!.params.seed).toBe(0.25)
+})
+
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
     s().setTemplate('swirly')

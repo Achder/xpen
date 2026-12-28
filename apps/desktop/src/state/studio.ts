@@ -27,6 +27,7 @@ import {
     type Graph,
     type ImportFile,
     type Mode,
+    type ParamSchema,
     type ParamValue,
     type Template,
     type Wire,
@@ -373,7 +374,17 @@ export const useStudio = create<StudioState>()(
                     if (template) editGraph(templateId, () => template.graph)
                 },
                 addNode(templateId, type, at, group) {
-                    editGraph(templateId, (graph) => addNode(graph, type, at, getNodeType, group))
+                    editGraph(templateId, (graph) => {
+                        const next = addNode(graph, type, at, getNodeType, group)
+                        if (next === graph) return graph
+                        // A seed of its own: two nodes with the default seed would give the same pattern.
+                        const { params } = next.nodes[next.nodes.length - 1]
+                        const specs: ParamSchema = getNodeType(type)!.params
+                        for (const [key, spec] of Object.entries(specs)) {
+                            if (spec.kind === 'seed') params[key] = Math.random()
+                        }
+                        return next
+                    })
                 },
                 removeElements(templateId, ids, wires) {
                     editGraph(templateId, (graph) => removeWires(removeNodes(graph, ids), wires))
