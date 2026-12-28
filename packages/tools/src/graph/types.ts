@@ -11,6 +11,7 @@ import type {
     ToolMessage,
     Visual,
 } from '../define'
+import type { SpendHiding } from '../occlude'
 import type { Field, Points, Spend } from './field'
 
 export type { Field, FieldContext, Places, Points } from './field'
@@ -145,12 +146,13 @@ export interface NodeType<
      * have the same types, wiring and values; `''` with no wire. It does not name the frame.
      * `run.spend`: counts work on the one budget of the whole prepare. Call it before a cache is asked, so that the
      * same graph is always refused or never.
+     * `run.spendHiding`: the same for the work of removing hidden lines (`occludeWork`), on a budget of its own.
      */
     prepare?: (
         p: ParamValues<S>,
         ctx: ToolContext,
         inputs: InputValues<In, LineValues>,
-        run: { keyOf(input: string): string; spend: Spend }
+        run: { keyOf(input: string): string; spend: Spend; spendHiding: SpendHiding }
     ) => D | Promise<D>
     /**
      * The value of the output. A node with output `number` reads its params only: it has no inputs and no `prepare`.

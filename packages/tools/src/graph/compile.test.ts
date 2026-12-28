@@ -956,6 +956,37 @@ describe('the work of a prepare', () => {
     })
 })
 
+describe('the work of Hidden Lines', () => {
+    /** `n` heavy nodes in a row, each with this work. */
+    const hiding = (n: number, work: number) => {
+        const hider = defineNode({
+            type: 'hider',
+            name: 'Hider',
+            category: 'modify',
+            inputs: [{ key: 'art', label: 'Art', type: 'art' }],
+            output: 'art',
+            params: {},
+            prepare: (_p, _c, _i, run) => run.spendHiding(work),
+            lineArt: (_p, _c, i) => i.art,
+        })
+        const ids = Array.from({ length: n }, (_, i) => `h${i}`)
+        const nodes = [...ids.map((id) => ({ id, type: 'hider' })), { id: 'o', type: 'out' }]
+        const wires = nodes.slice(1).map(({ id }, i) => ({ from: nodes[i].id, to: id, input: 'art' }))
+        const tool = compileGraph({ nodes, wires }, (t) => (t === 'hider' ? hider : testTypes(t)))
+        return () => tool.prepare!(d(tool), { frame })
+    }
+
+    it('all nodes of a graph share one budget, which starts again for the next prepare', () => {
+        const two = hiding(2, 1e9)
+        for (let i = 0; i < 3; i++) expect(two).not.toThrow()
+        expect(hiding(3, 1e9)).toThrow('Hidden Lines needs too much calculation')
+    })
+
+    it.each([NaN, Infinity])('refuses the work %d', (work) => {
+        expect(hiding(1, work)).toThrow('Hidden Lines needs too much calculation')
+    })
+})
+
 describe('number wires', () => {
     const lookup: NodeLookup = (t) => testTypes(t) ?? getNodeType(t)
     type Wires = [from: string, to: string, input: string][]

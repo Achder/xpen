@@ -197,8 +197,8 @@ export const ink = defineNode({
     },
 })
 
-/** The last argument of `prepare` for a node that a test calls without a graph: no cache keys, no work limit. */
-export const noRun = { keyOf: () => '', spend: () => {} }
+/** The last argument of `prepare` for a node that a test calls without a graph: no cache keys, no work limits. */
+export const noRun = { keyOf: () => '', spend: () => {}, spendHiding: () => {} }
 
 /**
  * Checks that a draft refuses the patterns that the full result refuses, and no other. `run` prepares about 800,000

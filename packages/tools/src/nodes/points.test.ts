@@ -12,7 +12,7 @@ import {
     type Points,
 } from '../graph/field'
 import { subGraphs } from '../graph/splits'
-import { allPoints, expectRefusedTogether } from '../graph/test-nodes'
+import { allPoints, expectRefusedTogether, noRun } from '../graph/test-nodes'
 import type { GraphStructure } from '../graph/types'
 import { defaultParams } from '../params'
 import { gridTool } from '../registry'
@@ -104,6 +104,7 @@ const displace = (inputs: Partial<{ points: Points; x: Field; y: Field }>, p = a
         ctx,
         { points: pointsOf(2, 2), x: ZERO_FIELD, y: ZERO_FIELD, ...inputs },
         {
+            ...noRun,
             // a new key for each call: no cache answers
             keyOf: (input) => (Object.hasOwn(inputs, input) ? `${input}${keys++}` : ''),
             spend: workBudget(),
@@ -349,7 +350,7 @@ describe('Displace Points', () => {
                     amounts,
                     { frame },
                     { points: pointsOf(2, 2), x, y: ZERO_FIELD },
-                    { keyOf: (input) => (input === 'y' ? '' : key), spend: workBudget() }
+                    { ...noRun, keyOf: (input) => (input === 'y' ? '' : key), spend: workBudget() }
                 ) as { displacement: Float32Array }
                 return displacement[0]
             })

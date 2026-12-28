@@ -1,4 +1,4 @@
-import { occludeGeometry, packParts, unpackPieces, type PackedParts } from '../occlude'
+import { occludeGeometry, occludeWork, packParts, unpackPieces, type OccludeShape, type PackedParts } from '../occlude'
 import { defineNode } from '../graph/types'
 import { closedBelow, linesByShape } from './shape-lines'
 
@@ -19,12 +19,16 @@ export const hiddenLinesNode = defineNode({
     inputs: [{ key: 'shapes', label: 'Shapes', type: 'shapes' }],
     output: 'shapes',
     params: {},
-    // Removing hidden lines takes up to about a second, so it runs off the main thread.
+    // Removing hidden lines can take some seconds, so it runs off the main thread.
     worker: true,
     prepareDeps: [],
     prepareUsesFrame: true,
 
-    prepare(_p, ctx, inputs): Data {
+    prepare(_p, ctx, inputs, { spendHiding }): Data {
+        const hide = (shapes: OccludeShape[], count: number): Data => {
+            spendHiding(occludeWork(shapes, ctx.frame))
+            return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count, cut: true }
+        }
         let v = inputs.shapes
         // the source reads its own prepared lines again at no cost: no second copy here
         if (!v.hides && v.prepared) return null
@@ -37,12 +41,12 @@ export const hiddenLinesNode = defineNode({
         // the pen holds the part until Spread Pens picks the pens; no outline: the shape hides with its lines
         if (v.shapeCount === undefined) {
             const shapes = linesByShape(v).map((ls, i) => ({ lines: ls, fill: v.fills?.[i], pen: i }))
-            return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count: v.count, cut: true }
+            return hide(shapes, v.count)
         }
         // lines that carry their shape: each line keeps its own part
         const parts: number[][] = []
         const shapes = linesByShape(v, parts).map((ls, s) => ({ lines: ls, pens: parts[s], fill: v.fills?.[s] }))
-        return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count: v.count, cut: true }
+        return hide(shapes, v.count)
     },
 
     // with data the outlines are used up: the nodes after this one get no `fills`

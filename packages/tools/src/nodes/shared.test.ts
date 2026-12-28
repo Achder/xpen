@@ -5,10 +5,12 @@ import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
 import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
 import { seesaw } from '../form'
-import type { ParamValue } from '../define'
+import type { ParamSpec, ParamValue } from '../define'
+import { draftPrepare } from '../draft'
 import { noRun } from '../graph/test-nodes'
 import { defaultParams } from '../params'
 import { occludeGeometry, packParts, unpackParts, unpackPieces, type PackedParts } from '../occlude'
+import { getTool } from '../registry'
 import { backgroundNode } from './background'
 import { hiddenLinesNode } from './hidden-lines'
 import { rampColoursNode } from './ramp-colours'
@@ -117,6 +119,20 @@ describe('hidden lines', () => {
             return { lines: [[x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10]], pen: i }
         })
         expect(data.h).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 3, cut: true })
+    })
+
+    it.each([
+        ['the full result', (fn: () => unknown) => fn()],
+        ['a draft', draftPrepare],
+    ])('refuses Grid at all its slider limits before the loop: %s', (_name, mode) => {
+        const grid = getTool('grid')!
+        const p = defaultParams(grid.params)
+        for (const [key, spec] of Object.entries<ParamSpec>(grid.params)) if (spec.kind === 'number') p[key] = spec.max
+        const run = (over: object) =>
+            mode(() => grid.prepare!({ ...p, fill: true, ...over }, { frame: { w: 180, h: 267 } }))
+        expect(() => run({})).toThrow('Hidden Lines needs too much calculation')
+        // the same lines draw with Fill off, as the message says
+        expect(() => run({ fill: false })).not.toThrow()
     })
 
     it('keeps a shape with no lines in the count', () => {

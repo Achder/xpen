@@ -9,6 +9,7 @@ import type {
     ToolContext,
     ToolMessage,
 } from '../define'
+import { hidingBudget } from '../occlude'
 import { keyValue, sanitizeParams } from '../params'
 import { NO_POINTS, workBudget, ZERO_FIELD, type Field, type Points } from './field'
 import { checkStructure, structureKey } from './graph'
@@ -421,10 +422,12 @@ export function compileGraph(
         // art upstream of it reads is final, so a remembered line art is never stale.
         const { inputs } = lineArtOf(P, contexts, (id) => done.get(id))
         const spend = workBudget()
+        const spendHiding = hidingBudget()
         const run = (id: string) =>
             node(id).prepare!(local(P, id), contexts.get(id)!, inputs(id), {
                 keyOf: (input) => keyOf(P, id, input),
                 spend,
+                spendHiding,
             })
         // A heavy node runs after the heavy nodes upstream of it. It waits only for a Promise upstream, so the other
         // nodes start here and a draft covers the synchronous part of each.

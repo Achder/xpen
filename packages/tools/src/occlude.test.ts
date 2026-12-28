@@ -7,6 +7,7 @@ import {
     longEnough,
     occlude,
     occludeGeometry,
+    occludeWork,
     packLines,
     unpackLines,
     type OccludeShape,
@@ -232,6 +233,52 @@ describe('lines far outside the frame', () => {
         const joined = joinLines(lines, 0.25)
         expect(joined.flat()).toContain(20)
         expect(joined.length).toBeLessThan(3)
+    })
+})
+
+describe('occludeWork', () => {
+    const line = [0, 50, 100, 50]
+    const work = (lines: number[][], fill: number[][] = []) => occludeWork([{ lines, fill }], frame)
+
+    it('counts the steps of the lines and the rows of the outlines', () => {
+        const [none, one] = [work([]), work([line])]
+        // 100 mm in steps of half a 0.1 mm pixel
+        expect(one - none).toBeGreaterThan(1900)
+        expect(one - none).toBeLessThan(2200)
+        // two sides of 60 mm
+        const area = work([], [square(20, 20, 60)]) - none
+        expect(area).toBeGreaterThan(1200)
+        expect(area).toBeLessThan(3000)
+    })
+
+    it('is the same in a draft, and asks for no draft', () => {
+        const draft = draftPrepare(() => work([line], [square(20, 20, 60)]))
+        expect(draft).toEqual({ value: work([line], [square(20, 20, 60)]), coarse: false })
+    })
+
+    it.each([1e6, 1e20, 1e160, 1e300, Infinity])(
+        'counts only the part in the mask of a line and an outline to %d mm',
+        (far) => {
+            // across and slanted, and an outline around the whole mask
+            const lines = [
+                [-far, 50, far, 50],
+                [-far, -far, far, far],
+            ]
+            const got = work(lines, [[-far, -far, far, -far, far, far, -far, far, -far, -far]])
+            // the largest mask is 200 mm wide and high
+            expect(got).toBeGreaterThan(0)
+            expect(got).toBeLessThan(100_000)
+        }
+    )
+
+    it('leaves out what is not a number, and still counts the rest', () => {
+        const rest = work([line, line], [square(20, 20, 60)])
+        const got = work(
+            [[NaN, 0, 50, NaN, NaN, NaN], line, [...line, NaN, 50], line],
+            [[NaN, 0, 10, NaN, NaN, 90], square(20, 20, 60)]
+        )
+        expect(got).toBeGreaterThan(rest)
+        expect(got).toBeLessThan(rest * 2)
     })
 })
 
