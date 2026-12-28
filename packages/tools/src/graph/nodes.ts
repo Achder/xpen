@@ -7,6 +7,7 @@ import { importNode } from '../import/tool'
 import { knotColoursNode, knotPensNode, knotTubeNode } from '../knot/knot'
 import { orbColoursNode, orbSlicesNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
+import { bumpsNode } from '../nodes/bumps'
 import { connectRowsNode } from '../nodes/connect-rows'
 import { fillBelowNode } from '../nodes/fill-below'
 import { bendNode, foldsNode, ripplesNode } from '../nodes/folds'
@@ -77,6 +78,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         rowNoiseNode,
         hillsNode,
         foldsNode,
+        bumpsNode,
         waveNode,
         gradientNode,
         octavesNode,

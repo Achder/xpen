@@ -33,6 +33,8 @@ export interface Places {
     /** x and y in mm, from a source that has them exactly; absent: `x * frame.w`, `y * frame.h`. */
     mmX?: Float64Array
     mmY?: Float64Array
+    /** The places on or in a ball, from -1 to 1, from a round source; absent: see `ballPlaces`. */
+    ball?: { x: Float64Array; y: Float64Array; z: Float64Array }
 }
 /** How far a cloth slides sideways at each place, in mm: all 0 when `sample` gets it. */
 export interface Side {
@@ -50,6 +52,16 @@ export function shortSides(at: Places): { x: Float64Array; y: Float64Array } {
 /** The places in mm. */
 export function millimetres(at: Places): { x: Float64Array; y: Float64Array } {
     return { x: at.mmX ?? scaled(at.x, at.frame.w), y: at.mmY ?? scaled(at.y, at.frame.h) }
+}
+
+/**
+ * The places in a ball of radius 1. A flat source has none: the short side of its sheet is 2 long, and z from -0.5 to 0.5
+ * becomes -1 to 1.
+ */
+export function ballPlaces(at: Places): { x: Float64Array; y: Float64Array; z: Float64Array } {
+    if (at.ball) return at.ball
+    const { x, y } = shortSides(at)
+    return { x: x.map((v) => 2 * v - 1), y: y.map((v) => 2 * v - 1), z: scaled(at.z, 2) }
 }
 
 /** The size of the sheet in its short sides. */
