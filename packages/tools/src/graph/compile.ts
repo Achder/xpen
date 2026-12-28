@@ -9,7 +9,7 @@ import type {
     ToolContext,
     ToolMessage,
 } from '../define'
-import { keyValue } from '../params'
+import { keyValue, sanitizeParams } from '../params'
 import { NO_POINTS, workBudget, ZERO_FIELD, type Field, type Points } from './field'
 import { checkStructure, structureKey } from './graph'
 import { getNodeType } from './nodes'
@@ -35,16 +35,27 @@ type Contexts = Map<string, ToolContext>
 function emptyLine(type: SocketType): LineValues[SocketType] {
     if (type === 'field') return ZERO_FIELD
     if (type === 'points') return NO_POINTS
+    if (type === 'number') return 0
     return type === 'art' ? [] : { count: 0, lines: [], hides: false }
 }
 const noPaints = (): ShapePaints => ({ strokeUnit: 0, shapes: [] })
 function emptyColor(type: SocketType): ColorValues[SocketType] {
     if (type === 'field') return ZERO_FIELD
     if (type === 'points') return NO_POINTS
+    if (type === 'number') return 0
     return type === 'art' ? () => {} : noPaints()
 }
-/** The socket types that are drawn; fields and points are only read. */
+/** The socket types that are drawn; the others are only read. */
 const isDrawn = (type: SocketType | null) => type === 'art' || type === 'shapes'
+
+/** The number of a wire as a value of the param that it goes to; `stored` when the number is not finite. */
+function fitted(spec: ParamSpec, value: number, stored: ParamValue): ParamValue {
+    if (!Number.isFinite(value)) return stored
+    if (spec.kind === 'number') return sanitizeParams({ value: spec }, { value }).value
+    // a seed: the part after the decimal point; for a number just below 0 it rounds to 1, which is no seed
+    const part = value - Math.floor(value)
+    return part < 1 ? part : 0
+}
 
 /**
  * The tool that a graph structure stands for: one flat param schema for all nodes, evaluated from the output node.
@@ -108,6 +119,40 @@ export function compileGraph(
     /** The flat key a node's param reads; `penMode` is the output node's. */
     const depKey = (id: string, key: string) => (key === 'penMode' ? penModeKey : flatKey(id, key))
 
+    /** Flat key of each param with a number wire → the node that the wire comes from. */
+    const wired = new Map<string, string>()
+    for (const { from, to, input } of structure.wires) {
+        if (node(from).output === 'number') wired.set(flatKey(to, input), from)
+    }
+    const resolved = new WeakMap<object, Values>()
+    /** See `CompiledTool.resolve`. Everything below that reads a flat value reads it from here. */
+    function resolve(P: Values): Values {
+        if (wired.size === 0) return P
+        const kept = resolved.get(P)
+        if (kept) return kept
+        const numbers = new Map<string, number>()
+        const valueOf = (flat: string): ParamValue => {
+            const from = wired.get(flat)
+            return from === undefined ? P[flat] : fitted(params[flat], numberOf(from), P[flat])
+        }
+        /** The number of a node, after the nodes upstream of it; kept, as one node can feed many. */
+        const numberOf = (id: string): number => {
+            let value = numbers.get(id)
+            if (value === undefined) {
+                const own = Object.fromEntries([...flatKeys.get(id)!].map(([key, flat]) => [key, valueOf(flat)]))
+                value = node(id).lineArt(own, { frame: { w: 0, h: 0 } }, {}, undefined) as number
+                numbers.set(id, value)
+            }
+            return value
+        }
+        const out = { ...P }
+        for (const flat of wired.keys()) out[flat] = valueOf(flat)
+        resolved.set(P, out)
+        // resolved values given again stay as they are
+        resolved.set(out, out)
+        return out
+    }
+
     // A node's local values: its own values plus the pen mode of the output node, built one time per values object.
     // They are kept per values object: a caller must not change a values object after its first use.
     const locals = new WeakMap<object, Map<string, Values>>()
@@ -116,10 +161,11 @@ export function compileGraph(
         if (!byNode) locals.set(P, (byNode = new Map()))
         let values = byNode.get(id)
         if (!values) {
+            const all = resolve(P)
             // fromEntries, not one store per key: in V8 an object that gets more than about 16 keys by keyed stores
             // turns into a slow dictionary, and a source reads its values in its inner loops
-            values = Object.fromEntries([...flatKeys.get(id)!].map(([key, flat]) => [key, P[flat]]))
-            values.penMode = (penModeKey === undefined ? undefined : P[penModeKey]) as ParamValue
+            values = Object.fromEntries([...flatKeys.get(id)!].map(([key, flat]) => [key, all[flat]]))
+            values.penMode = (penModeKey === undefined ? undefined : all[penModeKey]) as ParamValue
             byNode.set(id, values)
         }
         return values
@@ -153,7 +199,8 @@ export function compileGraph(
         if (out.kind === 'number' && out.pair) out.pair = { ...out.pair, y: flatKey(id, out.pair.y) }
         // the rule of a sheet reads the flat values of the tool; the node's own rule reads the values of the node
         const when = spec.visibleWhen
-        if (over.visibleWhen) out.visibleWhen = over.visibleWhen
+        const rule = over.visibleWhen
+        if (rule) out.visibleWhen = wired.size === 0 ? rule : (P) => rule(resolve(P))
         else if (when) out.visibleWhen = (P) => when(local(P, id))
         return out
     }
@@ -235,6 +282,16 @@ export function compileGraph(
     }
     // A Set keeps the order of first insertion: `prepareKey` reads the deps in this order.
     const prepareDeps = new Set<string>()
+    /**
+     * Adds a dep. A wired one brings the params of its number node, and so on upstream. It stays itself too: its stored
+     * value counts when the number is not finite.
+     */
+    const addDep = (flat: string) => {
+        if (prepareDeps.has(flat)) return
+        prepareDeps.add(flat)
+        const from = wired.get(flat)
+        if (from !== undefined) for (const up of flatKeys.get(from)!.values()) addDep(up)
+    }
     for (const id of heavy) {
         const t = node(id)
         const deps = (t.prepareDeps ?? []).map((k: string) => depKey(id, k))
@@ -246,7 +303,7 @@ export function compileGraph(
             deps.push(...depsAfter(up, 'inputFrameDeps'), ...depsAfter(up, 'inputPointScaleDeps'))
             for (const [key, flat] of flatKeys.get(up)!) if (node(up).params[key].only !== 'color') deps.push(flat)
         }
-        for (const k of deps) if (k !== undefined) prepareDeps.add(k)
+        for (const k of deps) if (k !== undefined) addDep(k)
     }
 
     /** The prepared data of a node; an id like `constructor` must not reach an inherited member. */
@@ -323,17 +380,18 @@ export function compileGraph(
      * position in this list of the node wired to each of their inputs.
      */
     function keyOf(P: Values, id: string, input: string): string {
-        const wired = inputsOf.get(id)!.find((i) => i.key === input)
-        if (!wired) throw new Error(`${id} has no input ${input}`)
-        const { from } = wired
+        const socket = inputsOf.get(id)!.find((i) => i.key === input)
+        if (!socket) throw new Error(`${id} has no input ${input}`)
+        const { from } = socket
         if (from === undefined) return ''
         const ids = [from, ...upstreamOf(from)]
         const index = new Map(ids.map((at, i) => [at, i]))
+        const all = resolve(P)
         return JSON.stringify(
             ids.map((at) => [
                 node(at).type,
                 inputsOf.get(at)!.map((i) => (i.from === undefined ? -1 : index.get(i.from))),
-                [...flatKeys.get(at)!.values()].map((flat) => keyValue(P[flat])),
+                [...flatKeys.get(at)!.values()].map((flat) => keyValue(all[flat])),
             ])
         )
     }
@@ -367,15 +425,15 @@ export function compileGraph(
         return pending.size > 0 ? Promise.all(pending.values()).then(byNode) : byNode()
     }
 
-    /** A node's gestures with flat keys. */
+    /** A node's gestures with flat keys, without what would set a wired param: a drag cannot move it. */
     function ownGestures(id: string, gestures: CanvasGesture[]): CanvasGesture[] {
-        const axis = (a: GestureAxis | undefined) => a && { ...a, key: flatKey(id, a.key) }
-        return gestures.map((g) => {
-            if (g.kind !== 'drag') return { ...g, key: flatKey(id, g.key) }
-            const out = { ...g }
-            if (g.x) out.x = axis(g.x)
-            if (g.y) out.y = axis(g.y)
-            return out
+        const isFree = (key: string) => !wired.has(flatKey(id, key))
+        const axis = (a: GestureAxis) => ({ ...a, key: flatKey(id, a.key) })
+        return gestures.flatMap((g): CanvasGesture[] => {
+            if (g.kind !== 'drag') return isFree(g.key) ? [{ ...g, key: flatKey(id, g.key) }] : []
+            const { x, y, ...out }: Extract<CanvasGesture, { kind: 'drag' }> = g
+            const free = { ...(x && isFree(x.key) && { x: axis(x) }), ...(y && isFree(y.key) && { y: axis(y) }) }
+            return free.x || free.y ? [{ ...out, ...free }] : []
         })
     }
 
@@ -418,6 +476,8 @@ export function compileGraph(
         fixedInCopies: new Set(
             structure.nodes.flatMap((n) => (node(n.id).fixedInCopies ? [...flatKeys.get(n.id)!.values()] : []))
         ),
+        wired: Object.fromEntries(wired),
+        resolve,
         worker: heavy.length > 0 && heavy.every((id) => node(id).worker === true),
         prepareDeps: [...prepareDeps],
         // the line art of the inputs of a heavy node depends on the frame

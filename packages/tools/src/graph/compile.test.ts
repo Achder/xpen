@@ -2,12 +2,13 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import type { ParamValue, Tool } from '../define'
 import { draftPrepare } from '../draft'
-import { defaultParams, visibleParams } from '../params'
+import { defaultParams, prepareKey, visibleParams } from '../params'
+import { tools } from '../registry'
 import { compileGraph } from './compile'
 import { checkStructure, structureKey, structureOf } from './graph'
 import { getNodeType } from './nodes'
 import { dotsCalls, graphOf, prepared, testTypes } from './test-nodes'
-import { defineNode, type Graph, type NodeLookup } from './types'
+import { defineNode, type CompiledTool, type Graph, type NodeLookup, type SpecOverride } from './types'
 
 const frame = { w: 100, h: 50 }
 const d = (tool: Tool<any, any>) => defaultParams(tool.params)
@@ -952,5 +953,189 @@ describe('the work of a prepare', () => {
     it('the budget starts again for the next prepare', () => {
         const { prepare } = displaced(2)
         for (let i = 0; i < 3; i++) expect(prepare).not.toThrow()
+    })
+})
+
+describe('number wires', () => {
+    const lookup: NodeLookup = (t) => testTypes(t) ?? getNodeType(t)
+    type Wires = [from: string, to: string, input: string][]
+    /** `n:noise → oc:octaves → dp:displace-points.x`, `p:grid-points → dp → l → k → o`, and the nodes and wires given. */
+    const grid = (nodes: Record<string, string>, wires: Wires, specs?: Record<string, SpecOverride>) =>
+        compileGraph(
+            {
+                nodes: [
+                    ...Object.entries({ p: 'grid-points', n: 'noise', oc: 'octaves', dp: 'displace-points' }),
+                    ...Object.entries({ l: 'points-lines', k: 'ink', o: 'out', ...nodes }),
+                ].map(([id, type]) => ({ id, type })),
+                wires: [
+                    ...(<Wires>[
+                        ['n', 'oc', 'field'],
+                        ['oc', 'dp', 'x'],
+                        ['p', 'dp', 'points'],
+                        ['dp', 'l', 'points'],
+                        ['l', 'k', 'shapes'],
+                        ['k', 'o', 'art'],
+                    ]),
+                    ...wires,
+                ].map(([from, to, input]) => ({ from, to, input })),
+            },
+            lookup,
+            { specs }
+        )
+    /** The defaults of a tool with a small grid and the values given, by `<node>.<key>`. */
+    const values = (tool: CompiledTool, over: Record<string, ParamValue>) => {
+        const P = d(tool)
+        for (const [ref, v] of Object.entries({ 'p.columns': 6, 'p.rows': 5, ...over })) {
+            const [node, key] = ref.split('.')
+            P[tool.flatKey(node, key)] = v
+        }
+        return P
+    }
+    const draw = (tool: CompiledTool, over: Record<string, ParamValue>) => {
+        const P = values(tool, over)
+        return tool.lineArt(P, { frame }, tool.prepare!(P, { frame }))
+    }
+    /** The value that a param of a node gets. */
+    const seen = (tool: CompiledTool, node: string, key: string, over: Record<string, ParamValue>) =>
+        tool.resolve(values(tool, over))[tool.flatKey(node, key)]
+
+    it('one Number drives two params', () => {
+        const wired = grid({ a: 'number' }, [
+            ['a', 'p', 'columns'],
+            ['a', 'p', 'rows'],
+        ])
+        const plain = grid({}, [])
+        const art = draw(wired, { 'a.value': 8 })
+        expect(art).toEqual(draw(plain, { 'p.columns': 8, 'p.rows': 8 }))
+        expect(art).not.toEqual(draw(plain, {}))
+        expect(wired.wired).toEqual({ columns: 'a', rows: 'a' })
+    })
+
+    it('Review Focus 1: limits and rounds a value, keeps the stored one for a result that is not finite', () => {
+        const direct = (key: string, node = 'p', specs = {}) => grid({ a: 'number' }, [['a', node, key]], specs)
+        expect(seen(direct('columns'), 'p', 'columns', { 'a.value': 3.7 })).toBe(4)
+        expect(seen(direct('columns'), 'p', 'columns', { 'a.value': 1e5 })).toBe(500)
+        // the range that a sheet gives
+        const sheet = direct('columns', 'p', { 'p.columns': { max: 10 } })
+        expect(seen(sheet, 'p', 'columns', { 'a.value': 1e5 })).toBe(10)
+        expect(seen(direct('seed', 'n'), 'n', 'seed', { 'a.value': -0.25 })).toBe(0.75)
+        const divided = grid({ m: 'math' }, [['m', 'p', 'columns']])
+        const over = { 'm.a': 1, 'm.b': 0, 'm.operation': 'divide', 'p.columns': 7 }
+        expect(seen(divided, 'p', 'columns', over)).toBe(7)
+        expect(draw(divided, over)).toEqual(draw(grid({}, []), { 'p.columns': 7 }))
+    })
+
+    it('makes a seed below 1 of a number just below 0', () => {
+        const tiny = { ...getNodeType('number')!, lineArt: () => -1e-20 }
+        const tool = compileGraph(
+            {
+                nodes: [
+                    { id: 'a', type: 'number' },
+                    { id: 'n', type: 'noise' },
+                    { id: 'o', type: 'out' },
+                ],
+                wires: [{ from: 'a', to: 'n', input: 'seed' }],
+            },
+            (t) => (t === 'number' ? tiny : lookup(t))
+        )
+        expect(tool.resolve(d(tool)).seed).toBe(0)
+    })
+
+    it('keeps one resolved object for a values object, which it does not change', () => {
+        const tool = grid({ a: 'number' }, [['a', 'p', 'columns']])
+        const P = values(tool, { 'a.value': 9 })
+        const resolved = tool.resolve(P)
+        expect(tool.resolve(P)).toBe(resolved)
+        expect(tool.resolve(resolved)).toBe(resolved)
+        expect([P.columns, resolved.columns]).toEqual([6, 9])
+    })
+
+    it('a chain of numbers changes the prepare key', () => {
+        const tool = grid({ a: 'number', m: 'math', m2: 'math', free: 'number' }, [
+            ['a', 'm', 'a'],
+            ['m', 'm2', 'a'],
+            ['m2', 'dp', 'xAmount'],
+        ])
+        const key = (over: Record<string, ParamValue>) => prepareKey(tool, values(tool, over), frame)
+        expect(key({ 'a.value': 0.2 })).not.toBe(key({ 'a.value': 0.3 }))
+        expect(key({ 'free.value': 0.2 })).toBe(key({ 'free.value': 0.3 }))
+        // where a result is not finite, the stored value of the wired param counts: also inside the chain
+        const divide = { 'm.operation': 'divide', 'm.b': 0 }
+        expect(seen(tool, 'dp', 'xAmount', { ...divide, 'm2.a': 0.2 })).toBe(0.2)
+        expect(key({ ...divide, 'm2.a': 0.2 })).not.toBe(key({ ...divide, 'm2.a': 0.3 }))
+        const last = { 'm2.operation': 'divide', 'm2.b': 0 }
+        expect(key({ ...last, 'dp.xAmount': 0.2 })).not.toBe(key({ ...last, 'dp.xAmount': 0.3 }))
+    })
+
+    // lacunarity: the cost stays the same, so only the key tells the kept results apart
+    it.each([
+        ['octaves', 1, 3],
+        ['lacunarity', 1.5, 2.5],
+    ])('keyOf reads the wired value: %s', (key, one, two) => {
+        const tool = grid({ a: 'number' }, [['a', 'oc', key]])
+        const art = (value: number) => draw(tool, { 'a.value': value, 'dp.xAmount': 0.2, 'dp.yAmount': 0.2 })
+        expect(art(one)).not.toEqual(art(two))
+    })
+
+    it('Review Focus 2: visible when reads the wired value, canvas drops the wired axis', () => {
+        const drags = (...keys: string[]) => {
+            const wires = keys.map((key): [string, string, string] => ['a', 'p', key])
+            const tool = grid({ a: 'number' }, wires)
+            return tool.canvas!(values(tool, {}), frame, undefined)
+        }
+        expect(drags()).toMatchObject([{ kind: 'drag', x: { key: 'xOffset' }, y: { key: 'yOffset' } }])
+        const [drag, ...others] = drags('xOffset')
+        expect(others).toEqual([])
+        expect(drag).toMatchObject({ kind: 'drag', y: { key: 'yOffset' } })
+        expect(drag).not.toHaveProperty('x')
+        expect(drags('xOffset', 'yOffset')).toEqual([])
+
+        // `src` has a scale gesture on `n`; the rules: one of the node, one of a sheet
+        const base = testTypes('src')!
+        const rule = (P: Record<string, ParamValue>) => P.n === 2
+        const src = { ...base, params: { ...base.params, multiOnly: { ...base.params.multiOnly, visibleWhen: rule } } }
+        const wires = [
+            { from: 'a', to: 's', input: 'n' },
+            { from: 's', to: 'o', input: 'art' },
+        ]
+        const nodes = Object.entries({ s: 'src', a: 'number', o: 'out' }).map(([id, type]) => ({ id, type }))
+        const tool = compileGraph({ nodes, wires }, (t) => (t === 'src' ? src : lookup(t)), {
+            specs: { 's.alpha': { visibleWhen: rule } },
+        })
+        const shown = (over: Record<string, ParamValue>) =>
+            visibleParams(tool.params, { ...d(tool), ...over }, 'lineArt')
+        expect(shown({ n: 1, value: 2 })).toEqual(expect.arrayContaining(['alpha', 'multiOnly']))
+        const hidden = shown({ n: 2, value: 1 })
+        expect(hidden).not.toContain('alpha')
+        expect(hidden).not.toContain('multiOnly')
+        expect(tool.canvas!(d(tool), frame, undefined)).toEqual([])
+    })
+
+    it('messages and flags do not see number wires', () => {
+        const plain = grid({}, [])
+        const wired = grid({ a: 'number' }, [['a', 'p', 'columns']])
+        expect(wired.messages?.(d(wired), undefined)).toEqual(plain.messages?.(d(plain), undefined))
+        expect([wired.worker, wired.gpuPreview, !!wired.color]).toEqual([plain.worker, plain.gpuPreview, !!plain.color])
+    })
+
+    it.each((tools as CompiledTool[]).map((t) => [t.id, t] as const))(
+        'resolve gives the same object for a graph without number wires: %s',
+        (_id, tool) => {
+            const P = d(tool)
+            expect(tool.resolve(P)).toBe(P)
+        }
+    )
+
+    it('100 Math nodes with one node in both params finish', () => {
+        const ids = ['a', ...Array.from({ length: 100 }, (_, i) => `m${i}`)]
+        const tool = grid(Object.fromEntries(ids.map((id) => [id, id === 'a' ? 'number' : 'math'])), [
+            ...ids.slice(1).flatMap((to, i): Wires => [
+                [ids[i], to, 'a'],
+                [ids[i], to, 'b'],
+            ]),
+            [ids.at(-1)!, 'p', 'columns'],
+        ])
+        const max = Object.fromEntries(ids.slice(1).map((id) => [`${id}.operation`, 'max']))
+        expect(seen(tool, 'p', 'columns', { ...max, 'a.value': 12 })).toBe(12)
     })
 })

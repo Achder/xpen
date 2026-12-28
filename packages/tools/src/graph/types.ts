@@ -15,7 +15,11 @@ import type { Field, Points, Spend } from './field'
 
 export type { Field, FieldContext, Places, Points } from './field'
 
-export type SocketType = 'art' | 'shapes' | 'field' | 'points'
+/**
+ * What a wire carries. `number`: only into a `number` or `seed` param (`Wire.input` is then the param key), so no node
+ * type declares an input of this type.
+ */
+export type SocketType = 'art' | 'shapes' | 'field' | 'points' | 'number'
 export interface NodeInput<T extends SocketType = SocketType> {
     key: string
     label: string
@@ -88,13 +92,15 @@ export interface LineValues {
     shapes: ShapeLines
     field: Field
     points: Points
+    number: number
 }
 export interface ColorValues {
     art: Draw
     shapes: ShapePaints
-    /** Fields and points have no colour: the same values as in line art. */
+    /** Fields, points and numbers have no colour: the same values as in line art. */
     field: Field
     points: Points
+    number: number
 }
 /** The inputs of a node by key, each with the value (`V`) of its socket type. */
 export type InputValues<In extends readonly NodeInput[], V extends LineValues | ColorValues> = {
@@ -111,11 +117,13 @@ export interface NodeType<
     /** Permanent: saved graphs name it. */
     type: string
     name: string
-    category: 'source' | 'pattern' | 'points' | 'modify' | 'output'
+    category: 'source' | 'pattern' | 'points' | 'number' | 'modify' | 'output'
     inputs: In
     /** null: the output node (Plot). A graph has exactly one. */
     output: O | null
     params: S
+    /** The params whose sockets show on a new node; absent: none. */
+    sockets?: readonly (keyof S & string)[]
     worker?: boolean
     prepareDeps?: readonly (keyof S & string)[]
     prepareUsesFrame?: boolean
@@ -139,6 +147,9 @@ export interface NodeType<
         inputs: InputValues<In, LineValues>,
         run: { keyOf(input: string): string; spend: Spend }
     ) => D | Promise<D>
+    /**
+     * The value of the output. A node with output `number` reads its params only: it has no inputs and no `prepare`.
+     */
     lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: InputValues<In, LineValues>, data: D) => LineValues[O]
     /** Output `art` (and Plot). Absent: the `art` inputs are drawn unchanged, in input order. */
     color?: (
@@ -201,7 +212,7 @@ export interface GraphNode {
     group?: string
     params: Record<string, ParamValue>
 }
-/** The output of `from` goes to the input socket `input` of `to`. */
+/** The output of `from` goes to the socket `input` of `to`: an input key, or a param key for a number. */
 export interface Wire {
     from: string
     to: string
@@ -267,4 +278,11 @@ export interface CompiledTool extends Tool<any, any> {
     owners: Record<string, { node: string; key: string }>
     flatKey(node: string, key: string): string
     fixedInCopies: ReadonlySet<string>
+    /** Flat key of each param with a number wire → the node that the wire comes from. */
+    wired: Readonly<Record<string, string>>
+    /**
+     * The values with each wired param replaced; the same object when nothing is wired. Kept per values object. The
+     * functions of the tool take the values as they are stored and call this themselves.
+     */
+    resolve(P: Record<string, ParamValue>): Record<string, ParamValue>
 }

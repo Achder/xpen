@@ -3,7 +3,7 @@ import { sanitizeParams } from '../params'
 import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_NODES, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import { coreSplits, expandSplits, expandSubGraphs, own } from './splits'
-import type { AnyNodeType, Graph, GraphGroup, GraphNode, GraphStructure, NodeLookup, Wire } from './types'
+import type { AnyNodeType, Graph, GraphGroup, GraphNode, GraphStructure, NodeLookup, SocketType, Wire } from './types'
 
 export { MAX_NODES }
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
@@ -33,6 +33,14 @@ export function structureKey(s: GraphStructure): string {
     return `[${JSON.stringify(s.nodes.map((n) => [n.id, n.type]))},[${wires.join(',')}]]`
 }
 
+/** The type of a socket of a node type: a declared input, or a number for a `number` or `seed` param. */
+export function socketType(type: AnyNodeType, key: string): SocketType | undefined {
+    const input = type.inputs.find((i) => i.key === key)
+    if (input) return input.type
+    const kind = Object.hasOwn(type.params, key) ? type.params[key].kind : undefined
+    return kind === 'number' || kind === 'seed' ? 'number' : undefined
+}
+
 /** The first problem of a graph structure as a message, or null. */
 export function checkStructure(s: GraphStructure, types: NodeLookup): string | null {
     if (s.nodes.length > MAX_NODES) return `More than ${MAX_NODES} nodes`
@@ -50,10 +58,9 @@ export function checkStructure(s: GraphStructure, types: NodeLookup): string | n
         const source = typeOf.has(from) ? types(typeOf.get(from)!)! : undefined
         const target = typeOf.has(to) ? types(typeOf.get(to)!)! : undefined
         if (!source || !target) return `Wire with an unknown node: ${from} -> ${to}`
-        const socket = target.inputs.find((i) => i.key === input)
+        const socket = socketType(target, input)
         if (!socket) return `Unknown input ${input} on ${to}`
-        if (source.output === null || source.output !== socket.type)
-            return `Wire from ${from} does not fit ${to}.${input}`
+        if (source.output === null || source.output !== socket) return `Wire from ${from} does not fit ${to}.${input}`
         if (fed.has(`${to}.${input}`)) return `Two wires into ${to}.${input}`
         fed.add(`${to}.${input}`)
     }

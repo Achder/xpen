@@ -16,6 +16,7 @@ const SOCKETS: Record<SocketType, { title: string; className: string }> = {
         title: 'Points',
         className: 'wire-points rounded-none border-2 border-(color:--xy-handle-background-color) bg-surface',
     },
+    number: { title: 'Number', className: 'wire-number' },
 }
 
 /** A socket: round for art, square for shapes, a diamond for a field, a square with a hole for points. */

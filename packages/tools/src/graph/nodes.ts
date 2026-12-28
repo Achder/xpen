@@ -13,6 +13,7 @@ import { hatchNode } from '../nodes/hatch'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
 import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
+import { mathNode, numberNode } from '../nodes/numbers'
 import {
     combineNode,
     frequencyNode,
@@ -81,6 +82,8 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         displacePointsNode,
         scalePointsNode,
         gridLinesNode,
+        numberNode,
+        mathNode,
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,

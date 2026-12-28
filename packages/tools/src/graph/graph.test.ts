@@ -217,6 +217,27 @@ describe('checkStructure', () => {
     })
 })
 
+it('refuses a number wire into a colour param, a cycle of Math nodes and two wires into one param', () => {
+    const lookup: NodeLookup = (t) => testTypes(t) ?? getNodeType(t)
+    const check = (...wires: [string, string, string][]) => {
+        const nodes = Object.entries({ a: 'number', m: 'math', m2: 'math', s: 'src', n: 'noise', o: 'out' })
+        return checkStructure(
+            {
+                nodes: nodes.map(([id, type]) => ({ id, type })),
+                wires: wires.map(([from, to, input]) => ({ from, to, input })),
+            },
+            lookup
+        )
+    }
+    expect(check(['a', 'm', 'a'], ['a', 'm', 'b'], ['m', 's', 'n'], ['m', 'n', 'seed'])).toBeNull()
+    expect(check(['a', 's', 'tone'])).toBe('Unknown input tone on s')
+    expect(check(['a', 's', 'constructor'])).toBe('Unknown input constructor on s')
+    expect(check(['n', 'm', 'a'])).toBe('Wire from n does not fit m.a')
+    expect(check(['a', 'o', 'art'])).toBe('Wire from a does not fit o.art')
+    expect(check(['m', 'm2', 'a'], ['m2', 'm', 'b'])).toBe('The graph has a cycle')
+    expect(check(['a', 's', 'n'], ['m', 's', 'n'])).toBe('Two wires into s.n')
+})
+
 describe('withoutFiles', () => {
     const files = defineNode({
         type: 'files',
