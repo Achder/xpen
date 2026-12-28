@@ -22,14 +22,14 @@ const params = (over: Partial<Params> = {}): Params => ({
     ...over,
 })
 const prepare = (v: ShapeLines, p: Params) =>
-    hatchNode.prepare!(p, ctx, { shapes: v }) as Parameters<typeof hatchNode.lineArt>[3]
+    hatchNode.prepare!(p, ctx, { shapes: v }, () => '') as Parameters<typeof hatchNode.lineArt>[3]
 const run = (v: ShapeLines, over: Partial<Params> = {}) => {
     const p = params(over)
     return hatchNode.lineArt(p, ctx, { shapes: v }, prepare(v, p))
 }
 const rows = (contour: number[], angle = 0) => hatch([contour], 1, angle)
 const hidden = (v: ShapeLines) => {
-    const data = hiddenLinesNode.prepare!({}, ctx, { shapes: v })
+    const data = hiddenLinesNode.prepare!({}, ctx, { shapes: v }, () => '')
     return hiddenLinesNode.lineArt({}, ctx, { shapes: v }, data as never)
 }
 

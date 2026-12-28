@@ -229,7 +229,7 @@ describe('the Knot chain', () => {
     it('gives each edge its owner face as its shape and its kind as its part, the shapes in order', async () => {
         for (const fill of [true, false]) {
             const p = tube(defaults({ fill, lines: 'both', rings: 60, sides: 8 }))
-            const data = await knotTubeNode.prepare!(p, { frame }, {})
+            const data = await knotTubeNode.prepare!(p, { frame }, {}, () => '')
             const v: ShapeLines = knotTubeNode.lineArt(p, { frame }, {}, data)
             expect(v.count).toBe(2)
             expect(v.shapeCount).toBe(data.depth.length)
@@ -310,7 +310,7 @@ describe('the Knot nodes in odd graphs', () => {
     }
     const edgesOf = async (fill: boolean) => {
         const p = tube(defaults({ ...small, fill } as Partial<Params>))
-        const data = await knotTubeNode.prepare!(p, ctx, {})
+        const data = await knotTubeNode.prepare!(p, ctx, {}, () => '')
         return knotTubeNode.lineArt(p, ctx, {}, data).lines.length
     }
 
@@ -383,7 +383,7 @@ describe('the Knot nodes in odd graphs', () => {
             const { counts, calls } = await run(tool, { fill })
             expect(counts[0]).toBeGreaterThan(0)
             const p: Record<string, ParamValue> = { ...defaultParams(tool.params), fill }
-            const data = await waveRowsNode.prepare!(p as never, ctx, {})
+            const data = await waveRowsNode.prepare!(p as never, ctx, {}, () => '')
             const ts = waveRowsNode.paints!(p as never, ctx, {}, data).shapes.map((s) => s.t)
             const shade = colorRamp([p.shadow, p.mid, p.highlight] as string[], p.colorSpace as string)
             expect(calls[0].kind).toBe('rect')

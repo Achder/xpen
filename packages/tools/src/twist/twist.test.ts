@@ -235,7 +235,7 @@ describe('the Twist chain', () => {
     it('numbers the outlines in paint order as shapes, and their parts by the layer up the stack', async () => {
         for (const tilt of [0.3, -0.3]) {
             const p = stack(defaults({ ...plain, count: 7, tilt }))
-            const data = await twistStackNode.prepare!(p, { frame }, {})
+            const data = await twistStackNode.prepare!(p, { frame }, {}, () => '')
             const v: ShapeLines = twistStackNode.lineArt(p, { frame }, {}, data)
             expect(v.count).toBe(7)
             expect(v.shapeCount).toBe(7)

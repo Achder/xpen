@@ -282,7 +282,7 @@ describe('the Fabric chain', () => {
         for (const fill of [true, false]) {
             for (const lines of ['rows', 'both', 'columns']) {
                 const p = defaults({ fill, lines, rows: 60 })
-                const data = (await fabricSheetNode.prepare!(sheetParams(p), { frame }, {})) as Core
+                const data = (await fabricSheetNode.prepare!(sheetParams(p), { frame }, {}, () => '')) as Core
                 const v: ShapeLines = fabricSheetNode.lineArt(sheetParams(p), { frame }, {}, data as never)
                 expect(v.count).toBe(2)
                 expect(v.shapeCount).toBe(data.order.length)

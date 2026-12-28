@@ -334,7 +334,7 @@ describe('the Ribbon chain', () => {
 
     it('gives lines that are pieces and do not hide, each on the course of its part', () => {
         const p = params({ generations: 5 })
-        const data = ribbonBandsNode.prepare!(p, ctx, {})
+        const data = ribbonBandsNode.prepare!(p, ctx, {}, () => '')
         const v = ribbonBandsNode.lineArt(p, ctx, {}, data as never) as ShapeLines
         expect(v).toMatchObject({ count: 5, hides: false, cut: true, prepared: true })
         expect(v.shapeCount).toBeUndefined()

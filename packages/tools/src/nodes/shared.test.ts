@@ -218,7 +218,7 @@ describe('hidden lines', () => {
         ...over,
     })
     const run = (v: ShapeLines) => {
-        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v })
+        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v }, () => '')
         return { data, out: hiddenLinesNode.lineArt({} as never, { frame }, { shapes: v }, data as never) }
     }
 

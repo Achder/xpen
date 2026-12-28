@@ -233,7 +233,7 @@ describe('the Orb chain', () => {
 
     it('numbers the outlines back to front as shapes, and their parts by the slice index', async () => {
         const p = slices(defaults(mixed))
-        const data = await orbSlicesNode.prepare!(p, { frame }, {})
+        const data = await orbSlicesNode.prepare!(p, { frame }, {}, () => '')
         const v: ShapeLines = orbSlicesNode.lineArt(p, { frame }, {}, data)
         expect(v.count).toBe(160)
         expect(v.shapeCount).toBe(160)

@@ -23,7 +23,7 @@ const twoLayers =
 
 async function run(over: Record<string, unknown>) {
     const p = { ...defaultParams(importNode.params), ...over } as P
-    const data = await importNode.prepare!(p, ctx, {})
+    const data = await importNode.prepare!(p, ctx, {}, () => '')
     return {
         data,
         lineArt: importNode.lineArt(p, ctx, {}, data),

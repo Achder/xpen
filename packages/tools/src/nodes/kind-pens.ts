@@ -8,7 +8,7 @@ import { defineNode, type AnyNodeType } from '../graph/types'
  * `specs` holds the `pen` params under those keys, in panel order; each pen shows in multi mode only.
  */
 export function kindPensNode(type: string, name: string, keys: readonly string[], specs: ParamSchema): AnyNodeType {
-    return defineNode<ParamSchema, unknown, 'shapes', 'shapes'>({
+    return defineNode({
         type,
         name,
         category: 'modify',

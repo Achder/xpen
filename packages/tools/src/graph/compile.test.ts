@@ -735,3 +735,135 @@ describe('compileGraph shapes', () => {
         expect(checkStructure(structureOf(g), testTypes)).toBe('Wire from d does not fit i.art')
     })
 })
+
+describe('compileGraph field and points', () => {
+    /** `r:row-points` (and `f:flat-field`) → `l:lift` → `k:ink` → `o:out` */
+    const LIFT = graphOf(
+        [
+            ['r', 'row-points'],
+            ['f', 'flat-field'],
+            ['l', 'lift'],
+            ['k', 'ink'],
+            ['o', 'out'],
+        ],
+        [
+            ['r', 'l', 'points'],
+            ['f', 'l', 'height'],
+            ['l', 'k', 'shapes'],
+            ['k', 'o', 'art'],
+        ]
+    )
+    const without = (g: Graph, from: string): Graph => ({ ...g, wires: g.wires.filter((w) => w.from !== from) })
+
+    it('evaluates a node with inputs of two types', () => {
+        const tool = compile(LIFT)
+        expect(tool.lineArt({ ...d(tool), level: 3 }, { frame }, undefined)).toEqual([
+            { pen: 1, points: [0, 8, 10, 8] },
+        ])
+        const flat = compile(without(LIFT, 'f'))
+        expect(flat.lineArt(d(flat), { frame }, undefined)).toEqual([{ pen: 1, points: [0, 5, 10, 5] }])
+        const empty = compile(without(LIFT, 'r'))
+        expect(empty.lineArt(d(empty), { frame }, undefined)).toEqual([{ pen: 1, points: [] }])
+    })
+
+    it('has colour when the sources of art and shapes can paint, whatever the fields and points come from', () => {
+        const g = chainOf(['r', 'row-points'], ['l', 'points-lines'], ['k', 'ink'])
+        const tool = compile(g)
+        const { target, calls } = recorder()
+        tool.color!(target, { ...d(tool), top: 7 }, { frame }, undefined)
+        expect(calls).toEqual([['path', [Float64Array.of(0, 7, 10, 7)], false, {}]])
+        // `lift` starts the shapes and has no paints
+        expect(compile(LIFT).color).toBeUndefined()
+        // a source without colour that the output does not reach
+        const apart = graphOf([['z', 'lazy']], [])
+        expect(compile({ ...g, nodes: [...g.nodes, ...apart.nodes] }).color).toBeDefined()
+    })
+
+    it('paints the shapes of a node without paints whose first input is a field', () => {
+        const bend = defineNode({
+            type: 'bend',
+            name: 'Bend',
+            category: 'modify',
+            inputs: [
+                { key: 'by', label: 'By', type: 'field' },
+                { key: 'shapes', label: 'Shapes', type: 'shapes' },
+            ],
+            output: 'shapes',
+            params: {},
+            lineArt: (_p, _c, inputs) => inputs.shapes,
+        })
+        const s = structureOf(chainOf(['d', 'dots'], ['b', 'hide'], ['k', 'ink']))
+        const nodes = s.nodes.map((n) => (n.id === 'b' ? { ...n, type: 'bend' } : n))
+        const tool = compileGraph({ ...s, nodes }, (t) => (t === 'bend' ? bend : testTypes(t)))
+        const { target, calls } = recorder()
+        tool.color!(target, d(tool), { frame }, undefined)
+        expect(calls).toHaveLength(3)
+    })
+
+    it('does not ask for a field, but asks for points', () => {
+        const messages = (g: Graph) => {
+            const tool = compile(g)
+            return tool.messages?.(d(tool), undefined) ?? []
+        }
+        expect(messages(chainOf(['q', 'keyed']))).toEqual([])
+        expect(messages(without(LIFT, 'f'))).toEqual([])
+        expect(messages(without(LIFT, 'r'))).toEqual(['Lift has no input. Connect a node to it.'])
+        expect(messages(chainOf(['l', 'points-lines'], ['k', 'ink']))).toEqual([
+            'Points Lines has no input. Connect a node to it.',
+        ])
+    })
+})
+
+describe('keyOf', () => {
+    const nodes: [string, string][] = [
+        ['f', 'flat-field'],
+        ['g', 'flat-field'],
+        ['m', 'both'],
+        ['q', 'keyed'],
+        ['o', 'out'],
+    ]
+    const keys = (wires: [string, string, string][], values: Record<string, number> = {}) => {
+        const tool = compile(graphOf(nodes, [...wires, ['q', 'o', 'art']]))
+        const data = tool.prepare!({ ...d(tool), ...values }, { frame }) as Record<string, { a: string; b: string }>
+        return data.q
+    }
+
+    it('keyOf changes with a value or a wire upstream and not with a value elsewhere', () => {
+        const wires: [string, string, string][] = [
+            ['f', 'm', 'a'],
+            ['m', 'q', 'a'],
+            ['g', 'q', 'b'],
+        ]
+        const base = keys(wires)
+        expect(keys(wires)).toEqual(base)
+        // `level` is the value of f, `g.level` the value of g
+        expect(keys(wires, { level: 2 }).a).not.toBe(base.a)
+        expect(keys(wires, { level: 2 }).b).toBe(base.b)
+        expect(keys(wires, { 'g.level': 2 }).a).toBe(base.a)
+        // the same nodes, wired to the other input of `m`
+        expect(keys([['f', 'm', 'b'], ...wires.slice(1)]).a).not.toBe(base.a)
+        // one node into both inputs of `m` is not the same as two nodes
+        const two = keys([...wires, ['g', 'm', 'b']])
+        expect(two.a).not.toBe(keys([...wires, ['f', 'm', 'b']]).a)
+        expect(keys([['m', 'q', 'a']])).toMatchObject({ b: '' })
+    })
+
+    it('keyOf stays short when a node is wired into both inputs of the next, 30 times', () => {
+        const row = Array.from({ length: 30 }, (_, i): [string, string] => [`m${i}`, 'both'])
+        const ids = ['f', ...row.map(([id]) => id), 'q']
+        const g = graphOf(
+            [['f', 'flat-field'], ...row, ['q', 'keyed'], ['o', 'out']],
+            [
+                ...ids.slice(1).flatMap((to, i): [string, string, string][] => [
+                    [ids[i], to, 'a'],
+                    [ids[i], to, 'b'],
+                ]),
+                ['q', 'o', 'art'],
+            ]
+        )
+        const tool = compile(g)
+        const data = tool.prepare!(d(tool), { frame }) as Record<string, { a: string }>
+        expect(data.q.a.length).toBeGreaterThan(0)
+        expect(data.q.a.length).toBeLessThan(20_000)
+    })
+})

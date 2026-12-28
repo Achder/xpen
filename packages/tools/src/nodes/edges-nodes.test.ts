@@ -206,7 +206,7 @@ describe('whole lines', () => {
 
     it('are no longer marked in the result of Hidden Lines from its data', () => {
         const v = shapes({ lines: PIECES, hides: true, whole: true })
-        const data = hiddenLinesNode.prepare!({} as never, ctx, { shapes: v })
+        const data = hiddenLinesNode.prepare!({} as never, ctx, { shapes: v }, () => '')
         expect(data).not.toBeNull()
         const out = hiddenLinesNode.lineArt({} as never, ctx, { shapes: v }, data as never)
         expect(out).not.toHaveProperty('whole')

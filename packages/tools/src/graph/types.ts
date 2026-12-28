@@ -10,8 +10,11 @@ import type {
     ToolContext,
     ToolMessage,
 } from '../define'
+import type { Field, Points } from './field'
 
-export type SocketType = 'art' | 'shapes'
+export type { Field, FieldContext, Places, Points } from './field'
+
+export type SocketType = 'art' | 'shapes' | 'field' | 'points'
 export interface NodeInput<T extends SocketType = SocketType> {
     key: string
     label: string
@@ -82,25 +85,33 @@ export interface ShapePaints {
 export interface LineValues {
     art: Geometry
     shapes: ShapeLines
+    field: Field
+    points: Points
 }
 export interface ColorValues {
     art: Draw
     shapes: ShapePaints
+    /** Fields and points have no colour: the same values as in line art. */
+    field: Field
+    points: Points
+}
+/** The inputs of a node by key, each with the value (`V`) of its socket type. */
+export type InputValues<In extends readonly NodeInput[], V extends LineValues | ColorValues> = {
+    [K in In[number] as K['key']]: V[K['type']]
 }
 
-/** `I`: the socket type of all inputs of the node; `O`: the socket type of its output. */
+/** `In`: the inputs of the node; `O`: the socket type of its output. */
 export interface NodeType<
     S extends ParamSchema = ParamSchema,
     D = unknown,
-    I extends SocketType = 'art',
+    In extends readonly NodeInput[] = readonly NodeInput<'art'>[],
     O extends SocketType = 'art',
 > {
     /** Permanent: saved graphs name it. */
     type: string
     name: string
-    category: 'source' | 'modify' | 'output'
-    /** All inputs of a node have one socket type. */
-    inputs: readonly NodeInput<I>[]
+    category: 'source' | 'pattern' | 'points' | 'modify' | 'output'
+    inputs: In
     /** null: the output node (Plot). A graph has exactly one. */
     output: O | null
     params: S
@@ -116,19 +127,26 @@ export interface NodeType<
      * upstream get the frame only (no placement) and the data prepared before. Every param of a node upstream that is
      * not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream of a heavy node must
      * not depend on `penMode`.
+     * `keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
+     * have the same types, wiring and values; `''` with no wire. It does not name the frame.
      */
-    prepare?: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, LineValues[I]>) => D | Promise<D>
-    lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, LineValues[I]>, data: D) => LineValues[O]
+    prepare?: (
+        p: ParamValues<S>,
+        ctx: ToolContext,
+        inputs: InputValues<In, LineValues>,
+        keyOf: (input: string) => string
+    ) => D | Promise<D>
+    lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: InputValues<In, LineValues>, data: D) => LineValues[O]
     /** Output `art` (and Plot). Absent: the `art` inputs are drawn unchanged, in input order. */
     color?: (
         target: VectorTarget,
         p: ParamValues<S>,
         ctx: ToolContext,
-        inputs: Record<string, ColorValues[I]>,
+        inputs: InputValues<In, ColorValues>,
         data: D
     ) => void
-    /** Output `shapes`. Absent: the paints of the first input. */
-    paints?: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, ColorValues[I]>, data: D) => ShapePaints
+    /** Output `shapes`. Absent: the paints of the first `shapes` input. */
+    paints?: (p: ParamValues<S>, ctx: ToolContext, inputs: InputValues<In, ColorValues>, data: D) => ShapePaints
     /** The frame the inputs are asked for; absent: this node's frame. */
     inputFrame?: (p: ParamValues<S>, frame: Size) => Size
     /** The params `inputFrame` reads. */
@@ -144,21 +162,23 @@ export interface NodeType<
 }
 
 /** A node type of any params, data and sockets: what a registry or lookup holds. `defineNode` keeps the exact types. */
-export type AnyNodeType = NodeType<any, any, any, any>
+export interface AnyNodeType extends NodeType<any, any, any, any> {
+    inputs: readonly NodeInput[]
+}
 
 /** The output type of a node from its `output` field: an output node (`null`) counts as `art`. */
 type OutputOf<O extends SocketType | null> = O extends SocketType ? O : 'art'
 
 /**
- * A node type with `I` and `O` taken from `inputs` and `output`; no inputs: `art`. `O` is inferred from `output` with
- * `null` allowed, as a `null` output against `O | null` would make `O` every socket type.
+ * A node type with `In` and `O` taken from `inputs` and `output`. `O` is inferred from `output` with `null` allowed, as
+ * a `null` output against `O | null` would make `O` every socket type.
  */
 export function defineNode<
     const S extends ParamSchema,
     D = unknown,
-    I extends SocketType = 'art',
+    const In extends readonly NodeInput[] = readonly NodeInput<'art'>[],
     O extends SocketType | null = 'art',
->(node: NodeType<S, D, I, OutputOf<O>> & { output: O }): NodeType<S, D, I, OutputOf<O>> {
+>(node: NodeType<S, D, In, OutputOf<O>> & { output: O }): NodeType<S, D, In, OutputOf<O>> {
     return node
 }
 

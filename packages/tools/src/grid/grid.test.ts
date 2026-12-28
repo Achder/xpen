@@ -225,7 +225,7 @@ describe('the Grid chain', () => {
     const colourKeys = ['gridAngle', 'gridStart', 'gridEnd', 'bgAngle', 'bgStart', 'bgEnd']
     const sourceLines = (over: Record<string, ParamValue>): ShapeLines => {
         const p = { ...defaultParams(warpedGridNode.params), ...over } as never
-        return warpedGridNode.lineArt(p, { frame }, {}, warpedGridNode.prepare!(p, { frame }, {}) as never)
+        return warpedGridNode.lineArt(p, { frame }, {}, warpedGridNode.prepare!(p, { frame }, {}, () => '') as never)
     }
 
     it('Warped Grid has the 16 noise, grid and stroke keys of the sheet, Grid Colours the 6 colour keys, same specs', () => {

@@ -4,7 +4,12 @@ import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { memo } from 'react'
 import type { FlowNode } from './flow-model'
 
-const SOCKET_TITLES: Record<SocketType, string> = { art: 'Art', shapes: 'Shapes' }
+const SOCKET_TITLES: Record<SocketType, string> = {
+    art: 'Art',
+    shapes: 'Shapes',
+    field: 'Field',
+    points: 'Points',
+}
 
 /** A socket: round for art, square for shapes. */
 function SocketHandle({ type, id, socket }: { type: 'source' | 'target'; id?: string; socket: SocketType }) {

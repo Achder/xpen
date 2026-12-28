@@ -127,15 +127,11 @@ export function visibleParams(schema: ParamSchema, values: Values, mode: Mode): 
     })
 }
 
+/** A value as it goes into a JSON key. Pixels are never stringified: the id names the image. */
+export const keyValue = (v: ParamValue) => (isImageValue(v) ? 'image:' + v.id : v)
+
 export function prepareKey(tool: Tool<any, any>, values: Values, frame: Size): string {
-    const key: unknown[] = [
-        tool.id,
-        (tool.prepareDeps ?? []).map((k: string) => {
-            const v = values[k]
-            // Pixels are never stringified: the id names the image.
-            return isImageValue(v) ? 'image:' + v.id : v
-        }),
-    ]
+    const key: unknown[] = [tool.id, (tool.prepareDeps ?? []).map((k: string) => keyValue(values[k]))]
     if (tool.prepareUsesFrame) key.push(frame)
     return JSON.stringify(key)
 }

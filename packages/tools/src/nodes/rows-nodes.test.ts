@@ -161,7 +161,7 @@ describe('fill below', () => {
         })
         const below = fillBelowNode.lineArt({} as never, ctx, { shapes: v }, undefined as never)
         expect(below).toEqual({ ...v, fills: [...ROWS.map((row) => [row, edgesBelow(row, frame)]), []] })
-        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: below })
+        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: below }, () => '')
         const occluded = ROWS.map((row, i) => ({ lines: [row], pens: [1 - i], fill: [row, edgesBelow(row, frame)] }))
         expect(data).toEqual({ lines: packParts(occludeGeometry(occluded, frame)), count: 2, cut: true })
         const out = hiddenLinesNode.lineArt({}, ctx, { shapes: below }, data as never) as ShapeLines
@@ -476,7 +476,7 @@ describe('the prepared row sources', () => {
         (_, node, data) => {
             const { read, rows } = counted()
             const v = node.lineArt({ fill: false }, ctx, {}, data(rows)) as ShapeLines
-            expect(hiddenLinesNode.prepare!({}, ctx, { shapes: v })).toBeNull()
+            expect(hiddenLinesNode.prepare!({}, ctx, { shapes: v }, () => '')).toBeNull()
             expect(read.count).toBe(0)
             expect(v.lines).toEqual(ROWS.map((points, part) => ({ part, points })))
             expect(v.lines).toBe(v.lines)

@@ -194,8 +194,102 @@ export const ink = defineNode({
     },
 })
 
+const pointsIn = { key: 'points', label: 'Points', type: 'points' } as const
+
+/** The value `level` at every place. */
+export const flatField = defineNode({
+    type: 'flat-field',
+    name: 'Flat Field',
+    category: 'pattern',
+    inputs: [],
+    output: 'field',
+    params: { level: num('Level', 1) },
+    lineArt: (p) => ({ cost: 1, sample: (at, _ctx, out) => void out.fill(p.level, 0, at.x.length) }),
+})
+
+/** One row of `columns` points, 10 apart, at y = `top`. */
+export const rowPoints = defineNode({
+    type: 'row-points',
+    name: 'Row Points',
+    category: 'points',
+    inputs: [],
+    output: 'points',
+    params: { columns: num('Columns', 2), top: num('Top', 5) },
+    lineArt: (p) => {
+        const x = Float64Array.from({ length: p.columns }, (_, i) => i / p.columns)
+        const xy = Float64Array.from({ length: 2 * p.columns }, (_, i) => (i % 2 === 0 ? 5 * i : p.top))
+        return {
+            rows: 1,
+            columns: p.columns,
+            xy,
+            home: { x, y: new Float64Array(x.length), z: new Float64Array(x.length) },
+        }
+    },
+})
+
+/** One line through all points. */
+export const pointsLines = defineNode({
+    type: 'points-lines',
+    name: 'Points Lines',
+    category: 'modify',
+    inputs: [pointsIn],
+    output: 'shapes',
+    params: {},
+    lineArt: (_p, _c, inputs) => ({ count: 1, lines: [{ part: 0, points: [...inputs.points.xy] }], hides: false }),
+    paints: (_p, _c, inputs) => ({
+        strokeUnit: 1,
+        shapes: [{ t: 0, paint: (target) => target.path([inputs.points.xy], false, {}) }],
+    }),
+})
+
+/** One line through all points, each moved down by the field at its home. */
+export const lift = defineNode({
+    type: 'lift',
+    name: 'Lift',
+    category: 'modify',
+    inputs: [{ key: 'height', label: 'Height', type: 'field' }, pointsIn],
+    output: 'shapes',
+    params: {},
+    lineArt: (_p, _c, { points, height }) => {
+        const by = new Float64Array(points.rows * points.columns)
+        height.sample(points.home, { scale: 1, shift: 0, variant: 0, tolerance: 0 }, by)
+        const moved = Array.from(points.xy, (v, i) => (i % 2 === 0 ? v : v + by[(i - 1) / 2]))
+        return { count: 1, lines: [{ part: 0, points: moved }], hides: false }
+    },
+})
+
+const twoFields = [
+    { key: 'a', label: 'A', type: 'field' },
+    { key: 'b', label: 'B', type: 'field' },
+] as const
+
+/** A field of two fields; only the wiring matters. */
+export const both = defineNode({
+    type: 'both',
+    name: 'Both',
+    category: 'pattern',
+    inputs: twoFields,
+    output: 'field',
+    params: {},
+    lineArt: (_p, _c, inputs) => inputs.a,
+})
+
+/** Heavy: its data is the key of each input. */
+export const keyed = defineNode({
+    type: 'keyed',
+    name: 'Keyed',
+    category: 'modify',
+    inputs: twoFields,
+    output: 'art',
+    params: {},
+    prepare: (_p, _c, _inputs, keyOf) => ({ a: keyOf('a'), b: keyOf('b') }),
+    lineArt: () => [],
+})
+
+const shapeNodes = [dots, hide, slow, ink]
+const typedNodes = [flatField, rowPoints, pointsLines, lift, both, keyed]
 export const testTypes: NodeLookup = (t) =>
-    [src, lazy, inset, join, boom, out, dots, hide, slow, ink].find((n) => n.type === t)
+    [src, lazy, inset, join, boom, out, ...shapeNodes, ...typedNodes].find((n) => n.type === t)
 
 /** A graph from `[id, type]` pairs and `[from, to, input]` wires, with default values. */
 export function graphOf(nodes: [string, string][], wires: [string, string, string][]): Graph {
