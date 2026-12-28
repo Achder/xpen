@@ -404,7 +404,7 @@ describe('the Grid nodes in odd graphs', () => {
         }
     })
 
-    it('Review Focus 4: Ramp Colours paints rows and columns in the end colours of its stroke ramp, see-through', async () => {
+    it('Review Focus 4: Ramp Colours paints rows and columns evenly inside its stroke ramp, see-through', async () => {
         const tool = chain('warped-grid', 'hidden-lines', 'fabric-pens', 'join-edges', 'ramp-colours')
         const p = defaultParams(tool.params)
         const ramp = colorRamp([p.strokeStart, p.strokeMid, p.strokeEnd] as string[], p.colorSpace as string)
@@ -416,9 +416,9 @@ describe('the Grid nodes in odd graphs', () => {
             expect(calls.map((c) => c.kind)).toEqual(['path', 'path'])
             // the widths stay those of the source (0.159 and 0.2, times 1 % of the frame width)
             expect(calls.map((c) => Object.entries(c.style))).toEqual(
-                [0, 1].map((t) => [
+                [1 / 3, 2 / 3].map((t, i) => [
                     ['stroke', ramp(t)],
-                    ['strokeWidth', t === 0 ? 0.159 : 0.2],
+                    ['strokeWidth', i === 0 ? 0.159 : 0.2],
                     ['strokeOpacity', p.strokeAlpha],
                 ])
             )

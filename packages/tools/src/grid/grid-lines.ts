@@ -143,9 +143,10 @@ export function gridPaints(p: GridLook, frame: Size, { rows, columns }: GridPlac
         strokeOpacity < 1 ? { stroke, strokeWidth, strokeOpacity } : { stroke, strokeWidth }
     return {
         strokeUnit: unit,
+        // evenly inside a ramp: its end colours can be the colour of the sheet (Swirly: black on black)
         shapes: [
             {
-                t: 0,
+                t: 1 / 3,
                 paint(target, _fill, stroke) {
                     target.path(
                         Array.from({ length: yShapes }, (_, y) =>
@@ -157,7 +158,7 @@ export function gridPaints(p: GridLook, frame: Size, { rows, columns }: GridPlac
                 },
             },
             {
-                t: 1,
+                t: 2 / 3,
                 paint(target, _fill, stroke) {
                     target.path(
                         Array.from({ length: xShapes }, (_, x) =>
