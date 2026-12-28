@@ -232,6 +232,17 @@ function octavesCost(octaves: number, gain: number, input: Field): Field['cost']
     }
 }
 
+/** The largest value of all octaves together, for an input from -1 to 1. */
+function amplitudeSum(octaves: number, gain: number) {
+    let sum = 0
+    let amp = 0.5
+    for (let o = 0; o < octaves; o++) {
+        sum += amp
+        amp *= gain
+    }
+    return sum
+}
+
 /** Adds finer copies of the input on top of each other (fbm). */
 export const octavesNode = defineNode({
     type: 'octaves',
@@ -245,6 +256,7 @@ export const octavesNode = defineNode({
         return {
             seed: input.seed,
             foldSize: input.foldSize,
+            peak: (input.peak ?? 1) * amplitudeSum(octaves, gain),
             cost: octavesCost(octaves, gain, input),
             sample(at, ctx, out) {
                 const n = at.x.length

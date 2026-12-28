@@ -402,11 +402,13 @@ describe('the peak of a pattern', () => {
     const high: Field = { ...constant(1), peak: 1.35 }
     const plain = noise(0.3, 0.9)
 
-    it.each<[string, Field, number | undefined]>([
+    it.each<[string, Field, number]>([
         ['Shift', shift(high, 0.1, 0.2), 1.35],
         ['Frequency', frequency(high, 2), 1.35],
         ['Warp', warp(high, 0.6), 1.35],
-        ['Octaves', octaves(high, 3, 2, 0.5), undefined],
+        ['Octaves', octaves(high, 3, 2, 0.5), 1.35 * 0.875],
+        ['Octaves with Gain 1', octaves(high, 4, 2, 1), 1.35 * 2],
+        ['Octaves of a pattern with no peak', octaves(plain, 4, 2, 1), 2],
         ['Remap 0 to 1', remap(high, 0, 1), 1.175],
         ['Remap 1 to 0', remap(high, 1, 0), 1.175],
         ['Remap -1 to 0', remap(high, -1, 0), 1.175],
@@ -419,8 +421,7 @@ describe('the peak of a pattern', () => {
         ['Combine min', combine(plain, high, 'min'), 1.35],
         ['Combine max', combine(high, plain, 'max'), 1.35],
     ])('%s', (_name, field, want) => {
-        if (want === undefined) expect(field.peak).toBeUndefined()
-        else expect(field.peak).toBeCloseTo(want, 12)
+        expect(field.peak).toBeCloseTo(want, 12)
     })
 
     it('a chain with no finite peak still gives its values', () => {
