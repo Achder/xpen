@@ -9,6 +9,7 @@ import { orbColoursNode, orbSlicesNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
 import { connectRowsNode } from '../nodes/connect-rows'
 import { fillBelowNode } from '../nodes/fill-below'
+import { bendNode, foldsNode, ripplesNode } from '../nodes/folds'
 import { hatchNode } from '../nodes/hatch'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
 import { hillsNode, warpNode } from '../nodes/hills'
@@ -75,12 +76,15 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         noiseNode,
         rowNoiseNode,
         hillsNode,
+        foldsNode,
         waveNode,
         gradientNode,
         octavesNode,
         frequencyNode,
         shiftNode,
         warpNode,
+        bendNode,
+        ripplesNode,
         combineNode,
         remapNode,
         gridPointsNode,

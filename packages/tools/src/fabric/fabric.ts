@@ -264,7 +264,7 @@ const RAD = Math.PI / 180
 const DRAFT_STEP_MM = 2
 
 /** A small seeded random generator (mulberry32), 0..1. */
-function random(seed: number): () => number {
+export function random(seed: number): () => number {
     let a = Math.round(seed * 1e6) >>> 0
     return () => {
         a = (a + 0x6d2b79f5) >>> 0
@@ -275,7 +275,7 @@ function random(seed: number): () => number {
     }
 }
 
-interface Fold {
+export interface Fold {
     /** Unit vector across the fold (the crests run perpendicular to it). */
     dx: number
     dy: number
@@ -288,21 +288,25 @@ interface Fold {
     gather: number
 }
 
+/** Radians per mm across fold `i`; `rand`: the random numbers of the seed, of which it takes the next one. */
+export const foldRate = (foldSize: number, size: number, i: number, rand: () => number) =>
+    TAU / Math.max(1, foldSize * size * Math.pow(0.62, i) * (0.85 + 0.3 * rand()))
+
 /** The big folds: the first runs along Fold Angle, the others are smaller and turned a little. */
-function makeFolds(p: P, size: number): Fold[] {
+export function makeFolds(p: Pick<P, 'folds' | 'foldScale' | 'flowAngle' | 'slide' | 'seed'>, size: number): Fold[] {
     const rand = random(p.seed)
     const count = Math.max(1, Math.min(6, Math.round(p.folds)))
     const folds: Fold[] = []
     let total = 0
     for (let i = 0; i < count; i++) {
         const angle = (p.flowAngle + 90 + (i === 0 ? 0 : (rand() - 0.5) * 70)) * RAD
-        const wavelength = Math.max(1, p.foldScale * size * Math.pow(0.62, i) * (0.85 + 0.3 * rand()))
+        const k = foldRate(p.foldScale, size, i, rand)
         const weight = 1 / (1 + 0.8 * i)
         total += weight
         folds.push({
             dx: Math.cos(angle),
             dy: Math.sin(angle),
-            k: TAU / wavelength,
+            k,
             phase: rand() * TAU,
             weight,
             gather: 0,
@@ -317,7 +321,7 @@ function makeFolds(p: P, size: number): Fold[] {
 }
 
 /** Fold profile -1..1: Sharpness > 1 narrows the crests and widens the troughs, like cloth hanging over a ridge. */
-const profile = (s: number, sharpness: number) => 2 * Math.pow(0.5 + 0.5 * Math.sin(s), sharpness) - 1
+export const profile = (s: number, sharpness: number) => 2 * Math.pow(0.5 + 0.5 * Math.sin(s), sharpness) - 1
 
 /** The sheet in 3D (frame mm, y down, z toward the viewer) at a point of the flat cloth. */
 function sheetPoint(p: P, folds: Fold[], size: number, x: number, y: number, out: Vec3): void {
