@@ -321,15 +321,15 @@ describe('Displace Points', () => {
         )
         const sizes: number[] = []
         const x: Field = { ...pattern, sample: (at, c, out) => (sizes.push(at.x.length), pattern.sample(at, c, out)) }
-        const points = pointsOf(100, 100)
+        const points = pointsOf(200, 200)
         const { displacement } = displace({ points, x })
         for (const variant of [0, 1] as const) {
-            const whole = new Float64Array(10_000)
+            const whole = new Float64Array(40_000)
             pattern.sample(points.home, { scale: 1, shift: 0, variant, tolerance: 1e-4 }, whole)
             expect(displacement.filter((_, i) => i % 2 === variant)).toEqual(Float32Array.from(whole))
         }
         // a chain of nodes keeps an array of this length for each node
-        expect(Math.max(...sizes)).toBeLessThanOrEqual(4096)
+        expect(Math.max(...sizes)).toBeLessThanOrEqual(16_384)
     })
 
     it('takes a value that is not finite as 0', () => {

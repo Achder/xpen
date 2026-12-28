@@ -95,7 +95,7 @@ type Kept = { key: string; displacement: Float32Array }[]
 const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
 /** The places of one `sample` call: each node of a chain keeps an array of this length, not one for all places. */
-const BLOCK = 4096
+const BLOCK = 16_384
 
 /** The values of the two fields at the homes of the points; a value that is not finite counts as 0. */
 function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number): Float32Array {

@@ -18,7 +18,8 @@ export interface Places {
 export interface Field {
     /**
      * Pattern calculations for one place at this tolerance, with `PASS_COST` for each time that a node reads its
-     * input; it never rises with the tolerance. Infinity: more than `MAX_COST`.
+     * input; it never rises with the tolerance. Infinity: more than `MAX_COST`. A finite cost can be a little above it:
+     * a node that only adds a pass does not check it.
      */
     cost(tolerance: number): number
     /** Writes one value for each place into `out`. */
