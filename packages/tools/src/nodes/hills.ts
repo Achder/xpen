@@ -5,12 +5,29 @@ import { defineNode } from '../graph/types'
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 const smooth = (x: number) => x * x * (3 - 2 * x)
 
-/** Where a pattern is read, in short sides: the shift is a part of the sheet, as in the other patterns. */
+/**
+ * Where a pattern is read, in short sides: the shift is a part of the sheet, as in the other patterns. New arrays, so a
+ * node can write in them. Plain loops: `map` with a function took about a third of the time of a Warp.
+ */
 function placesIn(at: Places, { scale, shiftX, shiftY }: FieldContext) {
-    const { x, y } = shortSides(at)
+    const { x: fromX, y: fromY } = shortSides(at)
     const moveX = shiftX * at.sizeX
     const moveY = shiftY * at.sizeY
-    return { x: x.map((v) => v * scale + moveX), y: y.map((v) => v * scale + moveY) }
+    const n = fromX.length
+    const x = new Float64Array(n)
+    const y = new Float64Array(n)
+    for (let i = 0; i < n; i++) {
+        x[i] = fromX[i] * scale + moveX
+        y[i] = fromY[i] * scale + moveY
+    }
+    return { x, y }
+}
+
+/** The places as parts of the sheet. */
+function partsOf(short: Float64Array, size: number): Float64Array {
+    const parts = new Float64Array(short.length)
+    for (let i = 0; i < parts.length; i++) parts[i] = short[i] / size
+    return parts
 }
 
 /** Layers of noise as hills, 0 to 1, as the Displace tool has them; round on each sheet. */
@@ -88,10 +105,17 @@ export const warpNode = defineNode({
                     shortX[i] = x + warp * layer(x * 0.5 + 5.2, y * 0.5 + 1.3, 60)
                     shortY[i] = y + warp * layer(x * 0.5 + 9.7, y * 0.5 + 2.8, 61)
                 }
+                let partX: Float64Array | undefined
+                let partY: Float64Array | undefined
                 input.sample(
                     {
-                        x: shortX.map((v) => v / sizeX),
-                        y: shortY.map((v) => v / sizeY),
+                        // made at the first read: another Warp and Hills read the short sides only
+                        get x() {
+                            return (partX ??= partsOf(shortX, sizeX))
+                        },
+                        get y() {
+                            return (partY ??= partsOf(shortY, sizeY))
+                        },
                         z,
                         rows,
                         sizeX,
