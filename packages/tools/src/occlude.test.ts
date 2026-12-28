@@ -160,36 +160,41 @@ describe('lines far outside the frame', () => {
         return seed / 2147483647
     }
 
-    it.each([200, 3_000, 40_000])('gives the pieces of a walk over every step: points up to %d mm away', (far) => {
-        const random = randomOf(far)
-        const near = () => random() * 140 - 20
-        const away = () => (random() - 0.5) * 2 * far
-        let cut = 0
-        for (let round = 0; round < 40; round++) {
-            const shapes = Array.from({ length: 4 }, (_, s): OccludeShape => {
-                // each line has points in and far outside the mask: its segments start or end outside, cross it or miss
-                // it; some run straight along an axis
-                const lines = [0, 1].map(() => {
-                    const line: number[] = []
-                    for (let i = 0; i < 4; i++)
-                        line.push(random() < 0.4 ? near() : away(), random() < 0.4 ? near() : away())
-                    if (random() < 0.3) line[3] = line[1]
-                    if (random() < 0.3) line[4] = line[2]
-                    return line
+    it.each([200, 3_000, 40_000])(
+        'gives the pieces of a walk over every step: points up to %d mm away',
+        (far) => {
+            const random = randomOf(far)
+            const near = () => random() * 140 - 20
+            const away = () => (random() - 0.5) * 2 * far
+            let cut = 0
+            for (let round = 0; round < 40; round++) {
+                const shapes = Array.from({ length: 4 }, (_, s): OccludeShape => {
+                    // each line has points in and far outside the mask: its segments start or end outside, cross it or miss
+                    // it; some run straight along an axis
+                    const lines = [0, 1].map(() => {
+                        const line: number[] = []
+                        for (let i = 0; i < 4; i++)
+                            line.push(random() < 0.4 ? near() : away(), random() < 0.4 ? near() : away())
+                        if (random() < 0.3) line[3] = line[1]
+                        if (random() < 0.3) line[4] = line[2]
+                        return line
+                    })
+                    const [x, y, size] = [near(), near(), 10 + random() * 40]
+                    return { lines, fill: [square(x, y, size, random() < 0.5)], pens: [s, s + 10] }
                 })
-                const [x, y, size] = [near(), near(), 10 + random() * 40]
-                return { lines, fill: [square(x, y, size, random() < 0.5)], pens: [s, s + 10] }
-            })
-            const minPiece = round % 2 === 0 ? 0 : 0.5
-            const want = everyStep(shapes, 0.4, minPiece)
-            const got = occludeGeometry(shapes, frame, 0.4, 0.5, minPiece)
-            expect(got.map((l) => l.pen)).toEqual(want.pens)
-            expect(got.map((l) => l.points)).toEqual(want.out)
-            if (want.out.length > 8) cut++
-        }
-        // the shapes do hide parts of the lines
-        expect(cut).toBeGreaterThan(20)
-    })
+                const minPiece = round % 2 === 0 ? 0 : 0.5
+                const want = everyStep(shapes, 0.4, minPiece)
+                const got = occludeGeometry(shapes, frame, 0.4, 0.5, minPiece)
+                expect(got.map((l) => l.pen)).toEqual(want.pens)
+                expect(got.map((l) => l.points)).toEqual(want.out)
+                if (want.out.length > 8) cut++
+            }
+            // the shapes do hide parts of the lines
+            expect(cut).toBeGreaterThan(20)
+            // the walk over every step takes about 4 s for the farthest points
+        },
+        30_000
+    )
 
     it.each([1e6, 1e12, 1e20, 3.4e38, 1e300, Infinity])(
         'ends for a line that is %d mm long, and hides its middle',
