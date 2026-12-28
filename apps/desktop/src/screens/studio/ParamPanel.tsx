@@ -253,13 +253,17 @@ export function ParamPanel({
     const options = (data === undefined ? undefined : tool.dynamicOptions?.(data)) ?? {}
     const keyAt = (target: EventTarget) => (target as Element).closest?.('[data-key]')?.getAttribute('data-key') ?? null
 
+    /** The params of a section that its reset changes: no file or image, and no wired one, whose own value is not shown. */
+    const changedKeys = (name: string) =>
+        Object.keys(schema).filter((key) => {
+            const spec = schema[key]
+            if ((spec.section ?? UNSECTIONED) !== name || spec.kind === 'file' || spec.kind === 'image') return false
+            return !isWired(key) && !same(values[key], defaults[key])
+        })
+
     function resetSection(name: string) {
         onEditStart?.()
-        for (const key of Object.keys(schema)) {
-            const spec = schema[key]
-            if ((spec.section ?? UNSECTIONED) !== name || spec.kind === 'file' || spec.kind === 'image') continue
-            if (!same(values[key], defaults[key])) onChange(key, defaults[key])
-        }
+        for (const key of changedKeys(name)) onChange(key, defaults[key])
         onEditEnd?.()
     }
 
@@ -278,13 +282,7 @@ export function ParamPanel({
                         key={name}
                         title={name}
                         open={!collapsed.has(name)}
-                        changed={Object.keys(schema).some(
-                            (k) =>
-                                (schema[k].section ?? UNSECTIONED) === name &&
-                                schema[k].kind !== 'file' &&
-                                schema[k].kind !== 'image' &&
-                                !same(values[k], defaults[k])
-                        )}
+                        changed={changedKeys(name).length > 0}
                         colors={colors}
                         onToggle={() =>
                             setCollapsed((s) => {

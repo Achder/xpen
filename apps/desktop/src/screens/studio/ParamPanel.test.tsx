@@ -670,3 +670,34 @@ test('typing a value outside the slider ends keeps the value', async () => {
     expect(slider).toHaveValue('250')
     expect(onChange).toHaveBeenCalledTimes(1)
 })
+
+test('a wired slider end counts with the number of its wire', () => {
+    const two = addNode(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }), 'number', { x: 0, y: 0 })
+    const tool = toolOf(connect(two, { from: 'n2', to: 'n1', input: 'max' }))
+    const value = tool.flatKey('n1', 'value')
+    renderPanel(
+        { ...tool, params: { [value]: tool.params[value] } },
+        { ...defaultParams(tool.params), [tool.flatKey('n2', 'value')]: 40 },
+        'lineArt'
+    )
+    expect(screen.getByRole('slider', { name: 'Value' })).toHaveAttribute('max', '40')
+})
+
+test('the reset of a section leaves a wired param alone, and it does not count as changed', async () => {
+    const onChange = vi.fn()
+    const panel = (values: Values) => (
+        <ParamPanel
+            tool={pinTool}
+            values={{ ...defaultParams(pinTool.params), ...values }}
+            mode="lineArt"
+            data={undefined}
+            onChange={onChange}
+            sockets={{ source: (key) => (key === 'b' ? 'Speed' : undefined), shown: () => false, toggle: vi.fn() }}
+        />
+    )
+    const { rerender } = render(panel({ b: 9 }))
+    expect(screen.queryByRole('button', { name: 'Reset Parameters' })).toBeNull()
+    rerender(panel({ a: 5, b: 9 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reset Parameters' }))
+    expect(onChange.mock.calls).toEqual([['a', 1]])
+})
