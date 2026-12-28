@@ -12,6 +12,13 @@ export const MIN_PIECE_MM = 0.5
  */
 export const DRAFT_RES = 0.5
 
+/** Segments of more steps than this are clipped to the mask first; the segments of usual art have fewer. */
+const MANY_STEPS = 1000
+/** The most steps for one segment. Longer segments get longer steps: a 64-bit number can count no further in halves. */
+const MAX_STEPS = 2 ** 52
+/** A segment longer than this (mm) has no steps that a 64-bit number can place. */
+const MAX_LENGTH = 1e200
+
 /** A shape for `occlude`: the lines it draws and the closed contours it covers (nonzero rule); `fill` defaults to `lines`. */
 export interface OccludeShape {
     lines: readonly number[][]
@@ -28,8 +35,8 @@ export interface OccludeShape {
  *
  * Works on a mask of `res`-mm pixels in `frame` (frame-local mm): shapes are walked front to back, each contour is
  * sampled in half-pixel steps against the mask of the shapes in front of it, then the shape is filled into the mask.
- * The mask reaches half the longer frame side past each side; lines further out are never hidden (they are clipped later anyway). A draft uses `draftRes`-mm pixels when
- * they are coarser.
+ * The mask reaches half the longer frame side past each side; lines further out are never hidden (they are clipped
+ * later anyway). A draft uses `draftRes`-mm pixels when they are coarser.
  */
 export function occlude(shapes: readonly OccludeShape[], frame: Size, res = 0.1, draftRes = DRAFT_RES): number[][] {
     return occludePieces(shapes, frame, res, draftRes, MIN_PIECE_MM).out
@@ -100,6 +107,18 @@ function occludePieces(
     // Where a line runs along the edge of a front shape, the mask pixels flicker between covered and visible. That
     // gives many tiny pieces, and each one plots as a dot. So short hidden gaps are bridged and short pieces dropped.
     const maxGap = 2 * res
+
+    /**
+     * The part of the segment a + d·t, 0 <= t <= 1, on one axis that can be in the mask, as [from, to] in t. Wider than
+     * the mask by a few pixels and by far more than the rounding of a point, so no covered step is outside it.
+     */
+    const inMask = (a: number, d: number, first: number, count: number): [number, number] => {
+        const margin = 4 * res + (Math.abs(a) + Math.abs(d)) * 4e-15
+        const lo = first * res - margin - a
+        const hi = (first + count) * res + margin - a
+        if (d === 0) return lo <= 0 && hi >= 0 ? [0, 1] : [1, 0]
+        return d > 0 ? [lo / d, hi / d] : [hi / d, lo / d]
+    }
     const out: number[][] = []
     const pens: number[] = []
     let pen = 1
@@ -125,11 +144,32 @@ function occludePieces(
                 const dy = p[i + 3] - ay
                 // once: Math.hypot is a slow call in JavaScriptCore
                 const length = Math.hypot(dx, dy)
-                const n = Math.max(1, Math.ceil(length / (res / 2)))
+                if (length > MAX_LENGTH) {
+                    // it can not be drawn: the line goes on after it as a new piece
+                    flush(cur ?? last)
+                    cur = last = null
+                    continue
+                }
+                const n = Math.min(MAX_STEPS, Math.max(1, Math.ceil(length / (res / 2))))
                 const step = length / n
+                // The steps before `ka` and from `kb` on are outside the mask, so never covered: each of the two runs is
+                // taken in one go. Without this a segment far longer than the frame takes steps without a limit.
+                let ka = 0
+                let kb = n
+                const clipped = n > MANY_STEPS
+                if (clipped) {
+                    const [xa, xb] = inMask(ax, dx, i0, W)
+                    const [ya, yb] = inMask(ay, dy, j0, H)
+                    ka = Math.max(0, Math.floor(Math.max(xa, ya) * n) - 4)
+                    kb = Math.min(n, Math.ceil(Math.min(xb, yb) * n) + 4)
+                    if (!(ka < kb)) ka = kb = n
+                }
                 for (let k = 0; k < n; k++) {
                     const tm = (k + 0.5) / n
-                    if (covered(ax + dx * tm, ay + dy * tm)) {
+                    // where the run of steps from k ends
+                    let end = k + 1
+                    if (clipped && (k < ka || k >= kb)) end = k < ka ? ka : n
+                    else if (covered(ax + dx * tm, ay + dy * tm)) {
                         if (cur) {
                             last = cur
                             cur = null
@@ -140,8 +180,8 @@ function occludePieces(
                     }
                     const x0 = ax + (dx * k) / n
                     const y0 = ay + (dy * k) / n
-                    const x1 = ax + (dx * (k + 1)) / n
-                    const y1 = ay + (dy * (k + 1)) / n
+                    const x1 = ax + (dx * end) / n
+                    const y1 = ay + (dy * end) / n
                     if (!cur) {
                         if (last && hidden <= maxGap) {
                             last.push(x0, y0, x1, y1)
@@ -156,6 +196,7 @@ function occludePieces(
                         cur[cur.length - 2] = x1
                         cur[cur.length - 1] = y1
                     } else cur.push(x1, y1)
+                    k = end - 1
                 }
             }
             flush(cur ?? last)
@@ -342,6 +383,9 @@ export function unpackLines({ points, ends }: PackedLines, pen = 1): Geometry {
     return out
 }
 
+/** The last grid cell of `joinLines` that has a next one: a 64-bit number counts in ones up to 2^53. */
+const MAX_CELL = 2 ** 52
+
 /**
  * Joins lines whose end lies within `tol` of another line's start into one polyline (the joining point is kept
  * once), so pieces cut apart by `occlude` plot without a pen lift.
@@ -365,6 +409,8 @@ export function joinLines(lines: readonly number[][], tol: number): number[][] {
         const ey = lines[i][lines[i].length - 1]
         const cx = Math.round(ex / tol)
         const cy = Math.round(ey / tol)
+        // further out the next cell has the same number, and the loops below would never end
+        if (Math.abs(cx) > MAX_CELL || Math.abs(cy) > MAX_CELL) continue
         search: for (let gx = cx - 1; gx <= cx + 1; gx++) {
             for (let gy = cy - 1; gy <= cy + 1; gy++) {
                 for (const j of starts.get(cell(gx, gy)) ?? []) {

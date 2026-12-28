@@ -53,7 +53,10 @@ export interface Points {
      * all points: a chain of nodes then moves the points in one small buffer.
      */
     readRow(y: number, out: Float64Array): void
-    /** Where a field is read for each point. */
+    /**
+     * Where a field is read for each point. Every source must give the same homes for the same rows and columns:
+     * Displace Points keeps its results by the size of the grid and does not compare the homes.
+     */
     home: Places
 }
 /** The points of an input with no wire. */

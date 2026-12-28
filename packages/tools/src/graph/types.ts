@@ -124,9 +124,9 @@ export interface NodeType<
     fixedInCopies?: boolean
     /**
      * The heavy step (see `Tool.prepare`). `inputs`: the line art of the inputs, for the frame of this node; the nodes
-     * upstream get the frame and the point scale only (no placement) and the data prepared before. Every param of a node upstream that is
-     * not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream of a heavy node must
-     * not depend on `penMode`.
+     * upstream get the frame and the point scale only (no placement) and the data prepared before. Every param of a
+     * node upstream that is not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream
+     * of a heavy node must not depend on `penMode`.
      * `keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
      * have the same types, wiring and values; `''` with no wire. It does not name the frame.
      */

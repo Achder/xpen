@@ -209,7 +209,8 @@ describe('the atoms of the grid', () => {
     })
 
     it('an offset change calculates no noise', () => {
-        const p = atomValues(gridValues({ xShapes: 5, yShapes: 6 }))
+        // a seed no other test uses, so nothing is kept yet
+        const p = atomValues(gridValues({ xShapes: 5, yShapes: 6, seed: 0.1234 }))
         const run = (over: Values) => {
             noise.calls = 0
             const draft = draftPrepare(() => atoms.prepare!({ ...p, ...over }, { frame: SMALL }))
@@ -254,12 +255,66 @@ describe('a drag of an amount', () => {
         expect(near.displacement).toEqual(first.displacement)
         const far = draft(1)
         expect(far.calls).toBeGreaterThan(first.calls)
-        // another seed empties the draft cache
-        draftPrepare(() => atoms.prepare!({ ...base, seed: 0.9 }, { frame: BIG }))
+        // other seeds empty the draft cache
+        for (const seed of [0.91, 0.92, 0.93, 0.94]) {
+            draftPrepare(() => atoms.prepare!({ ...base, seed }, { frame: BIG }))
+        }
         const fresh = draft(1)
         expect(fresh.calls).toBe(far.calls)
         expect(far.displacement).toEqual(fresh.displacement)
     })
+})
+
+it('two Displace Points nodes in one graph keep their results', () => {
+    const g = atomGraph()
+    const tool = compileGraph({
+        nodes: [...g.nodes, { id: 'second', type: 'displace-points' }, { id: 'other', type: 'noise' }],
+        wires: [
+            ...g.wires.filter((w) => w.from !== 'displace'),
+            { from: 'displace', to: 'second', input: 'points' },
+            { from: 'other', to: 'second', input: 'x' },
+            { from: 'second', to: 'scale', input: 'points' },
+        ],
+    })
+    const p = { ...defaultParams(tool.params), columns: 5, rows: 6, seed: 0.17 }
+    const run = (xOffset: number) => {
+        noise.calls = 0
+        draftPrepare(() => tool.prepare!({ ...p, xOffset }, { frame: SMALL }))
+        tool.prepare!({ ...p, xOffset }, { frame: SMALL })
+        return noise.calls
+    }
+    expect(run(0)).toBeGreaterThan(0)
+    expect(run(0.1)).toBe(0)
+})
+
+// Each node doubles the length of the lines: 10 are 100 m, from 60 on the steps of a 64-bit number are longer than a
+// pixel, 189 (all that fit in a graph) are past the 32-bit numbers of the lines. The timeout is the check that it ends.
+it.each([10, 20, 60, 130, 189])('%d Scale Points in a row at 2 end', { timeout: 60_000 }, (count) => {
+    const g = atomGraph()
+    const row = ['scale', ...Array.from({ length: count - 1 }, (_, i) => `s${i}`)]
+    const apart = ['place', 'border', 'scale']
+    const tool = compileGraph({
+        nodes: [...g.nodes.filter((n) => !apart.includes(n.id)), ...row.map((id) => ({ id, type: 'scale-points' }))],
+        wires: [
+            ...g.wires.filter((w) => !apart.includes(w.from) && !apart.includes(w.to)),
+            ...row.map((to, i) => ({ from: i === 0 ? 'displace' : row[i - 1], to, input: 'points' })),
+            { from: row[count - 1], to: 'lines', input: 'points' },
+            { from: 'colours', to: 'plot', input: 'art' },
+        ],
+    })
+    const values = defaultParams(tool.params)
+    for (const [flat, { key }] of Object.entries(tool.owners)) if (key === 'scale') values[flat] = 2
+    for (const fill of [true, false]) {
+        const p = { ...values, yStrokeWidth: 0.2, fill }
+        for (const data of [
+            draftPrepare(() => tool.prepare!(p, { frame: BIG })).value,
+            tool.prepare!(p, { frame: BIG }),
+        ]) {
+            const art = tool.lineArt(p, { frame: BIG }, data)
+            expect(art.every((l) => l.points.every(Number.isFinite))).toBe(true)
+            recordColor(tool, p, { frame: SMALL }, data)
+        }
+    }
 })
 
 describe('Displace Points', () => {

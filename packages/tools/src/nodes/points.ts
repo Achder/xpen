@@ -87,9 +87,12 @@ const FULL_TOLERANCE = 1e-4
 /** A draft leaves out the parts of a field that together move a point by less than this (mm). */
 const DRAFT_MM = 0.5
 
-// The last result of a draft and of a full prepare: every param upstream is a prepare dep, and an offset does not change
-// the field. A drag runs a draft and then a full prepare for each step, so each keeps its own.
-const last: Record<'draft' | 'full', { key: string; displacement: Float32Array } | null> = { draft: null, full: null }
+// The last results of drafts and of full prepares, the latest used at the end: every param upstream is a prepare dep, and
+// an offset does not change the field. A drag runs a draft and then a full prepare for each step, so each keeps its own.
+// More than one, so that a few of these nodes in one graph do not drop each other's result.
+const KEPT = 4
+type Kept = { key: string; displacement: Float32Array }[]
+const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
 /** The values of the two fields at the homes of the points; a value that is not finite counts as 0. */
 function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number): Float32Array {
@@ -143,14 +146,14 @@ export const displacePointsNode = defineNode({
         const yCost = y.cost(tolerance)
         checkWork(xCost + yCost, rows * columns)
         // The costs stand for the tolerance: with the same nodes upstream, an equal cost means that the same octaves
-        // count, so a small step of an amount or the scale calculates nothing. The homes are not in the key: every
-        // source of points gives the same homes for the same rows and columns.
+        // count, so a small step of an amount or the scale calculates nothing. The homes:
+        // see `Points.home`.
         const key = [keyOf('x'), yKey, rows, columns, xCost, yCost].join('\n')
-        let result = last[slot]
-        if (result?.key !== key) {
-            result = { key, displacement: sampleBoth(points, x, y, yKey === '' ? 1 : 0, tolerance) }
-            last[slot] = result
+        const result = kept[slot].find((r) => r.key === key) ?? {
+            key,
+            displacement: sampleBoth(points, x, y, yKey === '' ? 1 : 0, tolerance),
         }
+        kept[slot] = [...kept[slot].filter((r) => r !== result), result].slice(-KEPT)
         // a copy: the result's buffers are transferred out of the worker
         return { displacement: result.displacement.slice() }
     },
@@ -205,6 +208,10 @@ export const scalePointsNode = defineNode({
     },
 })
 
+const MAX_FLOAT32 = 3.4e38
+/** Many Scale Points in a row can move a point past the 32-bit numbers: it stays at their end, and is not infinite. */
+const inFloat32 = (v: number) => (v > MAX_FLOAT32 ? MAX_FLOAT32 : v < -MAX_FLOAT32 ? -MAX_FLOAT32 : v)
+
 /** The points in 32 bits: row by row and, when they are asked for, column by column. */
 function gridOf(points: Points, withColumns: boolean): GridPlaces {
     const width = points.columns * 2
@@ -216,8 +223,8 @@ function gridOf(points: Points, withColumns: boolean): GridPlaces {
         points.readRow(y, row)
         const start = y * width
         for (let k = 0, c = y * 2; k < width; k += 2, c += height) {
-            const px = row[k]
-            const py = row[k + 1]
+            const px = inFloat32(row[k])
+            const py = inFloat32(row[k + 1])
             rows[start + k] = px
             rows[start + k + 1] = py
             if (withColumns) {
