@@ -234,19 +234,21 @@ const GEOMETRY = ['foldDepth', 'rows', 'detail', 'lines', 'tilt'] as const satis
 const RAD = Math.PI / 180
 /** A draft keeps fewer grid columns, at most this far apart (mm), unless Detail already puts them further apart. */
 const DRAFT_STEP_MM = 2
-/** The grid makes room for the values of a pattern up to this: Folds with Ripples has at most 1.35. */
+/**
+ * The largest value of a pattern: the grid makes no room for more, so a larger one is cut. Folds with Ripples has at most
+ * 1.35.
+ */
 const MAX_PEAK = 2
 /**
  * The same for its sideways move, as a part of the mean side of the sheet: Folds has at most 0.14 when that side is about
  * 1 mm or more.
  */
 const MAX_SIDE = 0.25
-/** The farthest that a pattern moves a point, as a value and in mm: a very large one stays finite. */
-const MAX_MOVE = 1e6
 
 /** `v` from 0 to `max`; a damaged value (NaN) counts as `max`. */
 const upTo = (v: number, max: number) => (Number.isNaN(v) ? max : Math.max(0, Math.min(max, v)))
-const limited = (v: number) => (Number.isFinite(v) ? Math.max(-MAX_MOVE, Math.min(MAX_MOVE, v)) : 0)
+/** `v` from `-max` to `max`; a value that is not finite counts as 0. */
+const limited = (v: number, max: number) => (Number.isFinite(v) ? Math.max(-max, Math.min(max, v)) : 0)
 
 /** Where the points of the flat cloth are, in mm. */
 interface Flat {
@@ -299,6 +301,7 @@ function clothGrid(
     const values = new Float64Array(n)
     const side: Side = { x: new Float64Array(n), y: new Float64Array(n) }
     const given = pattern.sideMax ? side : undefined
+    const maxSide = ((frame.w + frame.h) / 2) * MAX_SIDE
     for (let j = 0; j <= rows; j++) {
         const flatY = top + j * spacing
         mmY.fill(flatY)
@@ -308,9 +311,9 @@ function clothGrid(
         side.y.fill(0)
         pattern.sample(at, ctx, values, given)
         for (let i = 0; i < n; i++) {
-            const x = xs[i] + limited(side.x[i])
-            const y = flatY + limited(side.y[i])
-            const z = limited(values[i]) * depth
+            const x = xs[i] + limited(side.x[i], maxSide)
+            const y = flatY + limited(side.y[i], maxSide)
+            const z = limited(values[i], MAX_PEAK) * depth
             const k = j * n + i
             pts[2 * k] = x
             pts[2 * k + 1] = y - z * st

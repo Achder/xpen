@@ -12,7 +12,7 @@ import { expectRefusedTogether, noRun } from '../graph/test-nodes'
 import type { AnyNodeType, ShapeLines } from '../graph/types'
 import { bendNode, foldsNode, ripplesNode } from '../nodes/folds'
 import { hillsNode } from '../nodes/hills'
-import { combineNode, frequencyNode, remapNode, shiftNode, waveNode } from '../nodes/patterns'
+import { combineNode, frequencyNode, octavesNode, remapNode, shiftNode, waveNode } from '../nodes/patterns'
 import type { PackedParts } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
 import { fabricTool, toolFor } from '../registry'
@@ -374,22 +374,49 @@ describe('the pattern of a Cloth', () => {
         return inside
     }
 
+    const add = (a: Field, b: Field) => combineNode.lineArt({ operation: 'add' }, at, { a, b }, undefined)
+    /** A damaged field: it moves every point as far as it can. */
+    const farSide: Field = {
+        ...hills,
+        sideMax: () => 1e300,
+        sample(places, ctx, out, side) {
+            hills.sample(places, ctx, out)
+            side?.x.fill(1e300)
+            side?.y.fill(1e300)
+        },
+    }
+
     it.each([
         ['Hills', hills],
-        ['Combine(Folds, Wave)', combineNode.lineArt({ operation: 'add' }, at, { a: folds, b: wave }, undefined)],
+        ['Combine(Folds, Wave)', add(folds, wave)],
+        // values above 2
+        ['Combine(Folds, Folds, Folds)', add(add(folds, folds), folds)],
+        ['Octaves', octavesNode.lineArt({ octaves: 8, gain: 1, lacunarity: 1 }, at, { field: folds }, undefined)],
+        ['a side value of 1e300', farSide],
     ])('Review Focus 1: another pattern shapes the cloth: %s', (_name, pattern) => {
-        for (const tilt of [80, -80]) {
+        const f = { w: 180, h: 267 }
+        for (const tilt of [60, -60, 80, -80]) {
             const p = defaults({ tilt, lines: 'both', rows: 60, detail: 60 })
-            const data = clothOf(p, pattern)
+            const data = clothOf(p, pattern, f)
             expect(allFinite(data)).toBe(true)
+            // the four edges of the sheet are outside the frame: a hole there can be behind other folds
+            const { pts, rows, cols } = data
+            const ends = (count: number, at: (k: number) => number) =>
+                Array.from({ length: count + 1 }, (_, k) => pts[at(k)])
+            const rowY = (j: number) => ends(cols, (i) => 2 * (j * (cols + 1) + i) + 1)
+            const columnX = (i: number) => ends(rows, (j) => 2 * (j * (cols + 1) + i))
+            expect(Math.max(...rowY(0), ...columnX(0))).toBeLessThanOrEqual(0)
+            expect(Math.min(...rowY(rows))).toBeGreaterThanOrEqual(f.h)
+            expect(Math.min(...columnX(cols))).toBeGreaterThanOrEqual(f.w)
             const { lines } = clothNode.lineArt(nodeParams(p), at, { pattern }, data as never)
             expect(new Set(lines.map((l) => l.part))).toEqual(new Set([0, 1]))
             const fills = fillsOf(p, pattern, data)
-            expect(new Set(fills.map((f) => f.shade)).size).toBeGreaterThan(1)
+            expect(new Set(fills.map(({ shade }) => shade)).size).toBeGreaterThan(1)
+            // up to 0.5 mm from the edges of the frame
             let open = 0
             for (let k = 0; k < 400; k++) {
-                const x = (((k % 20) + 0.5) / 20) * frame.w
-                const y = ((Math.floor(k / 20) + 0.5) / 20) * frame.h
+                const x = 0.5 + ((k % 20) / 19) * (f.w - 1)
+                const y = 0.5 + (Math.floor(k / 20) / 19) * (f.h - 1)
                 if (!fills.some(({ ring }) => covers(ring, x, y))) open++
             }
             expect(open).toBe(0)
@@ -506,6 +533,7 @@ describe('the pattern of a Cloth', () => {
         })
         for (const f of [
             { w: 180, h: 267 },
+            { w: 267, h: 180 },
             { w: 97.3, h: 401.7 },
         ]) {
             const budget = workBudget()
