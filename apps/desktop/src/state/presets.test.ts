@@ -222,9 +222,9 @@ test('a stored preset of the old Ribbon core applies to the working graph with i
     expect(useStudio.getState().applyPreset('river', stored.graph)).toEqual({ applied: true })
     const g = useStudio.getState().graphs.river
     expect(g.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
+        ['core', 'core-drift', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
     )
-    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('ribbon-bands')
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('ribbon-lines')
     expect(valuesOf(g)).toMatchObject(core)
     expect(g.exposed).toContain('core-pens.pens')
     expect(g.exposed).toContain('core-colours.lineColor')

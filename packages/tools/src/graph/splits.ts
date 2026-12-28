@@ -4,6 +4,7 @@ import { fabricSheet } from '../fabric/fabric'
 import { gridSheet } from '../grid/grid'
 import { orbSheet } from '../orb/orb'
 import { sanitizeParams } from '../params'
+import { ribbonSheet } from '../ribbon/ribbon'
 import { wavesSheet } from '../waves/waves'
 import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_SOCKETS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
@@ -123,6 +124,7 @@ export const gridChain: readonly SplitStep[] = [
 /**
  * Ribbon: ribbon bands (with their hidden lines removed and joined) → `pens` (spread-pens) → `colours`
  * (ribbon-colours), which draws the background itself: one plain colour.
+ * `ribbon-bands` is an old type: `subGraphs` replaces it in turn.
  */
 export const ribbonChain: readonly SplitStep[] = [
     { suffix: '', type: 'ribbon-bands', input: '' },
@@ -383,6 +385,38 @@ export const subGraphs = new Map<string, SubGraph>([
                 twist: { suffix: '', key: 'twist' },
                 lobeDepth: { suffix: '', key: 'lobeDepth' },
                 lobes: { suffix: '', key: 'lobes' },
+            },
+        },
+    ],
+    [
+        'ribbon-bands',
+        {
+            name: 'Ribbon Bands',
+            sheet: ribbonSheet,
+            nodes: [
+                { suffix: '', type: 'ribbon-lines', x: 200, y: 0 },
+                { suffix: 'drift', type: 'drift', x: 0, y: 0 },
+            ],
+            wires: [{ from: 'drift', to: '', input: 'swirl' }],
+            // in the order of the old node
+            keys: {
+                width: { suffix: '', key: 'width' },
+                ribbons: { suffix: '', key: 'ribbons' },
+                seed: { suffix: 'drift', key: 'seed' },
+                size: { suffix: '', key: 'size' },
+                curl: { suffix: '', key: 'curl' },
+                lean: { suffix: '', key: 'lean' },
+                variation: { suffix: '', key: 'variation' },
+                sides: { suffix: '', key: 'sides' },
+                generations: { suffix: '', key: 'generations' },
+                step: { suffix: '', key: 'step' },
+                front: { suffix: '', key: 'front' },
+                grow: { suffix: '', key: 'grow' },
+                shift: { suffix: '', key: 'shift' },
+                shiftAngle: { suffix: '', key: 'shiftAngle' },
+                shiftEase: { suffix: '', key: 'shiftEase' },
+                wobble: { suffix: '', key: 'wobble' },
+                wobbleBends: { suffix: '', key: 'wobbleBends' },
             },
         },
     ],

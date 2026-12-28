@@ -1362,7 +1362,7 @@ test('a stored Grid graph of one core node loads as the nodes and the group of t
     expect([...new Set(lines.map((l) => l.pen))].sort()).toEqual([2, 3])
 })
 
-test('a stored Ribbon graph of one core node loads as the 6 nodes of the template, with its values', async () => {
+test('a stored Ribbon graph of one core node loads as the 7 nodes of the template, with its values', async () => {
     const core = {
         ...OLD_RIBBON_CORE,
         generations: 12,
@@ -1376,10 +1376,12 @@ test('a stored Ribbon graph of one core node loads as the 6 nodes of the templat
     await useStudio.persist.rehydrate()
     const g = graph('river')
     expect(g.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
+        ['core', 'core-drift', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
     )
+    expect(g.groups!.map((x) => x.name)).toEqual(['Ribbon Bands'])
     expect(typesOf('river')).toMatchObject({
-        core: 'ribbon-bands',
+        core: 'ribbon-lines',
+        'core-drift': 'drift',
         'core-pens': 'spread-pens',
         'core-colours': 'ribbon-colours',
     })

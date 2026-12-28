@@ -750,6 +750,60 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 5], penMode: 'multi' })
     })
 
+    it('a stored ribbon-bands graph loads as the graph of the template', () => {
+        const template = getTemplate('river')!.graph
+        const changed = { width: 8, front: 'upper', generations: 33, seed: 0.21, wobble: 40 }
+        const { seed, ...lines } = changed
+        const values: Record<string, Record<string, unknown>> = { core: lines, 'core-drift': { seed } }
+        const unpinned = ['core.size', 'core-drift.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const numbers = [
+            { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 9 } },
+            { id: 'n2', type: 'number', x: 0, y: 300, params: { value: 0.25 } },
+        ]
+        const numberWires = [wire('n1', 'core', 'variation'), wire('n2', 'core', 'seed')]
+        const bands = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => n.id !== 'core-drift')
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...defaultParams(ribbonSheet), ...changed }
+                        return { id: 'core', type: 'ribbon-bands', x: 0, y: 0, params }
+                    }),
+                ...numbers,
+            ],
+            wires: [...template.wires.filter((w) => w.from !== 'core-drift'), ...numberWires],
+            exposed: pins,
+        }
+        const one = oldGraph('river', { ...defaultParams(ribbonSheet), ...changed })
+        const old = {
+            ...one,
+            nodes: [...one.nodes, ...numbers],
+            wires: [...one.wires, ...numberWires],
+            exposed: one.exposed.filter((ref) => ref !== 'core.size' && ref !== 'core.seed'),
+        }
+        const sockets: Record<string, string[]> = { core: ['variation'], 'core-drift': ['seed'] }
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        for (const stored of [bands, old]) {
+            const g = sanitizeGraph(stored, getNodeType, template)!
+            expect(g.nodes.slice(0, -2)).toEqual(
+                template.nodes.map((n) => {
+                    const next = { ...n, params: { ...n.params, ...values[n.id] } }
+                    return sockets[n.id] ? { ...next, sockets: sockets[n.id] } : next
+                })
+            )
+            const wires = [...template.wires, wire('n1', 'core', 'variation'), wire('n2', 'core-drift', 'seed')]
+            expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+            expect(new Set(g.exposed)).toEqual(new Set(pins))
+            expect(g.groups).toEqual(template.groups)
+            // the range of Variation holds for the number too
+            expect(toolOf(g).resolve(valuesOf(g))).toMatchObject({ variation: 2, seed: 0.25 })
+        }
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Ribbon Bands', outputs: ['core'] }])
+    })
+
     it('Review Focus 1: loads a Text graph with cross hatch, a shadow, five pens and two pins removed', () => {
         const template = getTemplate('text')!
         const pens = { headingPen: 2, hatchPen: 3, shadowPen: 4, bodyPen: 5, decorationPen: 6 }

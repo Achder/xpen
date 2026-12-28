@@ -34,7 +34,7 @@ import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } fr
 import { rampColoursNode } from '../nodes/ramp-colours'
 import { spreadPensNode } from '../nodes/spread-pens'
 import { positionNode } from '../placement'
-import { ribbonBandsNode, ribbonColoursNode } from '../ribbon/ribbon'
+import { ribbonColoursNode, ribbonLinesNode } from '../ribbon/ribbon'
 import { squaddleShapesNode } from '../squaddle/squaddle'
 import { swirlyRingsNode } from '../swirly/swirly'
 import { textBlocksNode, textColoursNode, textPensNode } from '../text/text'
@@ -115,7 +115,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         fabricPensNode,
         fabricColoursNode,
         gridColoursNode,
-        ribbonBandsNode,
+        ribbonLinesNode,
         ribbonColoursNode,
         textBlocksNode,
         textPensNode,

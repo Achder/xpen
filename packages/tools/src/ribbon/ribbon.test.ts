@@ -1,19 +1,26 @@
-import type { Style, VectorTarget } from '@xpen/vector/types'
+import type { Size, Style, VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema, ParamValue, Tool } from '../define'
+import { draftPrepare } from '../draft'
 import { compileGraph } from '../graph/compile'
-import { ribbonChain } from '../graph/splits'
+import { workBudget, ZERO_FIELD, type Field, type Spend } from '../graph/field'
+import { ribbonChain, subGraphs } from '../graph/splits'
 import { noRun } from '../graph/test-nodes'
 import type { ShapeLines } from '../graph/types'
+import { driftNode } from '../nodes/drift'
+import { bendNode, foldsNode } from '../nodes/folds'
+import { hillsNode } from '../nodes/hills'
+import { combineNode, noiseNode, waveNode } from '../nodes/patterns'
+import { unpackPieces, type PackedParts } from '../occlude'
 import { defaultParams } from '../params'
 import { ribbonTool } from '../registry'
 import { sharedSpecMismatches } from '../test-variants'
 import { simplex3 } from '../noise'
-import { centerlines, noiseTrack, offsetPath, ribbonBandsNode, ribbonColoursNode, ribbonSheet } from './ribbon'
+import { centerlines, noiseTrack, offsetPath, ribbonColoursNode, ribbonLinesNode, ribbonSheet } from './ribbon'
 
 const frame = { w: 180, h: 267 }
 const ctx = { frame }
-type Data = { lines: { parts: Uint16Array }; count: number }
+type Data = { lines: PackedParts; count: number }
 
 function params(over: Record<string, unknown> = {}) {
     return { ...defaultParams(ribbonTool.params), ...over } as any
@@ -23,6 +30,11 @@ function run(over: Record<string, unknown> = {}) {
     const data = ribbonTool.prepare!(p, ctx) as { core: Data }
     return { data: data.core, lines: ribbonTool.lineArt(p, ctx, data) }
 }
+/** The pattern of the Ribbon template for a seed. */
+const drift = (seed: number) => driftNode.lineArt({ seed }, ctx, {}, undefined)
+/** The courses of ribbon `r` with the pattern of the template for `seed`. */
+const coursesOf = (over: Record<string, unknown>, y: number, seed: number, r = 0) =>
+    centerlines(params(over), frame, y, r, drift(seed), drift(seed))
 const length = (xs: number[], ys: number[]) => {
     let s = 0
     for (let i = 1; i < xs.length; i++) s += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
@@ -61,7 +73,7 @@ function crossings(lines: number[][]): number {
 
 describe('ribbon', () => {
     it('keeps one course per generation; the courses change, and each spans the frame', () => {
-        const courses = centerlines(params({ generations: 20 }), frame, frame.h / 2, 0.3)
+        const courses = coursesOf({ generations: 20 }, frame.h / 2, 0.3)
         expect(courses).toHaveLength(20)
         expect(courses[19][1]).not.toEqual(courses[0][1])
         for (const [xs] of courses) {
@@ -73,7 +85,7 @@ describe('ribbon', () => {
     it('moves the courses apart by even gaps, with no dense band', () => {
         // same swirls in every course: each course is the one before, moved along the ribbon
         const y = frame.h / 2
-        const courses = centerlines(params({ variation: 0, sides: 0, grow: 0, generations: 60 }), frame, y, 0.3)
+        const courses = coursesOf({ variation: 0, sides: 0, grow: 0, generations: 60 }, y, 0.3)
         // where each course crosses its middle line upward, nearest to where the course before crossed it
         const ups = ([xs, ys]: number[][]) => {
             const out: number[] = []
@@ -100,7 +112,7 @@ describe('ribbon', () => {
     it('steers each ribbon back to its middle line', () => {
         const p = params({ variation: 1, curl: 1.5, generations: 10 })
         for (const seed of [0.1, 0.5, 0.9]) {
-            for (const [, ys] of centerlines(p, frame, 100, seed)) {
+            for (const [, ys] of coursesOf(p, 100, seed)) {
                 for (const y of ys) expect(Math.abs(y - 100)).toBeLessThan(p.size * 0.6)
             }
         }
@@ -109,7 +121,7 @@ describe('ribbon', () => {
     it('leans the bends over only above Curl 1', () => {
         // a bend leans over where the centerline runs backward (x falls)
         const backward = (curl: number) => {
-            const [xs] = centerlines(params({ curl, variation: 0, sides: 0, grow: 0, lean: 0 }), frame, 100, 0.5)[0]
+            const [xs] = coursesOf({ curl, variation: 0, sides: 0, grow: 0, lean: 0 }, 100, 0.5)[0]
             return xs.some((x, i) => i > 0 && x < xs[i - 1])
         }
         expect(backward(0.8)).toBe(false)
@@ -119,7 +131,7 @@ describe('ribbon', () => {
     it('mixes small and large swings with Swing Variation', () => {
         // the spread of the side-to-side swings: the y distance between each turning point and the next
         const spread = (sides: number) => {
-            const [, ys] = centerlines(params({ sides, variation: 0, grow: 0, size: 60 }), frame, 100, 0.5)[0]
+            const [, ys] = coursesOf({ sides, variation: 0, grow: 0, size: 60 }, 100, 0.5)[0]
             const turns = ys.filter((y, i) => i > 0 && i < ys.length - 1 && (y - ys[i - 1]) * (ys[i + 1] - y) < 0)
             const swings = turns.slice(1).map((y, i) => Math.abs(y - turns[i]))
             return Math.max(...swings) / Math.min(...swings)
@@ -175,7 +187,7 @@ describe('ribbon', () => {
     it('flattens every loop, so no ribbon crosses itself and the lines of one course never cross', () => {
         const p = { sides: 2, variation: 2, curl: 1.5, size: 120, generations: 3, ribbons: 1 }
         for (let seed = 0.1; seed < 1; seed += 0.1) {
-            for (const [xs, ys] of centerlines(params({ ...p, seed }), frame, frame.h / 2, seed)) {
+            for (const [xs, ys] of coursesOf(p, frame.h / 2, seed)) {
                 expect(crossings([xs.flatMap((x, i) => [x, ys[i]])])).toBe(0)
             }
         }
@@ -197,9 +209,7 @@ describe('ribbon', () => {
         const { data, lines } = run(p)
         const newest = lines.filter((_, i) => data.lines.parts[i] === 2).map((l) => l.points)
         // the newest course of each ribbon, as in the tool
-        const [a, b] = [0, 1].map((r) =>
-            centerlines(p, frame, (frame.h * (r + 0.5)) / 2, p.seed + r * 0.1234567).at(-1)!
-        )
+        const [a, b] = [0, 1].map((r) => coursesOf(p, (frame.h * (r + 0.5)) / 2, p.seed, r).at(-1)!)
         frontOf(p, upper, newest, a, b)
     }
 
@@ -247,7 +257,9 @@ describe('ribbon', () => {
 
     it('shifts the older courses in the Shift Direction, spread by Shift Ease', () => {
         const at = (t: number, over: Record<string, unknown>) =>
-            offsetPath(params({ shift: 100, ...over }), 0.3, t).map((v) => Math.round(v * 1e6) / 1e6 + 0)
+            offsetPath(params({ shift: 100, ...over }), drift(0.3), 0, frame, t).map(
+                (v) => Math.round(v * 1e6) / 1e6 + 0
+            )
         expect(at(1, {})).toEqual([0, 0])
         // 90° is up the page (-y), 0° to the right
         expect(at(0, { shiftAngle: 90 })).toEqual([0, -100])
@@ -262,7 +274,7 @@ describe('ribbon', () => {
         const n = 40
         const path = (bends: number) =>
             Array.from({ length: n }, (_, g) =>
-                offsetPath(params({ wobble: 30, wobbleBends: bends }), 0.3, g / (n - 1))
+                offsetPath(params({ wobble: 30, wobbleBends: bends }), drift(0.3), 0, frame, g / (n - 1))
             )
         const few = path(3)
         expect(Math.hypot(...few.at(-1)!)).toBe(0)
@@ -274,13 +286,12 @@ describe('ribbon', () => {
         const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
         expect(sum(steps(path(12)))).toBeGreaterThan(1.5 * sum(steps(few)))
         // the newest course is the same with or without the offset
-        const newest = (wobble: number) =>
-            centerlines(params({ wobble, shift: wobble, generations: n }), frame, 100, 0.3).at(-1)
+        const newest = (wobble: number) => coursesOf({ wobble, shift: wobble, generations: n }, 100, 0.3).at(-1)
         expect(newest(30)).toEqual(newest(0))
     })
 
     it('blends the noise between grid points close to the real noise, also after a jump ahead', () => {
-        const track = noiseTrack(3.7, 0.2)
+        const track = noiseTrack({ field: drift(0), lane: 3.7, ribbon: 0, z: 0.2 }, frame, new Map())
         for (const x of [-0.513, -0.5, -0.49, -0.47, -0.2, 0, 0.004, 0.03126, 0.07, 1.9, 1.93, 1.96]) {
             expect(Math.abs(track(x) - simplex3(x, 3.7, 0.2))).toBeLessThan(0.002)
         }
@@ -305,14 +316,15 @@ describe('the Ribbon chain', () => {
     const sourceKeys = keys.slice(0, 17)
     const colourKeys = ['background', 'lineColor', 'strokeWidth']
 
-    it('Ribbon Bands has the 17 keys of the sheet up to the wobble, Ribbon Colours the 3 colour keys, same specs', () => {
+    it('the two line nodes have the 17 keys of the sheet up to the wobble, Ribbon Colours the 3 colour keys', () => {
         expect(sourceKeys[0]).toBe('width')
         expect(sourceKeys[16]).toBe('wobbleBends')
-        expect(Object.keys(ribbonBandsNode.params)).toEqual(sourceKeys)
+        expect(Object.keys(subGraphs.get('ribbon-bands')!.keys)).toEqual(sourceKeys)
+        expect(Object.keys(ribbonLinesNode.params)).toEqual(sourceKeys.filter((key) => key !== 'seed'))
         expect(Object.keys(ribbonColoursNode.params)).toEqual(colourKeys)
         expect(keys).toEqual([...sourceKeys, ...colourKeys, 'pens'])
         const sheet = ribbonSheet as ParamSchema
-        for (const [key, spec] of Object.entries(ribbonBandsNode.params)) expect(spec).toBe(sheet[key])
+        for (const [key, spec] of Object.entries(ribbonLinesNode.params)) expect(spec).toBe(sheet[key])
         for (const [key, spec] of Object.entries(ribbonColoursNode.params)) expect(spec).toBe(sheet[key])
     })
 
@@ -320,7 +332,7 @@ describe('the Ribbon chain', () => {
         expect(sharedSpecMismatches(ribbonSheet, ribbonChain)).toEqual({ checked: 4, mismatches: [] })
     })
 
-    it('runs in the worker and keeps only the lines and the course count of Ribbon Bands', () => {
+    it('runs in the worker and keeps only the lines and the course count of Ribbon Lines', () => {
         expect(ribbonTool.worker).toBe(true)
         const data = ribbonTool.prepare!(params({ generations: 3 }), ctx) as Record<string, object>
         expect(Object.keys(data)).toEqual(['core'])
@@ -335,8 +347,9 @@ describe('the Ribbon chain', () => {
 
     it('gives lines that are pieces and do not hide, each on the course of its part', () => {
         const p = params({ generations: 5 })
-        const data = ribbonBandsNode.prepare!(p, ctx, {}, noRun)
-        const v = ribbonBandsNode.lineArt(p, ctx, {}, data as never) as ShapeLines
+        const inputs = { swirl: drift(0.3141), wobblePattern: ZERO_FIELD }
+        const data = ribbonLinesNode.prepare!(p, ctx, inputs, noRun)
+        const v = ribbonLinesNode.lineArt(p, ctx, inputs, data as never) as ShapeLines
         expect(v).toMatchObject({ count: 5, hides: false, cut: true, prepared: true })
         expect(v.shapeCount).toBeUndefined()
         expect(v.fills).toBeUndefined()
@@ -373,22 +386,26 @@ describe('the Ribbon nodes in odd graphs', () => {
     /** Nodes (id = type) wired in a line, in order, then Position, Border and Plot. */
     function chain(...types: string[]) {
         const all = [...types, 'position', 'border', 'plot']
+        const input = (to: string, i: number) => {
+            if (to === 'ribbon-lines') return 'swirl'
+            return i + 1 < types.length ? 'shapes' : 'art'
+        }
         return compileGraph({
             nodes: all.map((t) => ({ id: t, type: t })),
-            wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: i + 1 < types.length ? 'shapes' : 'art' })),
+            wires: all.slice(1).map((to, i) => ({ from: all[i], to, input: input(to, i) })),
         })
     }
 
-    it('Review Focus 3: runs Ribbon Bands straight into Ribbon Colours: every line on pen 1', async () => {
-        const { arts, pens, calls } = await run(chain('ribbon-bands', 'ribbon-colours'), few)
+    it('Review Focus 3: runs Ribbon Lines straight into Ribbon Colours: every line on pen 1', async () => {
+        const { arts, pens, calls } = await run(chain('drift', 'ribbon-lines', 'ribbon-colours'), few)
         const template = await run(ribbonTool, few)
         expect(arts.map((a) => a.length)).toEqual(template.arts.map((a) => a.length))
         expect(pens).toEqual([new Set([1]), new Set([1])])
         expect(calls).toEqual(template.calls)
     })
 
-    it('Review Focus 3: Hidden Lines after Ribbon Bands changes nothing', async () => {
-        const tool = chain('ribbon-bands', 'hidden-lines', 'spread-pens', 'ribbon-colours')
+    it('Review Focus 3: Hidden Lines after Ribbon Lines changes nothing', async () => {
+        const tool = chain('drift', 'ribbon-lines', 'hidden-lines', 'spread-pens', 'ribbon-colours')
         const got = await run(tool, few)
         const want = await run(ribbonTool, few)
         expect(got.arts).toEqual(want.arts)
@@ -396,7 +413,7 @@ describe('the Ribbon nodes in odd graphs', () => {
     })
 
     it('Review Focus 3: runs with Join Lines after Spread Pens', async () => {
-        const tool = chain('ribbon-bands', 'spread-pens', 'join-lines', 'ribbon-colours')
+        const tool = chain('drift', 'ribbon-lines', 'spread-pens', 'join-lines', 'ribbon-colours')
         const { arts, calls } = await run(tool, few)
         expect(arts[0].length).toBeGreaterThan(0)
         expect(calls[0].kind).toBe('rect')
@@ -404,7 +421,7 @@ describe('the Ribbon nodes in odd graphs', () => {
     })
 
     it('Review Focus 4: Ramp Colours gives each course a colour, see-through', async () => {
-        const tool = chain('ribbon-bands', 'spread-pens', 'ramp-colours')
+        const tool = chain('drift', 'ribbon-lines', 'spread-pens', 'ramp-colours')
         const p = defaultParams(tool.params)
         expect(p.strokeAlpha).toBeLessThan(1)
         const { calls } = await run(tool, few)
@@ -439,6 +456,170 @@ describe('the Ribbon nodes in odd graphs', () => {
             for (const art of arts) expect(art.length).toBeGreaterThan(0)
             expect(calls[0].kind).toBe('rect')
             expect(calls).toHaveLength(arts[0].length + 1)
+        }
+    })
+})
+
+describe('the patterns of Ribbon Lines', () => {
+    function linesOf(over: Record<string, unknown>, swirl: Field, wobblePattern = ZERO_FIELD, spend = noRun.spend) {
+        const data = ribbonLinesNode.prepare!(params(over), ctx, { swirl, wobblePattern }, { ...noRun, spend }) as Data
+        return unpackPieces(data.lines).map(({ part, points }) => ({ part, points: Array.from(points) }))
+    }
+    const noise = noiseNode.lineArt({ seed: 0.3, time: 0 }, ctx, {}, undefined)
+    const wave = waveNode.lineArt({ shape: 'square', angle: 30, phase: 0.1 }, ctx, {}, undefined)
+    const folds = foldsNode.lineArt(
+        { folds: 3, foldScale: 0.5, sharpness: 1.6, flowAngle: 20, slide: 0.5, seed: 0.4 },
+        ctx,
+        {},
+        undefined
+    )
+    const patterns: [string, Field][] = [
+        ['Noise', noise],
+        ['a square Wave', wave],
+        ['Hills', hillsNode.lineArt({ style: 'smooth', octaves: 3, seed: 7 }, ctx, {}, undefined)],
+        ['Folds and Bend', bendNode.lineArt({ warp: 0.5, warpScale: 0.6 }, ctx, { field: folds }, undefined)],
+        ['Drift and Wave', combineNode.lineArt({ operation: 'add' }, ctx, { a: drift(0.3), b: wave }, undefined)],
+    ]
+
+    it.each(patterns)('Review Focus 1: another pattern steers the ribbon: %s', (_name, pattern) => {
+        const p = params({ generations: 10, variation: 2, wobble: 100 })
+        const courses = centerlines(p, frame, frame.h / 2, 0, pattern, pattern)
+        expect(courses).toHaveLength(10)
+        for (const [xs, ys] of courses) {
+            expect([...xs, ...ys].every(Number.isFinite)).toBe(true)
+            expect(xs[0]).toBeLessThan(0)
+            expect(xs.at(-1)).toBeGreaterThan(frame.w)
+        }
+        // with the same seed: it alone gives other lines too
+        const still: Field = { ...ZERO_FIELD, seed: pattern.seed }
+        expect(courses).not.toEqual(centerlines(p, frame, frame.h / 2, 0, still, still))
+    })
+
+    it('Review Focus 2: each ribbon has its own swirls', () => {
+        const p = params({ generations: 2, sides: 0 })
+        const courses = [0, 1, 2].map((r) => JSON.stringify(centerlines(p, frame, 100, r, noise, noise)))
+        expect(new Set(courses).size).toBe(3)
+        // the start of the swirls differs too, so look at the pattern alone: each signal of each ribbon is another one
+        const tracks = [0, 1, 2].flatMap((ribbon) =>
+            [0, 31.7, 63.1].map((lane) => {
+                const track = noiseTrack({ field: noise, lane, ribbon, z: 0 }, frame, new Map())
+                return [0.1, 0.4, 0.7].map(track).join(' ')
+            })
+        )
+        expect(new Set(tracks).size).toBe(9)
+    })
+
+    it('Review Focus 3: a pattern that is not needed is not read', () => {
+        const unread: Field = {
+            cost: () => {
+                throw new Error('cost read')
+            },
+            sample: () => {
+                throw new Error('pattern read')
+            },
+        }
+        const few = { generations: 5 }
+        const even = linesOf({ ...few, variation: 0, wobble: 0 }, unread, unread)
+        expect(even.length).toBeGreaterThan(0)
+        expect(even).toEqual(linesOf({ ...few, variation: 0, wobble: 0 }, drift(0)))
+        // no wire
+        expect(linesOf({ ...few, variation: 0.8, wobble: 100 }, ZERO_FIELD)).toEqual(even)
+    })
+
+    it('the wobble uses the swirl pattern when it has no wire', () => {
+        const p = { generations: 8, wobble: 100 }
+        const alone = linesOf(p, drift(0.3))
+        expect(alone).toEqual(linesOf(p, drift(0.3), drift(0.3)))
+        expect(alone).not.toEqual(linesOf(p, drift(0.3), noise))
+        const [one, other] = [drift(0.3), noise].map((w) => centerlines(params(p), frame, 100, 0, drift(0.3), w))
+        expect(other[0]).not.toEqual(one[0])
+        expect(other.at(-1)).toEqual(one.at(-1))
+    })
+
+    it('values that are not finite count as 0, large ones are cut', () => {
+        const repeat = (values: number[]): Field => ({
+            cost: () => 1,
+            sample(at, _ctx, out) {
+                for (let i = 0; i < at.x.length; i++) out[i] = values[i % values.length]
+            },
+        })
+        const p = { generations: 5, variation: 2, wobble: 100 }
+        const lines = linesOf(p, repeat([NaN, 1e300, Infinity, -1e300, -Infinity]))
+        expect(lines.length).toBeGreaterThan(0)
+        expect(lines.every((l) => l.points.every(Number.isFinite))).toBe(true)
+        expect(lines).toEqual(linesOf(p, repeat([0, 8, 0, -8, 0])))
+    })
+
+    it('the largest Ribbon is not refused, two of them are', () => {
+        /** Costs as much as Drift; the first read comes after the count, and stops the prepare. */
+        const stop: Field = {
+            cost: () => 1,
+            sample: () => {
+                throw new Error('counted')
+            },
+        }
+        const large = { size: 30, width: 12, generations: 300, ribbons: 6, variation: 2, wobble: 300 }
+        const run = (spend: Spend) =>
+            ribbonLinesNode.prepare!(
+                params(large),
+                { frame: { w: 1189, h: 841 } },
+                { swirl: stop, wobblePattern: ZERO_FIELD },
+                { ...noRun, spend }
+            )
+        for (const mode of [draftPrepare, (fn: () => unknown) => fn()]) {
+            const budget = workBudget()
+            expect(() => mode(() => run(budget))).toThrow('counted')
+            expect(() => mode(() => run(budget))).toThrow('too much calculation')
+        }
+    })
+
+    it('the count is never smaller than the places read', () => {
+        // a fixed row of numbers from 0 to 1
+        let state = 1
+        const random = () => (state = (state * 16807) % 2147483647) / 2147483647
+        const between = (min: number, max: number) => min + random() * (max - min)
+        const whole = (min: number, max: number) => Math.floor(between(min, max + 1))
+        for (let i = 0; i < 20; i++) {
+            const reads = { swirl: 0, wobble: 0 }
+            /** Drift, up to 8 times as strong, that counts its places. */
+            const counted = (key: keyof typeof reads): Field => {
+                const source = drift(random())
+                const strength = i % 2 === 0 ? 1 : 8
+                return {
+                    ...source,
+                    sample(at, sampleCtx, out) {
+                        reads[key] += at.x.length
+                        source.sample(at, sampleCtx, out)
+                        for (let k = 0; k < at.x.length; k++) out[k] *= strength
+                    },
+                }
+            }
+            const spent: number[] = []
+            const over = {
+                width: between(3, 12),
+                ribbons: whole(1, 3),
+                size: between(30, 600),
+                curl: between(0.2, 1.5),
+                variation: between(0.1, 2),
+                sides: between(0, 2),
+                generations: whole(2, 10),
+                step: between(0.1, 10),
+                grow: random(),
+                wobble: between(1, 300),
+                wobbleBends: between(1, 12),
+            }
+            const size: Size = i % 3 === 0 ? { w: 267, h: 180 } : frame
+            ribbonLinesNode.prepare!(
+                params(over),
+                { frame: size },
+                { swirl: counted('swirl'), wobblePattern: counted('wobble') },
+                { ...noRun, spend: (_cost, places) => void spent.push(places) }
+            )
+            expect(spent).toHaveLength(2)
+            expect(reads.swirl).toBeGreaterThan(0)
+            expect(reads.wobble).toBeGreaterThan(0)
+            expect(spent[0]).toBeGreaterThanOrEqual(reads.swirl)
+            expect(spent[1]).toBeGreaterThanOrEqual(reads.wobble)
         }
     })
 })

@@ -202,7 +202,7 @@ describe('splitTemplate and Position', () => {
 
     test.each([
         ['swirly', ['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg']],
-        ['river', ['core', 'core-pens', 'core-colours']],
+        ['knot', ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours']],
     ])('%s keeps its nodes and wires', (id, ids) => {
         const g = getTemplate(id)!.graph
         expect(g.nodes.map((n) => n.id)).toEqual([...ids, 'place', 'plot', 'border'])
