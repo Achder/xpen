@@ -655,6 +655,21 @@ test('adding Wave Rows from the menu is one undo step', () => {
     expect(graph('swirly')).toBe(before)
 })
 
+test('adding Displaced Rows from the menu is one undo step', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25)
+    const before = graph('swirly')
+    useStudio.getState().addNode('swirly', 'displaced-rows', { x: 0, y: 200 })
+    random.mockRestore()
+    const added = graph('swirly').nodes.filter((n) => n.group === 'n1-group')
+    expect(added.map((n) => n.type).sort()).toEqual(['frequency', 'hills', 'lifted-rows', 'warp'])
+    expect(graph('swirly').nodes).toHaveLength(before.nodes.length + 4)
+    expect(graph('swirly').groups!.map((g) => g.name)).toEqual(['Displaced Rows'])
+    expect(node('swirly', 'n1-hills')!.params.seed).toBe(0.25)
+    expect(useStudio.temporal.getState().pastStates).toHaveLength(1)
+    undo()
+    expect(graph('swirly')).toBe(before)
+})
+
 test('a second node of a type: its key has the node id, the bare key stays with the first node', () => {
     const s = () => useStudio.getState()
     s().setTemplate('swirly')
@@ -1051,13 +1066,15 @@ test('a stored Waves graph of one core node loads as the 11 nodes of the templat
     expect(toolOf(g).id).toBe('waves')
 })
 
-test('a stored Displace graph of one core node loads as the 10 nodes of the template, with its values', async () => {
+test('a stored Displace graph of one core node loads as the 13 nodes of the template, with its values', async () => {
     const core = { ...OLD_DISPLACE_CORE, flat: false, background: '#123456', pens: [2, 5], softness: 0.5 }
     storeOld('displace', oldCoreGraph('displace', core, OLD_DISPLACE_PINNED))
     await useStudio.persist.rehydrate()
     const g = graph('displace')
-    expect(g.nodes.map((n) => n.id).sort()).toEqual([...ROW_IDS, 'core-join'].sort())
-    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('displaced-rows')
+    const noiseIds = ['core-hills', 'core-warp', 'core-freq']
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...ROW_IDS, ...noiseIds, 'core-join'].sort())
+    expect(g.groups!.map((x) => x.name)).toEqual(['Displaced Rows'])
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('lifted-rows')
     expect(g.nodes.find((n) => n.id === 'core-colours')!.type).toBe('displace-colours')
     expect(g.nodes.find((n) => n.id === 'core-bg')!.type).toBe('plain-background')
     expect(values('displace')).toMatchObject({ flat: false, background: '#123456', pens: [2, 5] })

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { nodeTypes } from '@xpen/tools'
+import { nodeTypes, subGraphs } from '@xpen/tools'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
@@ -49,7 +49,8 @@ test('Enter adds the first node type shown', async () => {
     await userEvent.keyboard('e')
     const first = within(screen.getByRole('dialog')).getAllByRole('button')[0].textContent
     await userEvent.keyboard('{Enter}')
-    expect(onAdd).toHaveBeenCalledExactlyOnceWith([...nodeTypes.values()].find((t) => t.name === first)!.type)
+    const [type] = [...nodeTypes, ...subGraphs].find(([, { name }]) => name === first)!
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith(type)
 })
 
 test('a click on a node type adds it and closes', async () => {

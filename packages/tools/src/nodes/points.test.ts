@@ -12,7 +12,7 @@ import {
     type Points,
 } from '../graph/field'
 import { subGraphs } from '../graph/splits'
-import { allPoints } from '../graph/test-nodes'
+import { allPoints, expectRefusedTogether } from '../graph/test-nodes'
 import type { GraphStructure } from '../graph/types'
 import { defaultParams } from '../params'
 import { gridTool } from '../registry'
@@ -321,20 +321,9 @@ describe('Displace Points', () => {
     })
 
     it('a draft and a full result are refused together', () => {
-        const octaves = (field: Field, count: number, gain: number) =>
-            octavesNode.lineArt({ octaves: count, lacunarity: 2, gain }, ctx, { field }, undefined)
-        const rowNoise = rowNoiseNode.lineArt({ noiseScale: 3, noiseMorph: 0.08, seed: 0.4 }, ctx, {}, undefined)
         const points = pointsOf(2000, 400)
-        // the cost only: the values are not calculated
-        const free = (field: Field): Field => ({ ...field, sample: ZERO_FIELD.sample })
-        // so small that a draft leaves out every octave
         const small = { xAmount: 0.001, yAmount: 0.001 }
-        for (const run of [draftPrepare, (fn: () => unknown) => fn()]) {
-            const twice = (count: number, gain: number) => free(octaves(octaves(rowNoise, count, gain), count, gain))
-            expect(() => run(() => displace({ points, x: twice(8, 1) }))).toThrow('too much calculation')
-            expect(() => run(() => displace({ points, x: twice(16, 0.5) }, small))).toThrow('too much calculation')
-            expect(() => run(() => displace({ points, x: free(octaves(rowNoise, 16, 0.5)) }, small))).not.toThrow()
-        }
+        expectRefusedTogether((x, isSmall) => displace({ points, x }, isSmall ? small : amounts))
     })
 
     describe('a kept displacement and the form of the sheet', () => {

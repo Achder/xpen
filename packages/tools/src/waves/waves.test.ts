@@ -8,6 +8,7 @@ import { compileGraph } from '../graph/compile'
 import { workBudget, ZERO_FIELD, type Field } from '../graph/field'
 import { structureOf } from '../graph/graph'
 import { subGraphs, wavesChain } from '../graph/splits'
+import { expectRefusedTogether } from '../graph/test-nodes'
 import type { GraphStructure, Wire } from '../graph/types'
 import { gradientNode, octavesNode, rowNoiseNode } from '../nodes/patterns'
 import { defaultParams, visibleParams } from '../params'
@@ -280,19 +281,7 @@ describe('the pattern of Wave Lines', () => {
 
     it('a draft and a full result are refused together', () => {
         const p = defaults({ rows: 400, detail: 2000 })
-        const octaves = (field: Field, count: number, gain: number) =>
-            octavesNode.lineArt({ octaves: count, lacunarity: 2, gain }, { frame }, { field }, undefined)
-        const rowNoise = rowNoiseNode.lineArt(p, { frame }, {}, undefined)
-        // the cost only: the values are not calculated
-        const free = (field: Field): Field => ({ ...field, sample: ZERO_FIELD.sample })
-        // so small that a draft leaves out every octave
-        const small = { ...p, noiseAmp: 0.1 }
-        for (const run of [draftPrepare, (fn: () => unknown) => fn()]) {
-            const twice = (count: number, gain: number) => free(octaves(octaves(rowNoise, count, gain), count, gain))
-            expect(() => run(() => rowsOf(p, twice(8, 1)))).toThrow('too much calculation')
-            expect(() => run(() => rowsOf(small, twice(16, 0.5)))).toThrow('too much calculation')
-            expect(() => run(() => rowsOf(small, free(octaves(rowNoise, 16, 0.5))))).not.toThrow()
-        }
+        expectRefusedTogether((pattern, small) => rowsOf(small ? { ...p, noiseAmp: 0.1 } : p, pattern))
     })
 
     it('Review Focus 3: values that are not finite, and 1e300', () => {

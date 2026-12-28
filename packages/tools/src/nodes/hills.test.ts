@@ -1,9 +1,7 @@
 import type { Size } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from '../define'
-import { displacedRowsNode, field as displaceNoise } from '../displace/displace'
 import { PASS_COST, sheetSize, ZERO_FIELD, type Field, type Places } from '../graph/field'
-import { defaultParams } from '../params'
 import { hillsNode, warpNode } from './hills'
 import { frequencyNode, gradientNode, rowNoiseNode, shiftNode, waveNode } from './patterns'
 
@@ -35,33 +33,6 @@ const tall = { w: 100, h: 200 }
 /** `n` places spread over the sheet. */
 const spread = (n: number) =>
     Array.from({ length: n }, (_, i): [number, number] => [(i * 0.618034) % 1, (i * 0.754878) % 1])
-
-// `field` of displace.ts is the noise before the split; the pins of Displace cover this when it is gone
-it('hills, warp and frequency give the noise of Displace bit for bit', () => {
-    const frame = { w: 180, h: 267 }
-    const mm = spread(200).map(([x, y]) => [x * frame.w, y * frame.h])
-    const at: Places = {
-        ...placesOf(
-            mm.map(([x, y]) => [x / frame.w, y / frame.h]),
-            frame
-        ),
-        shortX: Float64Array.from(mm, ([x]) => x / 180),
-        shortY: Float64Array.from(mm, ([, y]) => y / 180),
-    }
-    const base = defaultParams(displacedRowsNode.params) as Parameters<typeof displaceNoise>[0]
-    for (const style of ['smooth', 'ridged', 'billow', 'stepped']) {
-        for (const amount of [0, 0.6]) {
-            for (const octaves of [1, 8]) {
-                for (const seed of [7, 0.123]) {
-                    const old = displaceNoise({ ...base, style, warp: amount, octaves, seed, scale: 3.37 })
-                    const got = valuesAt(frequency(warp(hills({ style, octaves, seed }), amount), 3.37), at)
-                    const wrong = got.filter((v, i) => !Object.is(v, old(at.shortX![i], at.shortY![i])[0]))
-                    expect(wrong, `${style}, warp ${amount}, ${octaves} octaves, seed ${seed}`).toEqual([])
-                }
-            }
-        }
-    }
-})
 
 it('hills are round', () => {
     const field = frequency(hills({ style: 'smooth' }), 8)

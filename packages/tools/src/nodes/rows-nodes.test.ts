@@ -3,7 +3,7 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
 import type { ParamValue } from '../define'
-import { displacedRowsNode, displaceSheet } from '../displace/displace'
+import { displaceSheet, liftedRowsNode } from '../displace/displace'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
 import { noRun } from '../graph/test-nodes'
@@ -470,7 +470,7 @@ describe('the prepared row sources', () => {
     }
     const sources: [string, AnyNodeType, (rows: unknown) => unknown][] = [
         ['Wave Lines', waveLinesNode, (rows) => ({ rows, t: Float64Array.of(0, 1) })],
-        ['Displaced Rows', displacedRowsNode, (rows) => ({ rows, pieces: rows, pieceRow: Uint32Array.of(0, 1) })],
+        ['Lifted Rows', liftedRowsNode, (rows) => ({ rows, pieces: rows, pieceRow: Uint32Array.of(0, 1) })],
     ]
     it.each(sources)(
         '%s unpacks its lines at the first read: with Fill off, Hidden Lines prepares none',

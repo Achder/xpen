@@ -1,10 +1,12 @@
 import { mapPoints } from '@xpen/vector/geometry'
 import type { VectorTarget } from '@xpen/vector/types'
+import { expect } from 'vitest'
 import type { Tool } from '../define'
-import { isDraft } from '../draft'
+import { draftPrepare, isDraft } from '../draft'
+import { octavesNode, rowNoiseNode } from '../nodes/patterns'
 import { defaultParams } from '../params'
 import { compileGraph } from './compile'
-import { sheetSize, type Points } from './field'
+import { sheetSize, ZERO_FIELD, type Field, type Points } from './field'
 import { getNodeType } from './nodes'
 import { defineNode, type CompiledTool, type Graph, type NodeLookup, type NodeType } from './types'
 
@@ -197,6 +199,25 @@ export const ink = defineNode({
 
 /** The last argument of `prepare` for a node that a test calls without a graph: no cache keys, no work limit. */
 export const noRun = { keyOf: () => '', spend: () => {} }
+
+/**
+ * Checks that a draft refuses the patterns that the full result refuses, and no other. `run` prepares about 800,000
+ * points with the pattern; with `small` it moves them so little that a draft leaves out every octave.
+ */
+export function expectRefusedTogether(run: (pattern: Field, small: boolean) => unknown) {
+    const ctx = { frame: { w: 1, h: 1 } }
+    const octaves = (field: Field, count: number, gain: number) =>
+        octavesNode.lineArt({ octaves: count, lacunarity: 2, gain }, ctx, { field }, undefined)
+    const rowNoise = rowNoiseNode.lineArt({ noiseScale: 3, noiseMorph: 0.08, seed: 0.4 }, ctx, {}, undefined)
+    // the cost only: the values are not calculated
+    const free = (field: Field): Field => ({ ...field, sample: ZERO_FIELD.sample })
+    const twice = (count: number, gain: number) => free(octaves(octaves(rowNoise, count, gain), count, gain))
+    for (const mode of [draftPrepare, (fn: () => unknown) => fn()]) {
+        expect(() => mode(() => run(twice(8, 1), false))).toThrow('too much calculation')
+        expect(() => mode(() => run(twice(16, 0.5), true))).toThrow('too much calculation')
+        expect(() => mode(() => run(free(octaves(rowNoise, 16, 0.5)), true))).not.toThrow()
+    }
+}
 
 const pointsIn = { key: 'points', label: 'Points', type: 'points' } as const
 

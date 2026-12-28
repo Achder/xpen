@@ -3,11 +3,15 @@ import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import type { ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
-import { displaceChain } from '../graph/splits'
+import { workBudget, ZERO_FIELD, type Field } from '../graph/field'
+import { displaceChain, subGraphs } from '../graph/splits'
+import { expectRefusedTogether } from '../graph/test-nodes'
+import { hillsNode, warpNode } from '../nodes/hills'
+import { frequencyNode, waveNode } from '../nodes/patterns'
 import { defaultParams } from '../params'
 import { displaceTool } from '../registry'
 import { sharedSpecMismatches } from '../test-variants'
-import { displaceColoursNode, displacedRowsNode, displaceRows, displaceSheet } from './displace'
+import { displaceColoursNode, displaceRows, displaceSheet, liftedRowsNode } from './displace'
 
 type Params = Parameters<typeof displaceTool.lineArt>[0]
 
@@ -22,8 +26,15 @@ const art = (p: Params) => {
     const ctx = { frame }
     return displaceTool.lineArt(p, ctx, displaceTool.prepare!(p, ctx) as any)
 }
-/** The rows of the Displaced Rows node for the flat values of the tool. */
-const rowsOf = (p: Params) => displaceRows(p as Parameters<typeof displaceRows>[0], frame)
+/** Hills, Warp and Frequency with the flat values of the tool. */
+function patternOf(p: Params): Field {
+    const hills = hillsNode.lineArt(p as Parameters<typeof hillsNode.lineArt>[0], { frame }, {}, undefined)
+    const warped = warpNode.lineArt({ warp: p.warp as number }, { frame }, { field: hills }, undefined)
+    return frequencyNode.lineArt({ frequency: p.scale as number }, { frame }, { field: warped }, undefined)
+}
+/** The rows of the Lifted Rows node for the flat values of the tool. */
+const rowsOf = (p: Params, pattern = patternOf(p)) =>
+    displaceRows(p as Parameters<typeof displaceRows>[0], frame, pattern, workBudget())
 /** The prepared data of a node of the Displace template. */
 const dataOf = (data: unknown, id: string) => (data as Record<string, unknown>)[id]
 const lift = (points: number[], base: number) => {
@@ -131,16 +142,93 @@ describe('displaceTool', () => {
     })
 })
 
+describe('the pattern of Lifted Rows', () => {
+    /** 5 rows with no flat areas; one row spacing is 29.4 mm. */
+    const all = defaults({ rows: 5, detail: 20, coverage: 1, amplitude: 1 })
+    const spacing = (frame.h * 0.84) / 4
+    /** How far each point is above its row. */
+    const lifts = (p: Params, pattern: Field) =>
+        rowsOf(p, pattern).map(({ points, base }) => points.filter((_, k) => k % 2 === 1).map((y) => base - y))
+    /** The same value at every place. */
+    const constant = (value: number, seed?: number): Field => ({
+        seed,
+        cost: () => 1,
+        sample: (at, _ctx, out) => void out.fill(value, 0, at.x.length),
+    })
+
+    it('a wave lifts and lowers the lines', () => {
+        const wave = waveNode.lineArt({ shape: 'sine', angle: 0, phase: 0 }, { frame }, {}, undefined)
+        // no margin: the points 5 and 15 of 20 are at a quarter and at three quarters of the sheet
+        for (const row of lifts({ ...all, marginX: 0 }, wave)) {
+            expect(row[5]).toBeCloseTo(spacing, 9)
+            expect(row[15]).toBeCloseTo(-spacing, 9)
+        }
+    })
+
+    it('without a pattern the lines are flat', () => {
+        const p = defaults()
+        expect(rowsOf(p, ZERO_FIELD)).toEqual(rowsOf({ ...p, amplitude: 0 }))
+    })
+
+    it('Amplitude 0 reads no pattern', () => {
+        const heavy: Field = {
+            cost: () => Infinity,
+            sample: () => {
+                throw new Error('sampled')
+            },
+        }
+        expect(rowsOf({ ...all, amplitude: 0 }, heavy)).toHaveLength(5)
+        expect(() => rowsOf(all, heavy)).toThrow('too much calculation')
+        expect(() => rowsOf({ ...all, amplitude: -1 }, heavy)).toThrow('too much calculation')
+    })
+
+    it('a draft and a full result are refused together', () => {
+        const p = defaults({ rows: 400, detail: 2000 })
+        expectRefusedTogether((pattern, small) => rowsOf(small ? { ...p, amplitude: 0.1 } : p, pattern))
+    })
+
+    it('the areas follow the seed of the pattern', () => {
+        const p = defaults({ amplitude: 1 })
+        const flat = (seed?: number) => lifts(p, constant(1, seed)).map((row) => row.map((v) => v === 0))
+        const first = flat(0.1)
+        expect(new Set(first.flat())).toEqual(new Set([true, false]))
+        expect(flat(0.2)).not.toEqual(first)
+        expect(flat()).toEqual(flat(0))
+    })
+
+    it('values that are not finite move nothing, very large ones a limited way', () => {
+        const values = [NaN, Infinity, -Infinity, 1e300, -1e300]
+        const pattern: Field = {
+            cost: () => 1,
+            sample: (at, _ctx, out) => at.x.forEach((_, k) => void (out[k] = values[k % 5])),
+        }
+        for (const row of lifts(all, pattern)) {
+            row.slice(0, 5).forEach((v, k) => expect(v).toBeCloseTo([0, 0, 0, 1e6, -1e6][k], 6))
+        }
+        // past the largest number in a flat area: no Infinity times 0
+        for (const row of lifts({ ...all, coverage: 0, amplitude: 30 }, constant(1e308))) {
+            expect(new Set(row)).toEqual(new Set([0]))
+        }
+    })
+})
+
 describe('the Displace chain', () => {
     const rowKeys = Object.keys(displaceSheet).slice(0, 15)
     const colourKeys = ['fillColor', 'strokeStart', 'strokeEnd', 'strokeAlpha', 'strokeWidth', 'colorSpace']
 
-    it('Displaced Rows has the 15 row keys of the sheet and Displace Colours the 6 colour keys, with the same spec objects', () => {
+    it('the row nodes have the 15 row keys of the sheet, Displace Colours the 6 colour keys, same spec objects', () => {
         expect(rowKeys.at(-1)).toBe('softness')
-        expect(Object.keys(displacedRowsNode.params)).toEqual(rowKeys)
+        expect(Object.keys(subGraphs.get('displaced-rows')!.keys)).toEqual(rowKeys)
+        const noiseKeys = ['style', 'octaves', 'seed', 'warp']
+        expect(Object.keys({ ...hillsNode.params, ...warpNode.params })).toEqual(noiseKeys)
+        // Scale is Frequency of the Frequency node
+        const moved = [...noiseKeys, 'scale']
+        expect(Object.keys(liftedRowsNode.params)).toEqual(rowKeys.filter((key) => !moved.includes(key)))
         expect(Object.keys(displaceColoursNode.params)).toEqual(colourKeys)
         const sheet = displaceSheet as Record<string, unknown>
-        for (const [key, spec] of Object.entries(displacedRowsNode.params)) expect(spec).toBe(sheet[key])
+        for (const { params } of [liftedRowsNode, hillsNode, warpNode]) {
+            for (const [key, spec] of Object.entries(params)) expect(spec).toBe(sheet[key])
+        }
         for (const [key, spec] of Object.entries(displaceColoursNode.params)) expect(spec).toBe(sheet[key])
     })
 
@@ -148,7 +236,7 @@ describe('the Displace chain', () => {
         expect(sharedSpecMismatches(displaceSheet, displaceChain)).toEqual({ checked: 8, mismatches: [] })
     })
 
-    it('prepares the rows in the Displaced Rows node; with Fill off Hidden Lines keeps no second copy', () => {
+    it('prepares the rows in the Lifted Rows node; with Fill off Hidden Lines keeps no second copy', () => {
         const p = defaults({ fill: false, rows: 5 })
         const data = displaceTool.prepare!(p, { frame })
         expect(Object.keys(data as object)).toEqual(['core', 'core-hidden'])
@@ -160,11 +248,11 @@ describe('the Displace chain', () => {
         expect(dataOf(displaceTool.prepare!(defaults(), { frame }), 'core-hidden')).toMatchObject({ cut: true })
     })
 
-    it('Displaced Rows gives the full rows to hide with only with Fill on, also for a row with no pieces', () => {
+    it('Lifted Rows gives the full rows to hide with only with Fill on, also for a row with no pieces', () => {
         const p = defaults({ rows: 5, flat: false, coverage: 0 })
         const shapes = (fill: boolean) => {
             const data = dataOf(displaceTool.prepare!({ ...p, fill }, { frame }), 'core')
-            return displacedRowsNode.lineArt({ ...p, fill } as any, { frame }, {} as any, data as any)
+            return liftedRowsNode.lineArt({ ...p, fill } as any, { frame }, {} as any, data as any)
         }
         expect(shapes(false).fills).toBeUndefined()
         const on = shapes(true)
@@ -228,14 +316,14 @@ describe('the Displace nodes in odd graphs', () => {
     }
     const small = { rows: 20, detail: 100 }
 
-    it('runs Displaced Rows into Ramp Colours with Fill Alpha 0: no area, a stroke per row', async () => {
-        const { counts, calls } = await run(chain('displaced-rows', 'ramp-colours'), { ...small, fillAlpha: 0 })
+    it('runs Lifted Rows into Ramp Colours with Fill Alpha 0: no area, a stroke per row', async () => {
+        const { counts, calls } = await run(chain('lifted-rows', 'ramp-colours'), { ...small, fillAlpha: 0 })
         expect(counts).toEqual([20, 20])
         expect(calls).toEqual(Array<string>(20).fill('stroke'))
     })
 
-    it('runs Displaced Rows into Wave Colours: an area and a stroke per row', async () => {
-        const { counts, calls } = await run(chain('displaced-rows', 'wave-colours'), small)
+    it('runs Lifted Rows into Wave Colours: an area and a stroke per row', async () => {
+        const { counts, calls } = await run(chain('lifted-rows', 'wave-colours'), small)
         expect(counts).toEqual([20, 20])
         expect(calls).toEqual(Array.from({ length: 20 }, () => ['area', 'stroke']).flat())
     })

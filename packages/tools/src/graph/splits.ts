@@ -1,4 +1,5 @@
 import type { ParamSchema } from '../define'
+import { displaceSheet } from '../displace/displace'
 import { gridSheet } from '../grid/grid'
 import { wavesSheet } from '../waves/waves'
 import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_SOCKETS, MAX_WIRES } from './limits'
@@ -42,6 +43,7 @@ export const wavesChain: readonly SplitStep[] = [
 /**
  * Displace: rows → `fill` (fill-below) → `hidden` (hidden-lines) → `pens` (spread-pens) → `join` (join-lines) →
  * `colours` (displace-colours) → `bg` (plain-background).
+ * `displaced-rows` is an old type: `subGraphs` replaces it in turn.
  */
 export const displaceChain: readonly SplitStep[] = [
     { suffix: '', type: 'displaced-rows', input: '' },
@@ -260,6 +262,42 @@ export const subGraphs = new Map<string, SubGraph>([
                 taper: { suffix: '', key: 'taper' },
                 focus: { suffix: '', key: 'focus' },
                 focusCenter: { suffix: '', key: 'focusCenter' },
+            },
+        },
+    ],
+    [
+        'displaced-rows',
+        {
+            name: 'Displaced Rows',
+            sheet: displaceSheet,
+            nodes: [
+                { suffix: 'hills', type: 'hills', x: 0, y: 0 },
+                { suffix: 'warp', type: 'warp', x: 140, y: 0 },
+                { suffix: 'freq', type: 'frequency', x: 280, y: 0 },
+                { suffix: '', type: 'lifted-rows', x: 460, y: 0 },
+            ],
+            wires: [
+                { from: 'hills', to: 'warp', input: 'field' },
+                { from: 'warp', to: 'freq', input: 'field' },
+                { from: 'freq', to: '', input: 'pattern' },
+            ],
+            // in the order of the old node
+            keys: {
+                rows: { suffix: '', key: 'rows' },
+                detail: { suffix: '', key: 'detail' },
+                marginX: { suffix: '', key: 'marginX' },
+                marginY: { suffix: '', key: 'marginY' },
+                amplitude: { suffix: '', key: 'amplitude' },
+                fill: { suffix: '', key: 'fill' },
+                flat: { suffix: '', key: 'flat' },
+                style: { suffix: 'hills', key: 'style' },
+                scale: { suffix: 'freq', key: 'frequency' },
+                octaves: { suffix: 'hills', key: 'octaves' },
+                warp: { suffix: 'warp', key: 'warp' },
+                seed: { suffix: 'hills', key: 'seed' },
+                coverage: { suffix: '', key: 'coverage' },
+                areaScale: { suffix: '', key: 'areaScale' },
+                softness: { suffix: '', key: 'softness' },
             },
         },
     ],

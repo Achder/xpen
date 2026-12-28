@@ -171,6 +171,9 @@ test('a stored user template with an old Displace core and a Merge node loads; t
     expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
         [
             'core',
+            'core-hills',
+            'core-warp',
+            'core-freq',
             'core-fill',
             'core-hidden',
             'core-pens',
@@ -183,7 +186,8 @@ test('a stored user template with an old Displace core and a Merge node loads; t
             'border',
         ].sort()
     )
-    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('displaced-rows')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('lifted-rows')
+    expect(t.graph.groups!.map((g) => g.name)).toEqual(['Displaced Rows'])
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.flat).toBe(false)
     const merge = t.graph.wires.filter((w) => w.to === 'n1')
     expect(merge.map((w) => [w.from, w.input]).sort()).toEqual([

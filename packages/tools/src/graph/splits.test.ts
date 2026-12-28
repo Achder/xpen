@@ -464,7 +464,8 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         old.exposed = old.exposed.filter((ref) => ref !== 'core.flat' && ref !== 'core.background')
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
-        expect(params('core')).toMatchObject({ flat: false, rows: 33, style: 'billow' })
+        expect(params('core')).toMatchObject({ flat: false, rows: 33 })
+        expect(params('core-hills')).toMatchObject({ style: 'billow' })
         expect(params('core-fill')).toEqual({})
         expect(params('core-join')).toEqual({})
         expect(params('core-pens')).toEqual({ pens: [2, 3] })
@@ -744,6 +745,55 @@ describe('a graph with the Wave Rows node of an older build', () => {
         expect(g.groups).toEqual([{ ...template.groups![0], inputs }])
         const tool = toolOf(g)
         expect(tool.resolve(valuesOf(g)).noiseScale).toBe(4)
+    })
+})
+
+describe('a graph with the Displaced Rows node of an older build', () => {
+    it('a stored displaced-rows graph loads as the graph of the template', () => {
+        const template = getTemplate('displace')!.graph
+        const changed = { rows: 33, scale: 7.25, style: 'billow', octaves: 3, seed: 0.21, warp: 1.5, softness: 0.4 }
+        const { rows, scale, style, octaves, seed, warp, softness } = changed
+        const values: Record<string, Record<string, unknown>> = {
+            core: { rows, softness },
+            'core-hills': { style, octaves, seed },
+            'core-warp': { warp },
+            'core-freq': { frequency: scale },
+        }
+        const moved = ['core-hills', 'core-warp', 'core-freq']
+        const unpinned = ['core.rows', 'core-hills.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const old = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => !moved.includes(n.id))
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...n.params, ...changed }
+                        return { id: 'core', type: 'displaced-rows', x: 0, y: 0, params, sockets: ['scale'] }
+                    }),
+                { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 45 } },
+            ],
+            wires: [...template.wires.filter((w) => !moved.includes(w.from)), wire('n1', 'core', 'scale')],
+            exposed: pins.map((ref) =>
+                ref.replace('core-freq.frequency', 'core.scale').replace(/^core-(hills|warp)\./, 'core.')
+            ),
+        }
+        const g = sanitizeGraph(old, getNodeType, template)!
+        const want = template.nodes.map((n) => {
+            const next = { ...n, params: { ...n.params, ...values[n.id] } }
+            return n.id === 'core-freq' ? { ...next, sockets: ['frequency'] } : next
+        })
+        expect(g.nodes.slice(0, -1)).toEqual(want)
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        const wires = [...template.wires, wire('n1', 'core-freq', 'frequency')]
+        expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+        expect(new Set(g.exposed)).toEqual(new Set(pins))
+        const inputs = [{ node: 'core-freq', input: 'frequency' }]
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Displaced Rows', outputs: ['core'] }])
+        expect(g.groups).toEqual([{ ...template.groups![0], inputs }])
+        // the range of Scale holds for the number too
+        expect(toolOf(g).resolve(valuesOf(g)).scale).toBe(30)
     })
 })
 
