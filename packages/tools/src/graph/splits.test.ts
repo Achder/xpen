@@ -10,6 +10,7 @@ import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
 import { orbSheet } from '../orb/orb'
 import { ribbonSheet } from '../ribbon/ribbon'
+import { toolFor } from '../registry'
 import { getTemplate, splitTemplate } from '../templates'
 import { hashOf, recordColor, sharedSpecMismatches } from '../test-variants'
 import { textSheet } from '../text/text'
@@ -19,6 +20,7 @@ import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import { groupPath, nodesIn } from './groups'
+import { MAX_SOCKETS } from './limits'
 import { getNodeType, nodeTypes } from './nodes'
 import { missingNodeTypes, panelSchema } from './panel'
 import { coreSplits, expandSplits, expandSubGraphs, gridChain, ringsChain, subGraphs, type SplitStep } from './splits'
@@ -845,6 +847,60 @@ describe('a graph with the Warped Grid node of an older build', () => {
             const raw = { ...old, nodes: old.nodes.map((n: Stored, i: number) => (i === 0 ? { ...n, type } : n)) }
             expect(expandSubGraphs(raw)).toBe(raw)
         }
+    })
+
+    it('moves a number wire, its socket and its place on a border', () => {
+        const old = warpedGraph()
+        old.groups = [
+            { id: 'g1', name: 'Mine', x: 0, y: 0, inputs: [{ node: 'core', input: 'xAmp' }], outputs: ['core'] },
+        ]
+        Object.assign(old.nodes[0], { group: 'g1', sockets: ['xAmp'] })
+        old.nodes.push({ id: 'n1', type: 'number', x: 0, y: 0, params: {} })
+        old.wires.push(wire('n1', 'core', 'xAmp'))
+        const g = sanitizeGraph(old)!
+        expect(g.wires.filter((w) => w.from === 'n1')).toEqual([wire('n1', 'core-displace', 'xAmount')])
+        expect(g.nodes.filter((n) => n.sockets).map((n) => [n.id, n.sockets])).toEqual([['core-displace', ['xAmount']]])
+        const border = [{ node: 'core-displace', input: 'xAmount' }]
+        expect(g.groups!.map((x) => [x.id, x.inputs])).toEqual([
+            ['g1', border],
+            ['core-group', border],
+        ])
+        const tool = toolFor(structureOf(g))
+        expect(Object.keys(tool.wired)).toEqual([tool.flatKey('core-displace', 'xAmount')])
+    })
+
+    it('keeps a shown socket with no wire', () => {
+        const old = warpedGraph()
+        old.nodes[0].sockets = ['noiseFreq']
+        const g = sanitizeGraph(old)!
+        expect(g.nodes.filter((n) => n.sockets).map((n) => [n.id, n.sockets])).toEqual([['core-freq', ['frequency']]])
+        expect(g.groups![0].inputs).toEqual([{ node: 'core-freq', input: 'frequency' }])
+    })
+
+    it('ignores bad sockets and wires of an old node', () => {
+        const plain = sanitizeGraph(warpedGraph())!
+        const load = (core: Stored) => {
+            const old = warpedGraph()
+            old.nodes[0] = core
+            old.nodes.push({ id: 'n1', type: 'number', x: 0, y: 0, params: {} })
+            old.wires.push(wire('n1', 'core', 'constructor'), wire('n1', 'core', '__proto__'), null)
+            old.groups = [{ id: 'g1', name: 'Mine', x: 0, y: 0, inputs: [{ node: 'core', input: '__proto__' }, 5] }, 7]
+            const g = sanitizeGraph(old)!
+            expect(g.wires).toEqual(plain.wires)
+            expect(g.groups!.map((x) => x.id)).toEqual(['g1', 'core-group'])
+            expect(g.groups![0].inputs).toEqual([])
+            const sockets = g.nodes.flatMap((n) => (n.sockets ?? []).map((input) => ({ node: n.id, input })))
+            expect(g.groups![1].inputs).toEqual(sockets)
+            return sockets
+        }
+        const core = warpedGraph().nodes[0]
+        const good = [{ node: 'core-displace', input: 'xAmount' }]
+        expect(load({ ...core, sockets: ['__proto__', 5, 'constructor', 'nope', 'fill', 'xAmp', 'xAmp'] })).toEqual(
+            good
+        )
+        expect(load({ ...core, sockets: [...Array(MAX_SOCKETS).fill('nope'), 'xAmp'] })).toEqual([])
+        expect(load({ ...core, sockets: 'xAmp' })).toEqual([])
+        expect(load(Object.assign(Object.create({ sockets: ['xAmp'] }), core))).toEqual([])
     })
 
     it('missingNodeTypes does not list it', () => {

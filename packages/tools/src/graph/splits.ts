@@ -1,6 +1,6 @@
 import type { ParamSchema } from '../define'
 import { gridSheet } from '../grid/grid'
-import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_WIRES } from './limits'
+import { MAX_EXPOSED, MAX_GROUPS, MAX_NODES, MAX_SOCKETS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import type { NodeLookup } from './types'
 
@@ -350,7 +350,8 @@ interface Replaced {
 /**
  * An untrusted stored graph with each node of an old type (`subGraphs`) replaced by its sub graph in a group at the
  * place of the node; the rest follows the rules of `expandSplits`, but no other node moves: the group is as wide as the
- * node was. null when the id of a new group is taken: the graph is invalid, as with the id of a new node.
+ * node was. Number wires and shown sockets go with their param. null when the id of a new group is taken: the graph is
+ * invalid, as with the id of a new node.
  */
 export function expandSubGraphs(raw: unknown): unknown {
     if (!isRecord(raw)) return raw
@@ -386,6 +387,13 @@ export function expandSubGraphs(raw: unknown): unknown {
         taken.add(r.group)
     }
 
+    /** The new place of a param of a replaced node; undefined for anything else. */
+    const moved = (id: unknown, key: unknown): { node: string; input: string } | undefined => {
+        const keys = typeof id === 'string' ? found.get(id)?.sub.keys : undefined
+        if (typeof id !== 'string' || typeof key !== 'string' || !keys || !Object.hasOwn(keys, key)) return undefined
+        return { node: partId(id, keys[key].suffix), input: keys[key].key }
+    }
+
     const out: unknown[] = []
     const newGroups: Rec[] = []
     const wires: unknown[] = []
@@ -398,31 +406,49 @@ export function expandSubGraphs(raw: unknown): unknown {
         }
         const stored = own(r.node, 'params')
         const old = isRecord(stored) ? stored : {}
+        const storedSockets = own(r.node, 'sockets')
+        const sockets = (Array.isArray(storedSockets) ? storedSockets.slice(0, MAX_SOCKETS) : []).flatMap(
+            (key: unknown) => moved(id, key) ?? []
+        )
         for (const n of r.sub.nodes) {
             const params: Rec = {}
             for (const [key, to] of Object.entries(r.sub.keys)) {
                 if (to.suffix === n.suffix && Object.hasOwn(old, key)) params[to.key] = old[key]
             }
-            out.push({ id: partId(id, n.suffix), type: n.type, x: r.x + n.x, y: r.y + n.y, group: r.group, params })
+            const newId = partId(id, n.suffix)
+            const next: Rec = { id: newId, type: n.type, x: r.x + n.x, y: r.y + n.y, group: r.group, params }
+            const shown = sockets.filter((s) => s.node === newId).map((s) => s.input)
+            if (shown.length > 0) next.sockets = shown
+            out.push(next)
         }
-        const group: Rec = { id: r.group, name: r.name, x: r.x, y: r.y, inputs: [], outputs: [id] }
+        const group: Rec = { id: r.group, name: r.name, x: r.x, y: r.y, inputs: sockets, outputs: [id] }
         if (r.level !== undefined) group.parent = r.level
         newGroups.push(group)
         for (const w of r.sub.wires) wires.push({ from: partId(id, w.from), to: partId(id, w.to), input: w.input })
     }
 
-    // The new wires come first, as in `expandSplits`. The output keeps the old id, so the stored wires stay.
+    // The new wires come first, as in `expandSplits`. The output keeps the old id, so a stored wire from it stays.
     const storedWires = own(raw, 'wires')
-    if (Array.isArray(storedWires)) wires.push(...storedWires.slice(0, MAX_WIRES))
+    for (const w of Array.isArray(storedWires) ? storedWires.slice(0, MAX_WIRES) : []) {
+        const to = isRecord(w) ? moved(own(w, 'to'), own(w, 'input')) : undefined
+        wires.push(isRecord(w) && to ? { ...w, to: to.node, input: to.input } : w)
+    }
+
+    const borders = groups.map((g) => {
+        const inputs = isRecord(g) ? own(g, 'inputs') : undefined
+        if (!isRecord(g) || !Array.isArray(inputs)) return g
+        const next = inputs
+            .slice(0, MAX_WIRES)
+            .map((s: unknown) => (isRecord(s) ? (moved(own(s, 'node'), own(s, 'input')) ?? s) : s))
+        return { ...g, inputs: next }
+    })
 
     const storedExposed = own(raw, 'exposed')
     const exposed = (Array.isArray(storedExposed) ? storedExposed.slice(0, MAX_EXPOSED) : []).map((e: unknown) => {
         if (typeof e !== 'string') return e
         const dot = e.indexOf('.')
-        const id = e.slice(0, dot)
-        const key = e.slice(dot + 1)
-        const keys = dot > 0 ? found.get(id)?.sub.keys : undefined
-        return keys && Object.hasOwn(keys, key) ? `${partId(id, keys[key].suffix)}.${keys[key].key}` : e
+        const to = dot > 0 ? moved(e.slice(0, dot), e.slice(dot + 1)) : undefined
+        return to ? `${to.node}.${to.input}` : e
     })
-    return { ...raw, nodes: out, wires, exposed, groups: [...groups, ...newGroups] }
+    return { ...raw, nodes: out, wires, exposed, groups: [...borders, ...newGroups] }
 }
