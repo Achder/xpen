@@ -350,6 +350,22 @@ describe('revealView', () => {
         for (const i of [...made, ...seen]) expect(inView(boxOf(i), next), i.id).toBe(true)
     })
 
+    // A very low editor after "Fit view": only the lowest items are at the height of the corners.
+    test.each([
+        { id: 'grid', copied: 'border', width: 500, x: 25, y: 97.9, zoom: 0.259 }, // needs a smaller zoom
+        { id: 'waves', copied: 'border', width: 600, x: 27.5, y: 98, zoom: 0.25 }, // has the smallest one
+    ])('a copy below the whole graph of $id: what was in view stays in view', ({ id, copied, ...at }) => {
+        const { graph } = getTemplate(id)!
+        const before = top(graph).items.map((i) => i.id)
+        const items = top(duplicateItems(graph, [copied])).items
+        const [made, others] = [false, true].map((old) => items.filter((i) => before.includes(i.id) === old))
+        const view = { ...at, height: 160, top: 52 }
+        const seen = others.filter((i) => inView(boxOf(i), view))
+        expect(seen.length).toBeGreaterThan(4)
+        const next = revealView(made, others, view)
+        for (const i of [...made, ...seen]) expect(inView(boxOf(i), next), i.id).toBe(true)
+    })
+
     test.each([1.7, 1.8, 1.9])('a new item at zoom %d in a very low editor is not behind the minimap', (zoom) => {
         const item = { x: 0, y: 0, inputs: [], outputs: [null] }
         // the item is right of the view

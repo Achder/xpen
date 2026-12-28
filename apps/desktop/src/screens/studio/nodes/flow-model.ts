@@ -137,6 +137,48 @@ function boundsOf(items: readonly ItemBox[]): Bounds {
     }
 }
 
+/** What is in the middle of `view` stays there with another zoom. */
+function zoomed(view: View, zoom: number): View {
+    const [x, y] = [view.width / 2, view.height / 2]
+    return {
+        ...view,
+        x: x - ((x - view.x) / view.zoom) * zoom,
+        y: y - ((y - view.y) / view.zoom) * zoom,
+        zoom,
+    }
+}
+
+/**
+ * The view with all `items` in view, without a margin and with the largest zoom up to the one of now; null when there
+ * is none. The items start at the toolbar: there the corners cover the least of them. A smaller zoom never makes less
+ * room there, so the search can halve the range.
+ */
+function tightView(items: readonly ItemBox[], view: View): View | null {
+    const boxes = items.map((i) => boundsOf([i]))
+    const topmost = Math.min(...boxes.map((b) => b.y))
+    const at = (zoom: number): View | null => {
+        const y = view.top - topmost * zoom
+        const isLow = (b: Bounds) => b.bottom * zoom + y > view.height - CORNERS.height
+        const min = Math.max(...boxes.map((b) => (isLow(b) ? CORNERS.left : 0) - b.x * zoom))
+        const max = Math.min(...boxes.map((b) => view.width - (isLow(b) ? CORNERS.right : 0) - b.right * zoom))
+        const next = { ...zoomed(view, zoom), y }
+        next.x = Math.max(min, Math.min(next.x, max))
+        return boxes.every((b) => inView(b, next)) ? next : null
+    }
+    const now = at(view.zoom)
+    if (now) return now
+    let best = at(MIN_ZOOM)
+    let [low, high] = [MIN_ZOOM, view.zoom]
+    // 10 halvings: nearer to the largest zoom than anyone can see
+    for (let i = 0; best && i < 10; i++) {
+        const zoom = (low + high) / 2
+        const next = at(zoom)
+        if (next) [best, low] = [next, zoom]
+        else high = zoom
+    }
+    return best
+}
+
 /**
  * The view that shows the new items `made`: `view` itself when it does, else the one that keeps the most of `others` in
  * view, with a smaller zoom only when there is no room.
@@ -157,9 +199,7 @@ export function revealView(made: readonly ItemBox[], others: readonly ItemBox[],
         const b = boundsOf(items)
         const fit = Math.min((area.right - area.left) / (b.right - b.x), (area.bottom - top) / (b.bottom - b.y))
         const zoom = Math.max(MIN_ZOOM, Math.min(view.zoom, fit))
-        // what is in the middle of the view stays there when the zoom changes
-        const x = width / 2 - ((width / 2 - view.x) / view.zoom) * zoom
-        const y = height / 2 - ((height / 2 - view.y) / view.zoom) * zoom
+        const { x, y } = zoomed(view, zoom)
         return {
             ...view,
             x: Math.max(Math.min(x, area.right - b.right * zoom), area.left - b.x * zoom),
@@ -171,7 +211,9 @@ export function revealView(made: readonly ItemBox[], others: readonly ItemBox[],
     const kept = (v: View) => seen.filter((i) => shows([i], v)).length
     const views = [[...made, ...seen], made].flatMap((items) => areas.map((area) => viewOf(items, area)))
     const [best] = views.filter((v) => shows(made, v)).sort((a, b) => kept(b) - kept(a) || b.zoom - a.zoom)
-    return best ?? viewOf(made, all)
+    // The areas take all items as one box with margins; with each item on its own there can still be room for all.
+    const tight = best && kept(best) === seen.length ? null : tightView([...made, ...seen], view)
+    return tight ?? best ?? viewOf(made, all)
 }
 
 /** From one column of new nodes to the next: a bit more than the width of an item, one step of a chain. */
