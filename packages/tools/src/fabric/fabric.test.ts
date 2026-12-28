@@ -531,11 +531,14 @@ describe('the pattern of a Cloth', () => {
     ])('the work of the cloth itself counts: %s', (_name, pattern) => {
         const p = defaults({ rows: 400, detail: 600, foldDepth: 0.6, tilt: 80 })
 
-        it.each([1, 10])('a sheet of 1000 × %i mm is refused', (h) => {
+        // 86 million points and more: a limit for the work of the pattern alone would leave them to the limit for points
+        it.each([
+            [1, 'This pattern needs too much calculation'],
+            [5, 'This pattern needs too much calculation'],
+            [20, 'The cloths of this graph have too many points'],
+        ])('a sheet of 1000 × %i mm is refused: %s', (h, message) => {
             const largest = { ...pattern, foldSize: 1.5, peak: 2 }
-            expect(() => count(workBudget(), p, largest, { w: 1000, h })).toThrow(
-                /too much calculation|too many points/
-            )
+            expect(() => count(workBudget(), p, largest, { w: 1000, h })).toThrow(message)
         })
 
         it('many cloths on one budget are refused', () => {

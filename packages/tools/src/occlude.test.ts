@@ -2,6 +2,7 @@ import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { draftPrepare } from './draft'
 import {
+    hidingBudget,
     joinByPen,
     joinLines,
     longEnough,
@@ -270,6 +271,17 @@ describe('occludeWork', () => {
             expect(got).toBeLessThan(100_000)
         }
     )
+
+    it('an outline with more crossings than fit in memory is refused, the same crossings in many shapes are not', () => {
+        // each edge crosses all 1,000 pixel rows of the frame
+        const zigzag = (edges: number) => Array.from({ length: edges + 1 }, (_, i) => [50, i % 2 ? 100 : 0]).flat()
+        const spend = (shapes: OccludeShape[]) => () => hidingBudget()(occludeWork(shapes, frame))
+        const refused = 'Hidden Lines needs too much calculation'
+        expect(spend([{ lines: [], fill: [zigzag(90_000)] }])).toThrow(refused)
+        // the contours of one shape count together
+        expect(spend([{ lines: [], fill: Array(10).fill(zigzag(9_000)) }])).toThrow(refused)
+        expect(spend(Array(10).fill({ lines: [], fill: [zigzag(9_000)] }))).not.toThrow()
+    })
 
     it('leaves out what is not a number, and still counts the rest', () => {
         const rest = work([line, line], [square(20, 20, 60)])

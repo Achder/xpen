@@ -4,6 +4,8 @@ import { isDraft } from './draft'
 
 /** Mask pixels at most; larger frames get coarser pixels. */
 const MAX_PIXELS = 16_000_000
+/** Mask pixel size (mm) of a full result. */
+const FULL_RES = 0.1
 /** Visible pieces shorter than this are dropped: on paper they are only dots of the pen tip. */
 export const MIN_PIECE_MM = 0.5
 /**
@@ -38,7 +40,12 @@ export interface OccludeShape {
  * The mask reaches half the longer frame side past each side; lines further out are never hidden (they are clipped
  * later anyway). A draft uses `draftRes`-mm pixels when they are coarser.
  */
-export function occlude(shapes: readonly OccludeShape[], frame: Size, res = 0.1, draftRes = DRAFT_RES): number[][] {
+export function occlude(
+    shapes: readonly OccludeShape[],
+    frame: Size,
+    res = FULL_RES,
+    draftRes = DRAFT_RES
+): number[][] {
     return occludePieces(shapes, frame, res, draftRes, MIN_PIECE_MM).out
 }
 
@@ -49,7 +56,7 @@ export function occlude(shapes: readonly OccludeShape[], frame: Size, res = 0.1,
 export function occludeGeometry(
     shapes: readonly OccludeShape[],
     frame: Size,
-    res = 0.1,
+    res = FULL_RES,
     draftRes = DRAFT_RES,
     minPiece = MIN_PIECE_MM
 ): Geometry {
@@ -127,6 +134,12 @@ const SORT_WORK = 0.25
 /** Of one word of 32 mask pixels. */
 const WORD_WORK = 0.07
 
+/**
+ * The most crossings of the outlines of one shape with the pixel rows. `fill` keeps all of them at the same time, 8 bytes
+ * each and an eighth more: 360 MB. The work limit alone would let a shape have gigabytes.
+ */
+const MAX_CROSSINGS = 40_000_000
+
 /** The part of the mask that the outlines of a shape reach, in mm, as far as they cross pixel rows. */
 interface Reach {
     x0: number
@@ -136,12 +149,14 @@ interface Reach {
 }
 
 /**
- * About how much work `occlude` has with these shapes, without doing it; one unit takes about 8 ns. It always counts
- * the pixels of the full result, so that a draft is refused when the full result is. The two loops over points are
- * functions of their own: as one function they took up to 20 times as long in JavaScriptCore.
+ * About how much work `occludeGeometry` has with these shapes, without doing it; one unit takes about 8 ns. Infinity:
+ * a shape has more than `MAX_CROSSINGS`. It always counts the pixels of the full result, so a draft gets the same answer
+ * as the full result as far as its lines are the same; a source that draws them coarser can count a little less. The
+ * two loops over points are functions of their own: as one function they took about 15 times as long for Waves and
+ * Fabric in JavaScriptCore.
  */
-export function occludeWork(shapes: readonly OccludeShape[], frame: Size, fullRes = 0.1): number {
-    const mask = maskOf(shapes, frame, fullRes)
+export function occludeWork(shapes: readonly OccludeShape[], frame: Size): number {
+    const mask = maskOf(shapes, frame, FULL_RES)
     const { res, i0, j0, W, H } = mask
     const [left, right, top, bottom] = [i0 * res, (i0 + W) * res, j0 * res, (j0 + H) * res]
     let work = ((W * H) / 32) * WORD_WORK
@@ -154,6 +169,7 @@ export function occludeWork(shapes: readonly OccludeShape[], frame: Size, fullRe
             crossings += heightOf(p, top, bottom, reach) / res
         }
         if (crossings === 0) continue
+        if (crossings > MAX_CROSSINGS) return Infinity
         const rows = (reach.y1 - reach.y0) / res
         const width = Math.max(0, Math.min(right, reach.x1) - Math.max(left, reach.x0)) / res
         // a closed outline has two crossings in a row at least
@@ -424,8 +440,9 @@ function fill(
         upAt[j + 1] += upAt[j]
         downAt[j + 1] += downAt[j]
     }
-    if (sc.ups.length < upAt[jhi + 1]) sc.ups = new Float64Array(upAt[jhi + 1] * 2)
-    if (sc.downs.length < downAt[jhi + 1]) sc.downs = new Float64Array(downAt[jhi + 1] * 2)
+    // an eighth more than now, so that shapes that grow a little each time do not need new arrays each time
+    if (sc.ups.length < upAt[jhi + 1]) sc.ups = new Float64Array(Math.ceil(upAt[jhi + 1] * 1.125))
+    if (sc.downs.length < downAt[jhi + 1]) sc.downs = new Float64Array(Math.ceil(downAt[jhi + 1] * 1.125))
     const { ups, downs } = sc
     // pass 2: write the crossings; afterwards at[j] is where row j ends (it was moved on as a write cursor)
     for (const p of contours) {
