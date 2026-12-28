@@ -236,7 +236,10 @@ const RAD = Math.PI / 180
 const DRAFT_STEP_MM = 2
 /** The grid makes room for the values of a pattern up to this: Folds with Ripples has at most 1.35. */
 const MAX_PEAK = 2
-/** The same for its sideways move, as a part of the mean side of the sheet: Folds has at most 0.14. */
+/**
+ * The same for its sideways move, as a part of the mean side of the sheet: Folds has at most 0.14 when that side is about
+ * 1 mm or more.
+ */
 const MAX_SIDE = 0.25
 /** The farthest that a pattern moves a point, as a value and in mm: a very large one stays finite. */
 const MAX_MOVE = 1e6
@@ -376,8 +379,9 @@ function fabricGrid(p: P, frame: Size, pattern: Field, spend: Spend): Data {
     const top = frame.h / 2 - (rows * spacing) / 2
     const drawCols = p.lines !== 'rows'
     const fullCols = Math.max(1, Math.round((Math.max(20, p.detail) * (frame.w + 2 * bleedX)) / frame.w))
-    // the work of the full grid, in a draft too: the same graph is always refused or never
-    spend(pattern.cost(FULL_TOLERANCE), (rows + 1) * (fullCols + 1))
+    // the work of the full grid, in a draft too: the same graph is always refused or never; + 1 for the cloth itself, as
+    // a pattern can cost nothing
+    spend(pattern.cost(FULL_TOLERANCE) + 1, (rows + 1) * (fullCols + 1))
     const step = (frame.w + 2 * bleedX) / fullCols
     const colStep = Math.max(1, Math.round(spacing / step))
     // A draft keeps every f-th grid column only (the last one stays at the right edge). Column lines stay in place, so

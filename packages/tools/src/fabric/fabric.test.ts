@@ -12,7 +12,7 @@ import { expectRefusedTogether, noRun } from '../graph/test-nodes'
 import type { AnyNodeType, ShapeLines } from '../graph/types'
 import { bendNode, foldsNode, ripplesNode } from '../nodes/folds'
 import { hillsNode } from '../nodes/hills'
-import { combineNode, frequencyNode, shiftNode, waveNode } from '../nodes/patterns'
+import { combineNode, frequencyNode, remapNode, shiftNode, waveNode } from '../nodes/patterns'
 import type { PackedParts } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
 import { fabricTool, toolFor } from '../registry'
@@ -469,7 +469,37 @@ describe('the pattern of a Cloth', () => {
         expect(size(clothOf(p, { ...pattern, peak: -5, sideMax: () => -1e9 }))).toBeGreaterThan(400 * 600)
     })
 
-    it('the largest settings of Fabric are not refused', () => {
+    /** Counts the work of a cloth on `budget` and stops there: the grid is not made. */
+    const count = (budget: Spend, p: Params, pattern: Field, f = frame) =>
+        clothOf(p, pattern, f, {
+            ...noRun,
+            spend(cost, places) {
+                budget(cost, places)
+                throw new Error('counted')
+            },
+        })
+
+    describe.each([
+        ['no pattern', ZERO_FIELD],
+        ['a constant', remapNode.lineArt({ min: 1, max: 1, clamp: false }, at, { field: wave }, undefined)],
+    ])('the work of the cloth itself counts: %s', (_name, pattern) => {
+        const p = defaults({ rows: 400, detail: 600, foldDepth: 0.6, tilt: 80 })
+
+        it.each([1, 10])('a sheet of 1000 × %i mm is refused', (h) => {
+            const largest = { ...pattern, foldSize: 1.5, peak: 2 }
+            expect(() => count(workBudget(), p, largest, { w: 1000, h })).toThrow('too much calculation')
+        })
+
+        it('many cloths on one budget are refused', () => {
+            const budget = workBudget()
+            const one = () => count(budget, p, pattern, { w: 180, h: 267 })
+            expect(one).toThrow('counted')
+            for (let i = 0; i < 150; i++) expect(one).toThrow()
+            expect(one).toThrow('too much calculation')
+        })
+    })
+
+    it('the largest settings of Fabric need less than half of the work limit', () => {
         const p = defaults({
             ...{ rows: 400, detail: 600, folds: 6, foldScale: 1.5, foldDepth: 0.6, noise: 1, slide: 1, tilt: 80 },
             ...{ warp: 1, lines: 'both' },
@@ -479,15 +509,8 @@ describe('the pattern of a Cloth', () => {
             { w: 97.3, h: 401.7 },
         ]) {
             const budget = workBudget()
-            const spent: number[] = []
-            // only the budget: the grid is not made
-            const spend = (cost: number, places: number) => {
-                budget(cost, places)
-                spent.push(places)
-                throw new Error('counted')
-            }
-            expect(() => clothOf(p, patternOf(p), f, { ...noRun, spend })).toThrow('counted')
-            expect(spent[0]).toBeGreaterThan(400 * 600)
+            const twice: Spend = (cost, places) => budget(2 * cost, places)
+            expect(() => count(twice, p, patternOf(p), f)).toThrow('counted')
         }
     })
 
