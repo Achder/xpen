@@ -26,15 +26,21 @@ export function panelSchema(graph: Graph, selected: string | null): ParamSchema 
         return all ? node === selected : (!inside || inside.has(node)) && exposed.has(`${node}.${key}`)
     })
     // A node gets its name in all its sections when another node of its type shows params, or when it is a source (no
-    // inputs) and another source shows params: sources share sections and labels ("Background", "Bg Angle"). A section
-    // alone gets the name when another node shows a param with the same section and label.
+    // inputs) and another source shows params: sources share sections and labels ("Background", "Bg Angle"). A number
+    // node is no source: it has a section of its own. A section alone gets the name when another node shows a param with
+    // the same section and label.
     // The nodes of an outermost group count as one source, and the name is the one of the group. Two of its nodes that
     // share a type or a label get their own names.
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
     /** Node id → its outermost group, else the node itself. */
     const unitOf = new Map(graph.nodes.map((n) => [n.id, groupPath(graph, n.group ?? null)[0]?.id ?? n.id]))
     const sourceUnits = new Set(
-        graph.nodes.filter((n) => getNodeType(n.type)?.inputs.length === 0).map((n) => unitOf.get(n.id)!)
+        graph.nodes
+            .filter((n) => {
+                const type = getNodeType(n.type)
+                return type?.inputs.length === 0 && type.output !== 'number'
+            })
+            .map((n) => unitOf.get(n.id)!)
     )
     const shownOf = new Map<string, Set<string>>()
     const shownSources = new Set<string>()

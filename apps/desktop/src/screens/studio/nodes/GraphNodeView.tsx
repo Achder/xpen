@@ -43,10 +43,13 @@ const Cut = ({ text }: { text: string }) => (
     </div>
 )
 
-/** One row for each socket of a side, with its label. */
+/**
+ * One row for each socket of a side, with its label. The space below is a margin, not padding: the handle is at the
+ * middle of the row, so the row must be only as high as the text.
+ */
 function SocketRows({ type, sockets }: { type: 'source' | 'target'; sockets: readonly FlowSocket[] }) {
     return sockets.map((socket) => (
-        <div key={socket.handle} className={cn('relative px-3 pb-1.5 text-muted', type === 'source' && 'text-right')}>
+        <div key={socket.handle} className={cn('relative mb-1.5 px-3 text-muted', type === 'source' && 'text-right')}>
             <Cut text={socket.label} />
             <SocketHandle type={type} socket={socket} />
         </div>

@@ -106,6 +106,17 @@ it('an offset copy skips a wired param and slider ends, and is unchanged for Fre
     expect(Math.max(...moves)).toBeLessThanOrEqual(0.03 * 500 + 0.001)
 })
 
+it('an offset copy moves a Number with equal slider ends by a part of its value only', () => {
+    const tool = toolOf(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }))
+    const [value, min, max] = ['value', 'min', 'max'].map((key) => tool.flatKey('n1', key))
+    const params = { ...defaultParams(tool.params), [value]: 100, [min]: 5, [max]: 5 }
+    const moves = Array.from({ length: 200 }, (_, i) =>
+        Math.abs((offsetParams(tool, params, i / 200)[value] as number) - 100)
+    )
+    expect(Math.max(...moves)).toBeGreaterThan(1)
+    expect(Math.max(...moves)).toBeLessThanOrEqual(0.08 * 100 + 0.001)
+})
+
 describe('offset strength', () => {
     const tool = tools.find((t) => canOffset(t, defaultParams(t.params)))!
     const params = defaultParams(tool.params)

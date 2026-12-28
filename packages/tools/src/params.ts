@@ -120,13 +120,18 @@ export function sanitizeParams(schema: ParamSchema, raw: unknown): Values {
     return out
 }
 
-/** The slider ends for these values: sorted, inside the range of the spec; `min` and `max` of the spec when equal. */
-export function sliderRange(spec: NumberSpec, values: Values): { min: number; max: number } {
-    const own = { min: spec.min, max: spec.max }
-    if (!spec.slider) return own
+/** The slider ends for these values: sorted, inside the range of the spec. They can be equal. */
+export function sliderEnds(spec: NumberSpec, values: Values): { min: number; max: number } {
+    if (!spec.slider) return { min: spec.min, max: spec.max }
     const end = (at: number | string) => clamp(typeof at === 'string' ? (values[at] as number) : at, spec.min, spec.max)
     const [a, b] = [end(spec.slider.min), end(spec.slider.max)]
-    return a === b ? own : { min: Math.min(a, b), max: Math.max(a, b) }
+    return { min: Math.min(a, b), max: Math.max(a, b) }
+}
+
+/** The range the slider shows: its ends, or `min` and `max` of the spec when they are equal. */
+export function sliderRange(spec: NumberSpec, values: Values): { min: number; max: number } {
+    const ends = sliderEnds(spec, values)
+    return ends.min === ends.max ? { min: spec.min, max: spec.max } : ends
 }
 
 export function visibleParams(schema: ParamSchema, values: Values, mode: Mode): string[] {

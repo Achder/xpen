@@ -36,7 +36,7 @@ export const numberNode = defineNode({
             section: 'Number',
             default: 1,
             slider: endSlider,
-            hint: 'The right end of the Value slider. It does not limit the number.',
+            hint: 'The right end of the Value slider. It does not limit the number. A larger value is good for counts, for example columns.',
         },
     },
     lineArt: ({ value }) => value,

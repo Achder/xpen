@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ParamSchema } from '../define'
-import { addNode, setExposed } from './edit'
+import { addNode, connect, setExposed } from './edit'
 import { getNodeType } from './nodes'
 import { exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { groupItems, renameGroup } from './groups'
@@ -166,6 +166,24 @@ describe('the panel of Grid', () => {
     it('a group with no source in it is no source', () => {
         const g = groupItems(withRings(), ['core-pens', 'core-join'])
         expect(rows(panelSchema(g, null)).slice(16, 34)).toEqual(rest)
+    })
+
+    it('a pinned Number node names no other section', () => {
+        const { owners } = toolOf(grid())
+        let g = addNode(grid(), 'number', { x: 0, y: 0 })
+        for (const { node, key } of [owners.xAmp, owners.yAmp]) g = connect(g, { from: 'n1', to: node, input: key })
+        expect(g.wires.filter((w) => w.from === 'n1')).toHaveLength(2)
+        g = setExposed(g, ['n1.value'], true)
+        const number = (key: string, section: string) => [section, key, 'Value']
+        expect(rows(panelSchema(g, null))).toEqual([...source, ...rest, number('value', 'Number')])
+        // two of them are told apart by their names
+        const two = setExposed(addNode(g, 'number', { x: 0, y: 0 }), ['n2.value'], true)
+        expect(rows(panelSchema(two, null))).toEqual([
+            ...source,
+            ...rest,
+            number('value', 'Number · Number'),
+            number('n2.value', 'Number · Number 2'),
+        ])
     })
 
     it('a selected group shows its pinned params', () => {

@@ -1,6 +1,6 @@
 // The offset copy: the same artwork with some line-art params nudged at random, plotted before the original (often
 // with another pen color) on the same sheet.
-import { sanitizeParams, sliderRange, visibleParams, type ParamValue, type Point } from '@xpen/tools'
+import { sanitizeParams, sliderEnds, visibleParams, type ParamValue, type Point } from '@xpen/tools'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { AnyTool } from './prepare-runner'
 
@@ -65,7 +65,8 @@ export function offsetParams(
         const spec = tool.params[key]
         if (spec.kind === 'number') {
             const v = params[key] as number
-            const { min, max } = sliderRange(spec, resolved)
+            // equal ends give no range: then only the value and the step count
+            const { min, max } = sliderEnds(spec, resolved)
             const amp = k * Math.max(Math.abs(v) * OF_VALUE, (max - min) * OF_RANGE, spec.step)
             out[key] = sanitizeParams({ [key]: spec }, { [key]: v + a * amp })[key]
         } else {
