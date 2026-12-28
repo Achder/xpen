@@ -67,6 +67,29 @@ it.each<[string, (field: Field) => Field]>([
     expect(equalCount(angle, length)).toBeLessThan(5)
 })
 
+it('frequency scales the place, the lane and z', () => {
+    const doubled = frequencyNode.lineArt({ frequency: 2 }, ctx, { field: drift() }, undefined)
+    const at = strandPlaces(31.7, 1, 0.05)
+    const want = Array.from(along, (x) => simplex3(x * 2, (0.3141 + at.strand!.seed) * 1000 + 31.7 * 2, 0.05 * 2))
+    expect(equalCount(read(doubled, at), want)).toBe(along.length)
+})
+
+it.each<[string, (field: Field) => Field]>([
+    ['Warp', (field) => warpNode.lineArt({ warp: 0.5 }, ctx, { field }, undefined)],
+    ['Bend', (field) => bendNode.lineArt({ warp: 0.5, warpScale: 0.6 }, ctx, { field }, undefined)],
+])('%s makes new places, which lie on no strand', (_name, change) => {
+    const seen: Places[] = []
+    const recorder: Field = {
+        cost: () => 1,
+        sample: (at, _ctx, out) => {
+            seen.push(at)
+            out.fill(0)
+        },
+    }
+    read(change(recorder), strandPlaces(31.7, 1, 0.05))
+    expect(seen.map((at) => at.strand)).toEqual([undefined])
+})
+
 it('shift moves drift along the line', () => {
     const shifted = shiftNode.lineArt({ x: 0.1, y: 0 }, ctx, { field: drift() }, undefined)
     const want = read(drift(), strandPlaces(31.7, 1, 0.05))
@@ -79,10 +102,12 @@ it('shift moves drift along the line', () => {
     read(shifted, moved).forEach((v, i) => expect(v).toBeCloseTo(want[i], 9))
 })
 
-it('drift on a flat sheet changes in x and y', () => {
+it('drift on a flat sheet is noise in x and y', () => {
     const steps = Float64Array.from({ length: 50 }, (_, i) => i / 50)
     const still = new Float64Array(50).fill(0.3)
     for (const at of [flatPlaces(steps, still), flatPlaces(still, steps)]) {
+        const want = Array.from(at.x, (x, i) => simplex3(x, 0.3141 * 1000 + at.y[i], 0))
+        expect(equalCount(read(drift(), at), want)).toBe(50)
         expect(new Set(read(drift(), at)).size).toBeGreaterThan(45)
     }
 })
