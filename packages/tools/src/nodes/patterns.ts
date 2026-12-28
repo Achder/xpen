@@ -318,7 +318,7 @@ function combineCost(a: Field, b: Field): Field['cost'] {
         const done = known.get(tolerance)
         if (done !== undefined) return done
         let sum = a.cost(tolerance / 2, limit) + PASS_COST
-        if (sum <= limit) sum += b.cost(tolerance / 2, limit - sum)
+        if (sum <= limit) sum += b.cost(tolerance / 2, limit - sum) + PASS_COST
         if (sum > limit) return Infinity
         known.set(tolerance, sum)
         return sum
@@ -347,7 +347,7 @@ export const combineNode = defineNode({
                 { value: 'max', label: 'Maximum' },
             ],
             default: 'add',
-            hint: 'How the two patterns become one.',
+            hint: 'How the two patterns become one. With one wire, that pattern passes through.',
         },
     },
     lineArt({ operation }, _ctx, { a, b }) {

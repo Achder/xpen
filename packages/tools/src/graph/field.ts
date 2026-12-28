@@ -6,7 +6,10 @@ export interface FieldContext {
     shiftY: number
     /** 1: a second pattern, independent of the first. */
     variant: 0 | 1
-    /** The error that the caller accepts in a value. */
+    /**
+     * The error that the caller accepts in a value. The rules by which a node passes it on assume patterns from -1 to 1:
+     * with larger values the error can be larger.
+     */
     tolerance: number
 }
 /** Places as parts of the frame (0 to 1); z is 0 for a flat source. */

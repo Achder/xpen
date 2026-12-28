@@ -166,8 +166,8 @@ describe('pattern nodes', () => {
         const costs = [1e-4, 0.01, 0.1].map((tolerance) => {
             calls = 0
             field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance }, new Float64Array(1))
-            // one pass for each octave, and one each for Shift, Combine and Remap
-            expect(field.cost(tolerance)).toBeCloseTo(calls + PASS_COST * (calls + 3), 9)
+            // one pass for each octave, one each for Shift and Remap, two for Combine
+            expect(field.cost(tolerance)).toBeCloseTo(calls + PASS_COST * (calls + 4), 9)
             return calls
         })
         expect(costs[0]).toBeGreaterThan(costs[1])
