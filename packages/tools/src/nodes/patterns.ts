@@ -240,27 +240,30 @@ export const octavesNode = defineNode({
     inputs: [field],
     output: 'field',
     params: { octaves: gridSheet.octaves, lacunarity: gridSheet.lacunarity, gain: gridSheet.gain },
-    lineArt: ({ octaves, lacunarity, gain }, _ctx, { field: input }) => ({
-        seed: input.seed,
-        cost: octavesCost(octaves, gain, input),
-        sample(at, ctx, out) {
-            const n = at.x.length
-            const count = usefulOctaves({ octaves, gain }, ctx.tolerance)
-            const one = new Float64Array(n)
-            const { variant, tolerance } = ctx
-            let { scale, shiftX, shiftY } = ctx
-            let amp = 0.5
-            out.fill(0, 0, n)
-            for (let o = 0; o < count; o++) {
-                input.sample(at, { scale, shiftX, shiftY, variant, tolerance: tolerance / amp }, one)
-                for (let i = 0; i < n; i++) out[i] += amp * one[i]
-                scale *= lacunarity
-                shiftX *= lacunarity
-                shiftY *= lacunarity
-                amp *= gain
-            }
-        },
-    }),
+    lineArt({ octaves, lacunarity, gain }, _ctx, { field: input }) {
+        if (input === ZERO_FIELD) return input
+        return {
+            seed: input.seed,
+            cost: octavesCost(octaves, gain, input),
+            sample(at, ctx, out) {
+                const n = at.x.length
+                const count = usefulOctaves({ octaves, gain }, ctx.tolerance)
+                const one = new Float64Array(n)
+                const { variant, tolerance } = ctx
+                let { scale, shiftX, shiftY } = ctx
+                let amp = 0.5
+                out.fill(0, 0, n)
+                for (let o = 0; o < count; o++) {
+                    input.sample(at, { scale, shiftX, shiftY, variant, tolerance: tolerance / amp }, one)
+                    for (let i = 0; i < n; i++) out[i] += amp * one[i]
+                    scale *= lacunarity
+                    shiftX *= lacunarity
+                    shiftY *= lacunarity
+                    amp *= gain
+                }
+            },
+        }
+    },
 })
 
 /** Makes the pattern of the input tighter or wider. */

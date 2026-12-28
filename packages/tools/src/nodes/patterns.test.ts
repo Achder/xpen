@@ -103,7 +103,11 @@ describe('pattern nodes', () => {
         }
     })
 
-    it('Frequency and Shift with no pattern are no pattern', () => {
+    it('Octaves, Frequency and Shift with no pattern are no pattern', () => {
+        // also a long chain, which costs nothing
+        let chained = ZERO_FIELD
+        for (let i = 0; i < 180; i++) chained = octaves(chained, 16, 2, 1)
+        expect(chained).toBe(ZERO_FIELD)
         expect(frequency(ZERO_FIELD, 3)).toBe(ZERO_FIELD)
         expect(shiftNode.lineArt({ x: 0.5, y: 0 }, ctx, { field: ZERO_FIELD }, undefined)).toBe(ZERO_FIELD)
     })
@@ -124,14 +128,13 @@ describe('pattern nodes', () => {
         expect(seen.map((s) => [s.scale, s.shiftX, s.shiftY])).toEqual([[12, 20, 28]])
     })
 
-    // Each octave reads all places again, also of an input with no pattern. A stored graph can hold such a chain.
-    it.each<[string, boolean, (i: number) => number]>([
-        ['a field of cost 0', true, () => 1],
-        ['no wire into the first one', false, () => 1],
-        ['180 different gains', true, (i) => 1 - i * 0.001],
-    ])('a chain of 180 Octaves of 16 octaves with no pattern is refused: %s', (_name, wired, gain) => {
+    // Each octave reads all places again, also of an input that costs nothing. A stored graph can hold such a chain.
+    it.each<[string, (i: number) => number]>([
+        ['equal gains', () => 1],
+        ['180 different gains', (i) => 1 - i * 0.001],
+    ])('a chain of 180 Octaves of 16 octaves on a field of cost 0 is refused: %s', (_name, gain) => {
         let calls = 0
-        let field: Field = wired ? { ...ZERO_FIELD, cost: () => (calls++, 0) } : ZERO_FIELD
+        let field: Field = { ...ZERO_FIELD, cost: () => (calls++, 0) }
         for (let i = 0; i < 180; i++) field = octaves(field, 16, 2, gain(i))
         expect(() => workBudget()(field.cost(1e-4), 1)).toThrow('too much calculation')
         expect(calls).toBeLessThan(200_000)
