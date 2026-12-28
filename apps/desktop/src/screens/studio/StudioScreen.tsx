@@ -39,6 +39,7 @@ import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
 import { layerPensForFile, samePenMap } from './match-pens'
 import { OffsetCopyPanel } from './OffsetCopyPanel'
+import { GroupName, ShowOnGroup } from './nodes/GroupPanel'
 import { SplitHandle } from './nodes/SplitHandle'
 import { ParamPanel } from './ParamPanel'
 import { PlotPanel } from './PlotPanel'
@@ -182,6 +183,7 @@ export function StudioScreen({
     const selectedItem = graph.groups?.some((g) => g.id === selected && g.parent === level) ? selected : selectedNode
     /** What the panel is about; null: the whole graph. */
     const shownItem = selectedItem ?? open
+    const shownGroup = graph.groups?.find((g) => g.id === shownItem)
     const schema = useMemo(() => panelSchema(graph, shownItem), [graph, shownItem])
     const noParams = selectedNode === null ? 'This group has no pinned parameters' : 'This node has no parameters'
     const pins = useMemo(() => {
@@ -470,6 +472,10 @@ export function StudioScreen({
                                 </Button>
                             )}
                         </div>
+                        {shownGroup && <GroupName templateId={templateId} group={shownGroup} />}
+                        {open !== null && selectedItem !== null && (
+                            <ShowOnGroup templateId={templateId} graph={graph} open={open} item={selectedItem} />
+                        )}
                         {Object.keys(schema).length === 0 ? (
                             <p className="text-sm text-muted">{noParams}.</p>
                         ) : (

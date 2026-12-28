@@ -21,6 +21,7 @@ import { findTemplate } from '../../../state/templates'
 import { AddNodeMenu } from './AddNodeMenu'
 import { deleteAllowed, flowEdges, flowNodes, freeSpot, wireOf, type FlowNode, type Level } from './flow-model'
 import { flowNodeTypes } from './GraphNodeView'
+import { GroupActions, type GroupKeys } from './GroupActions'
 import { GroupPath } from './GroupPath'
 import { TemplateActions } from './TemplateActions'
 
@@ -49,7 +50,12 @@ function singleSelected(nodes: readonly FlowNode[]): string | null {
 /** The nodes with only `id` selected (none for null); the same array when that is already the selection. */
 function withSelection(nodes: FlowNode[], id: string | null): FlowNode[] {
     if (singleSelected(nodes) === id) return nodes
-    return nodes.map((n) => (!!n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))
+    return selectOnly(nodes, id === null ? [] : [id])
+}
+
+/** The nodes with exactly `ids` selected. */
+function selectOnly(nodes: FlowNode[], ids: readonly string[]): FlowNode[] {
+    return nodes.map((n) => (!!n.selected === ids.includes(n.id) ? n : { ...n, selected: !n.selected }))
 }
 
 /**
@@ -88,16 +94,19 @@ function AddNode({
     )
 }
 
-/** Whether a key goes to a text field, which has its own use for Escape. */
+/** Whether a key goes to a text field, which has its own use for it. */
 const inTextField = (target: Element) => target.matches('input, textarea, select, [contenteditable]')
 
 /**
  * The graph of a template as nodes and wires, one level at a time: the top level or the content of the open group.
- * Double-click or Enter on a group opens it, Escape goes one level up.
+ * Double-click or Enter on a group opens it, Escape goes one level up. Mod+G groups the selected items, Mod+Shift+G
+ * dissolves the selected group, Mod+D duplicates the selected items.
  */
 export default function NodeEditor(props: NodeEditorProps) {
     const { templateId, graph, open, onOpen } = props
     const container = useRef<HTMLDivElement>(null)
+    /** The actions of the open level: it has the selection. */
+    const actions = useRef<GroupKeys>(null)
 
     // The item with the focus goes away with its level: the editor itself takes the focus, so that its keys still work.
     // The same function until `onOpen` changes: the library passes it to every node, and a new one renders them all.
@@ -112,7 +121,18 @@ export default function NodeEditor(props: NodeEditorProps) {
     function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
         // React also reports the keys of a dialog that is opened from here but sits elsewhere in the document.
         if (!(e.target instanceof Element) || !e.currentTarget.contains(e.target)) return
-        if (e.key === 'Escape' && open !== null && !inTextField(e.target)) {
+        const letter = e.key.toLowerCase()
+        const isAction = letter === 'g' || (letter === 'd' && !e.shiftKey)
+        if (isAction && (e.metaKey || e.ctrlKey) && !e.altKey) {
+            // the add menu is a dialog
+            if (inTextField(e.target) || e.target.closest('[role="dialog"]')) return
+            // also when there is nothing to do: the browser would search or set a bookmark
+            e.preventDefault()
+            if (e.repeat) return
+            if (letter === 'd') actions.current?.duplicate()
+            else if (e.shiftKey) actions.current?.ungroup()
+            else actions.current?.group()
+        } else if (e.key === 'Escape' && open !== null && !inTextField(e.target)) {
             openLevel(groupPath(graph, open).at(-2)?.id ?? null)
         } else if (e.key === 'Enter' && e.target.matches('.react-flow__node')) {
             // The library selects the node with this key too; that selection goes away with the level.
@@ -130,7 +150,7 @@ export default function NodeEditor(props: NodeEditorProps) {
             onKeyDown={onKeyDown}
         >
             {/* A new flow for each level: it measures the items and fits the view as on opening the editor. */}
-            <LevelFlow key={open ?? ''} {...props} onOpen={openLevel} containerRef={container} />
+            <LevelFlow key={open ?? ''} {...props} onOpen={openLevel} containerRef={container} actionsRef={actions} />
             {/* Not part of the level: a name typed here stays when another level opens. Above the panels of the flow. */}
             <Panel position="top-right" className="z-10">
                 <TemplateActions templateId={templateId} graph={graph} />
@@ -151,7 +171,11 @@ function LevelFlow({
     open,
     onOpen,
     containerRef,
-}: NodeEditorProps & { containerRef: RefObject<HTMLDivElement | null> }) {
+    actionsRef,
+}: NodeEditorProps & {
+    containerRef: RefObject<HTMLDivElement | null>
+    actionsRef: RefObject<GroupKeys | null>
+}) {
     const level = useMemo(() => levelOf(graph, open), [graph, open])
     const [nodes, setNodes] = useState(() => withSelection(flowNodes([], level), selected))
     const [edges, setEdges] = useState(() => flowEdges([], level))
@@ -174,6 +198,28 @@ function LevelFlow({
         },
         []
     )
+
+    /**
+     * Runs a store action and selects the items that it brings to this level: the group, its content or the copies.
+     * False when nothing changed.
+     */
+    function editItems(action: () => void): boolean {
+        // a dragged item that goes away would leave the undo step of the drag open
+        if (dragging.current) return false
+        action()
+        const after = useStudio.getState().graphs[templateId]
+        if (!after || after === graph) return false
+        const before = new Set(level.items.map((i) => i.id))
+        const next = levelOf(after, open)
+        const ids = next.items.flatMap((i) => (i.kind === 'outside' || before.has(i.id) ? [] : [i.id]))
+        setNodes((nds) => selectOnly(flowNodes(nds, next), ids))
+        // a box selection holds wires too: the delete key must not remove them with the new items
+        setEdges((eds) => eds.map((e) => (e.selected ? { ...e, selected: false } : e)))
+        onSelect(ids.length === 1 ? ids[0] : null)
+        // the element with the focus can be gone or disabled now: the next shortcut needs the focus in the editor
+        containerRef.current?.focus({ preventScroll: true })
+        return true
+    }
 
     const onNodesChange = useCallback(
         (changes: NodeChangeset<FlowNode>) => {
@@ -280,7 +326,8 @@ function LevelFlow({
         >
             {/* The toolbar: Panels sit outside the zoom pane, so typing, clicking and scrolling in them do not pan or zoom. */}
             {/* Above the zoom controls and the minimap (all panels have z-index 5). */}
-            <Panel position="top-left" className="z-10 flex items-start gap-2">
+            {/* The path goes to a second line before it reaches the template buttons on the right. */}
+            <Panel position="top-left" className="z-10 flex max-w-[calc(100cqw-19rem)] flex-wrap items-start gap-2">
                 <AddNode
                     templateId={templateId}
                     graph={graph}
@@ -288,6 +335,13 @@ function LevelFlow({
                     open={open}
                     container={containerRef}
                     onSelect={onSelect}
+                />
+                <GroupActions
+                    ref={actionsRef}
+                    templateId={templateId}
+                    graph={graph}
+                    ids={nodes.flatMap((n) => (n.selected ? [n.id] : []))}
+                    edit={editItems}
                 />
                 <GroupPath
                     root={findTemplate(templateId)?.name ?? 'Template'}

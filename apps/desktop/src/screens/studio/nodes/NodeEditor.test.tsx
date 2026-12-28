@@ -178,3 +178,99 @@ test('the name of a template to save stays when the level changes', async () => 
     expect(view.open).toBeNull()
     expect(screen.getByRole('textbox', { name: 'Template name' })).toHaveValue('Hills')
 })
+
+/** Selects items as the user does: a click, and clicks with the multi-selection key. */
+async function pick(...ids: string[]) {
+    const user = userEvent.setup()
+    fireEvent.click(item(ids[0]))
+    await user.keyboard('{Control>}')
+    for (const id of ids.slice(1)) fireEvent.click(item(id))
+    await user.keyboard('{/Control}')
+    await waitFor(() => expect(picked()).toEqual([...ids].sort()))
+    act(() => item(ids[0]).focus())
+}
+const picked = () =>
+    screen
+        .getAllByTestId(/^rf__node-/)
+        .filter((e) => e.classList.contains('selected'))
+        .map((e) => e.getAttribute('data-id'))
+        .sort()
+const steps = () => useStudio.temporal.getState().pastStates.length
+const button = (name: string) => screen.getByRole('button', { name })
+/** Sends the key to the element with the focus; false when the editor keeps it from the browser. */
+const shortcut = (name: string, more: object = {}) =>
+    fireEvent.keyDown(document.activeElement!, { key: name, metaKey: true, ...more })
+
+test('the shortcuts group, duplicate and dissolve, one after the other, and select what they made', async () => {
+    render(<Editor start={null} />)
+    const before = steps()
+    await pick('core-hidden', 'core-pens')
+    expect(view.selected).toBeNull()
+
+    shortcut('g')
+    await waitFor(() => expect(picked()).toEqual(['g2']))
+    expect(view.selected).toBe('g2')
+
+    shortcut('d')
+    await waitFor(() => expect(picked()).toEqual(['g3']))
+    expect(view.selected).toBe('g3')
+
+    shortcut('G', { shiftKey: true })
+    await waitFor(() => expect(picked()).toHaveLength(2))
+    expect(view.selected).toBeNull()
+    const copies = picked()
+    expect(currentGraph(useStudio.getState()).groups!.map((g) => g.id)).toEqual(['core-group', 'g1', 'g2'])
+
+    shortcut('d')
+    await waitFor(() => expect(picked()).not.toEqual(copies))
+    expect(picked()).toHaveLength(2)
+    expect(steps()).toBe(before + 4)
+})
+
+test('a new group in an open group stays on that level', async () => {
+    render(<Editor start="core-group" />)
+    await pick('core-freq', 'g1')
+    await userEvent.click(button('Group'))
+    await waitFor(() => expect(picked()).toEqual(['g2']))
+    expect(view).toEqual({ open: 'core-group', selected: 'g2' })
+    expect(currentGraph(useStudio.getState()).groups!.find((g) => g.id === 'g2')!.parent).toBe('core-group')
+})
+
+test('a button is disabled when its action does nothing', async () => {
+    render(<Editor start={null} />)
+    const enabled = () => ['Group', 'Ungroup', 'Duplicate'].filter((b) => !(button(b) as HTMLButtonElement).disabled)
+    expect(enabled()).toEqual([])
+    await pick('core-group')
+    expect(enabled()).toEqual(['Group', 'Ungroup', 'Duplicate'])
+    await pick('plot')
+    expect(enabled()).toEqual([])
+    await pick('plot', 'core-group')
+    expect(enabled()).toEqual(['Duplicate'])
+})
+
+test('the shortcuts belong to the editor: not in a text field, the add menu or elsewhere, and no repeat', async () => {
+    render(
+        <>
+            <button>Elsewhere</button>
+            <Editor start={null} />
+        </>
+    )
+    const before = steps()
+    // nothing is selected: the browser must not take the key either
+    act(() => item('plot').focus())
+    for (const name of ['g', 'd']) expect(shortcut(name)).toBe(false)
+    expect(shortcut('g', { altKey: true })).toBe(true)
+
+    await pick('core-hidden')
+    expect(shortcut('d', { repeat: true })).toBe(false)
+    act(() => button('Elsewhere').focus())
+    expect(shortcut('d')).toBe(true)
+    await userEvent.click(button('Add node'))
+    expect(shortcut('d')).toBe(true)
+    act(() => button('Noise').focus())
+    expect(shortcut('d')).toBe(true)
+    await key('Escape')
+    await userEvent.click(button('Save as template…'))
+    expect(shortcut('d')).toBe(true)
+    expect(steps()).toBe(before)
+})

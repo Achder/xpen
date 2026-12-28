@@ -1,20 +1,25 @@
 import {
     addNode,
     connect,
+    duplicateItems,
     getNodeType,
     getTemplate,
     graphFromValues,
+    groupItems,
     isImageValue,
     missingNodeTypes,
     modesOf,
     moveNodes,
     removeNodes,
     removeWires,
+    renameGroup,
     sanitizeGraph,
     sanitizeParams,
     setExposed,
+    showOnGroup,
     templates,
     toolOf,
+    ungroup,
     valuesOf,
     withoutFiles,
     withValue,
@@ -81,6 +86,16 @@ export interface StudioState {
     connect(templateId: string, wire: Wire): void
     /** Pins (`on`) or unpins the params `keys` (`<nodeId>.<paramKey>`). */
     setExposed(templateId: string, keys: readonly string[], on: boolean): void
+    /** Puts the nodes and groups `ids`, all of one level, in a new group on that level. */
+    groupItems(templateId: string, ids: readonly string[]): void
+    /** Removes the group `id`; its content goes one level up. */
+    ungroup(templateId: string, id: string): void
+    /** An empty name is ignored, a long one is cut. */
+    renameGroup(templateId: string, id: string, name: string): void
+    /** Stores a socket (`input`, or the output when absent) on the border of `group`, or takes it away. */
+    showOnGroup(templateId: string, group: string, socket: { node: string; input?: string }, on: boolean): void
+    /** Copies the nodes (never the output node) and the groups `ids`. */
+    duplicateItems(templateId: string, ids: readonly string[]): void
     /**
      * Removes the working graph and offset copies of a user template (no effect for a built-in id) and clears the undo
      * history, so that no undo brings the graph back. When it is selected, the first template is selected.
@@ -376,6 +391,21 @@ export const useStudio = create<StudioState>()(
                 },
                 setExposed(templateId, keys, on) {
                     editGraph(templateId, (graph) => setExposed(graph, keys, on))
+                },
+                groupItems(templateId, ids) {
+                    editGraph(templateId, (graph) => groupItems(graph, ids))
+                },
+                ungroup(templateId, id) {
+                    editGraph(templateId, (graph) => ungroup(graph, id))
+                },
+                renameGroup(templateId, id, name) {
+                    editGraph(templateId, (graph) => renameGroup(graph, id, name))
+                },
+                showOnGroup(templateId, group, socket, on) {
+                    editGraph(templateId, (graph) => showOnGroup(graph, group, socket, on))
+                },
+                duplicateItems(templateId, ids) {
+                    editGraph(templateId, (graph) => duplicateItems(graph, ids))
                 },
                 dropTemplate(id) {
                     if (getTemplate(id)) return

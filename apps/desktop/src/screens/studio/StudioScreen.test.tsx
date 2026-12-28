@@ -370,6 +370,26 @@ test('an open group shows its pinned params, a selected node in it all its param
     expect(controls().getByLabelText('Noise Freq')).toBeInTheDocument()
 })
 
+test('the panel renames the open or selected group; sockets are offered only in an open group', async () => {
+    const e = await withEditor()
+    const name = () => controls().queryByRole('textbox', { name: 'Group name' })
+    const list = () => controls().queryByRole('group', { name: 'Show on group' })
+    e.select('core-hidden')
+    expect(name()).toBeNull()
+    expect(list()).toBeNull()
+    e.select('core-group')
+    expect(name()).toHaveValue('Warped Grid')
+    expect(list()).toBeNull()
+
+    e.open('core-group')
+    await userEvent.type(name()!, ' 7{Enter}')
+    expect(useStudio.getState().graphs.grid.groups![0].name).toBe('Warped Grid 7')
+    expect(list()).toBeNull()
+    e.select('core-noise')
+    expect(name()).toBeNull()
+    expect(list()).toBeInTheDocument()
+})
+
 test('a param change gives the editor no new callback: it would render every node again', async () => {
     await withEditor()
     const { graph, onOpen, onSelect } = editor!

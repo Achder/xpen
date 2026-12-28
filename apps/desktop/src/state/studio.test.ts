@@ -705,6 +705,72 @@ test('setExposed is one undo step', () => {
     expect(graph('grid')).toBe(gridGraph)
 })
 
+test('each group action is one undo step and starts no new tool', () => {
+    const s = () => useStudio.getState()
+    const steps = () => useStudio.temporal.getState().pastStates.length
+    const tool = currentTool(s())
+    const start = values('grid')
+    const border = () => graph('grid').groups!.find((g) => g.id === 'g1')!
+    const once = (action: () => void) => {
+        const before = steps()
+        action()
+        expect(steps()).toBe(before + 1)
+        expect(currentTool(s())).toBe(tool)
+        expect(values('grid')).toEqual(start)
+    }
+    once(() => s().groupItems('grid', ['core-hidden', 'core-pens']))
+    expect(node('grid', 'core-pens')!.group).toBe('g1')
+    once(() => s().renameGroup('grid', 'g1', 'Lines'))
+    expect(border().name).toBe('Lines')
+    // the wire between the two needs no socket on the border
+    const inner = graph('grid').wires.find((w) => w.from === 'core-hidden' && w.to === 'core-pens')!
+    const socket = { node: inner.to, input: inner.input }
+    expect(border().inputs).not.toContainEqual(socket)
+    once(() => s().showOnGroup('grid', 'g1', socket, true))
+    expect(border().inputs).toContainEqual(socket)
+    once(() => s().ungroup('grid', 'g1'))
+    expect(node('grid', 'core-pens')!.group).toBeUndefined()
+
+    // a copy is a new node: one step too, but another tool
+    const before = steps()
+    s().duplicateItems('grid', ['core-group'])
+    expect(steps()).toBe(before + 1)
+    expect(graph('grid').groups).toHaveLength(2)
+
+    // nothing to do: no step
+    s().groupItems('grid', ['plot'])
+    s().renameGroup('grid', 'core-group', ' ')
+    s().ungroup('grid', 'g9')
+    s().duplicateItems('grid', ['plot'])
+    expect(steps()).toBe(before + 1)
+    for (let n = before + 1; n > 0; n--) undo()
+    expect(graph('grid')).toBe(gridGraph)
+})
+
+test('a group survives storage, a preset and a user template', async () => {
+    const s = () => useStudio.getState()
+    s().groupItems('grid', ['core-noise', 'core-octaves'])
+    s().renameGroup('grid', 'g1', 'Hills')
+    const made = graph('grid')
+    expect(made.groups).toHaveLength(2)
+
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!).state.graphs.grid.groups).toEqual(made.groups))
+    const raw = localStorage.getItem(KEY)!
+    resetStudioStore()
+    localStorage.setItem(KEY, raw)
+    await useStudio.persist.rehydrate()
+    expect(graph('grid')).toEqual(made)
+
+    s().resetParams('grid')
+    expect(s().applyPreset('grid', JSON.parse(JSON.stringify(made)))).toEqual({ applied: true })
+    expect(graph('grid')).toEqual(made)
+
+    const saved = useTemplates.getState().save('Hills', made)!
+    s().selectTemplate(saved)
+    expect(graph(saved.id).groups).toEqual(made.groups)
+    expect(graph(saved.id).nodes.map((n) => n.group)).toEqual(made.nodes.map((n) => n.group))
+})
+
 test('applyPreset tells the node types this build lacks; a usable graph is applied', () => {
     const s = () => useStudio.getState()
     const before = s().graphs
