@@ -1,0 +1,78 @@
+import { defineNode } from '../graph/types'
+import { usefulOctaves } from '../grid/field'
+import { gridSheet } from '../grid/grid'
+import { simplex3 } from '../noise'
+
+const field = { key: 'field', label: 'Field', type: 'field' } as const
+
+/** Simplex noise; `seed` moves it across the plane, `time` through the third direction. */
+export const noiseNode = defineNode({
+    type: 'noise',
+    name: 'Noise',
+    category: 'pattern',
+    inputs: [],
+    output: 'field',
+    params: { seed: gridSheet.seed, time: gridSheet.time },
+    lineArt: ({ seed, time }) => ({
+        cost: 1,
+        sample(at, ctx, out) {
+            const { x, y, z } = at
+            const scale = ctx.scale
+            const s = ctx.shift
+            // variant 1 reads far away, so it is independent of variant 0
+            const v = ctx.variant * 1000
+            for (let i = 0, n = x.length; i < n; i++) {
+                out[i] = simplex3(x[i] * scale + s + v + seed, y[i] * scale + s + v + seed, z[i] * scale + time)
+            }
+        },
+    }),
+})
+
+/** Adds finer copies of the input on top of each other (fbm). */
+export const octavesNode = defineNode({
+    type: 'octaves',
+    name: 'Octaves',
+    category: 'pattern',
+    inputs: [field],
+    output: 'field',
+    params: { octaves: gridSheet.octaves, lacunarity: gridSheet.lacunarity, gain: gridSheet.gain },
+    lineArt: ({ octaves, lacunarity, gain }, _ctx, { field: input }) => ({
+        cost: octaves * input.cost,
+        sample(at, ctx, out) {
+            const n = at.x.length
+            const count = usefulOctaves({ octaves, gain }, ctx.tolerance)
+            const one = new Float64Array(n)
+            const { variant, tolerance } = ctx
+            let { scale, shift } = ctx
+            let amp = 0.5
+            out.fill(0, 0, n)
+            for (let o = 0; o < count; o++) {
+                // An input of cost 0 has no pattern, so it is the same for each octave. Sampled each time, a chain of
+                // these nodes would take 16 times longer per node, and the work limit (cost 0) would not stop it.
+                if (o === 0 || input.cost > 0) {
+                    input.sample(at, { scale, shift, variant, tolerance: tolerance / amp }, one)
+                }
+                for (let i = 0; i < n; i++) out[i] += amp * one[i]
+                scale *= lacunarity
+                shift *= lacunarity
+                amp *= gain
+            }
+        },
+    }),
+})
+
+/** Makes the pattern of the input tighter or wider. */
+export const frequencyNode = defineNode({
+    type: 'frequency',
+    name: 'Frequency',
+    category: 'pattern',
+    inputs: [field],
+    output: 'field',
+    params: { frequency: { ...gridSheet.noiseFreq, label: 'Frequency', min: 0, max: 50 } },
+    lineArt: ({ frequency }, _ctx, { field: input }) => ({
+        cost: input.cost,
+        sample(at, ctx, out) {
+            input.sample(at, { ...ctx, scale: ctx.scale * frequency, shift: ctx.shift * frequency }, out)
+        },
+    }),
+})

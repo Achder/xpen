@@ -24,6 +24,17 @@ export interface Field {
 /** The field of an input with no wire. */
 export const ZERO_FIELD: Field = { cost: 0, sample: (at, _ctx, out) => void out.fill(0, 0, at.x.length) }
 
+/** The pattern calculations that one `prepare` of one node may need. */
+const MAX_WORK = 40_000_000
+
+/** Throws when the field at `places` places is over the work limit. */
+export function checkWork(field: Field, places: number): void {
+    // written so that NaN and Infinity are refused too
+    if (!(field.cost * places <= MAX_WORK)) {
+        throw new Error('This pattern needs too much calculation. Use fewer octaves or fewer points.')
+    }
+}
+
 /** What a `points` wire carries: a grid of points, row by row. */
 export interface Points {
     rows: number
