@@ -11,6 +11,7 @@ import { connectRowsNode } from '../nodes/connect-rows'
 import { fillBelowNode } from '../nodes/fill-below'
 import { hatchNode } from '../nodes/hatch'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
+import { hillsNode, warpNode } from '../nodes/hills'
 import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
 import { mathNode, numberNode } from '../nodes/numbers'
@@ -73,11 +74,13 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         importNode,
         noiseNode,
         rowNoiseNode,
+        hillsNode,
         waveNode,
         gradientNode,
         octavesNode,
         frequencyNode,
         shiftNode,
+        warpNode,
         combineNode,
         remapNode,
         gridPointsNode,

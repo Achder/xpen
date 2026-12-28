@@ -196,11 +196,18 @@ const MIN_LIFT = 0.5
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 const smooth = (x: number) => x * x * (3 - 2 * x)
 
+/** The noise of Displace: layer `i` is a pattern of its own; variant 1 reads far away from all layers of variant 0. */
+export function layerNoise(seed: number, variant: 0 | 1 = 0): (x: number, y: number, i: number) => number {
+    const z = (Math.abs(seed) % 1000) * 1.731
+    const far = variant * 1000
+    // the order of the operations decides the last bits
+    return (x, y, i) => simplex3(x, y, z + i * 17.1 + far)
+}
+
 /** The displacement field 0..1 and the area weight 0..1 at (u, v), in units of the frame's short side. */
 export function field(p: P): (u: number, v: number) => [number, number] {
     const octaves = Math.max(1, Math.round(p.octaves))
-    const s = (Math.abs(p.seed) % 1000) * 1.731
-    const octave = (x: number, y: number, i: number) => simplex3(x, y, s + i * 17.1)
+    const octave = layerNoise(p.seed)
     const shape = (x: number, y: number): number => {
         let sum = 0
         let norm = 0

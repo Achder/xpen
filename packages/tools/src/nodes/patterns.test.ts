@@ -455,6 +455,8 @@ describe('the new patterns draw through Displace Points', () => {
 
     it.each<[string, string[], Record<string, ParamValue>]>([
         ['row-noise', [], {}],
+        ['hills', [], {}],
+        ['warp', ['field'], {}],
         ['wave', [], {}],
         ['gradient', [], {}],
         ['shift', ['field'], { x: 0.2 }],
