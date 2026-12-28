@@ -24,9 +24,9 @@ export const bumpsNode = defineNode({
             const s = (Math.abs(seed) % 1) * 173.1
             // variant 1 reads far away, so it is independent of variant 0
             const v = variant * 1000
-            // the ball is 2 wide
-            const moveX = 2 * shiftX
-            const moveY = 2 * shiftY
+            // the shift is a part of the sheet, and a short side is 2 long in the ball
+            const moveX = 2 * shiftX * at.sizeX
+            const moveY = 2 * shiftY * at.sizeY
             for (let i = 0, n = x.length; i < n; i++) {
                 const px = x[i] * scale + moveX
                 const py = y[i] * scale + moveY

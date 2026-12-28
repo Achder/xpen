@@ -6,7 +6,7 @@ import { simplex3 } from '../noise'
 import { bumpsNode } from './bumps'
 import { bendNode } from './folds'
 import { warpNode } from './hills'
-import { frequencyNode, noiseNode } from './patterns'
+import { frequencyNode, noiseNode, shiftNode } from './patterns'
 
 const ctx = {} as ToolContext
 const bumps = (seed = 0.37) => bumpsNode.lineArt({ seed }, ctx, {}, undefined)
@@ -96,6 +96,15 @@ it.each([
     steps.forEach((_, i) => expect(x[i] - x[0]).toBeCloseTo(y[i] - y[0], 12))
     // 98 mm of the short side, which is 2 long in the ball
     expect(x[49] - x[0]).toBeCloseTo((2 * 98) / Math.min(frame.w, frame.h), 12)
+})
+
+it('shift moves bumps by a part of the sheet', () => {
+    const frame = { w: 1189, h: 100 }
+    const places = Array.from({ length: 50 }, (_, i): [number, number] => [i * 20, i * 2])
+    const moved = places.map(([x, y]): [number, number] => [x + 0.1 * frame.w, y])
+    const shifted = shiftNode.lineArt({ x: 0.1, y: 0 }, ctx, { field: bumps() }, undefined)
+    const want = read(bumps(), flatPlaces(places, frame))
+    read(shifted, flatPlaces(moved, frame)).forEach((v, i) => expect(v).toBeCloseTo(want[i], 9))
 })
 
 it('Review Focus 4: the depth stays after Warp and Bend', () => {
