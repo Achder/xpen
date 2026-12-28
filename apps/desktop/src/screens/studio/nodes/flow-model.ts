@@ -101,16 +101,77 @@ export interface View {
     top: number
 }
 
+/** The default of the library, 0.5, cannot fit the 8-node chain of Swirly at the default editor height. */
+export const MIN_ZOOM = 0.25
+
+/** The bottom corners that the zoom buttons (left) and the minimap (right) cover, with their margin of 15 px. */
+const CORNERS = { height: 95, left: 41, right: 135 }
+
+interface Bounds {
+    x: number
+    y: number
+    right: number
+    bottom: number
+}
+
 /** Whether a place in the flow is all in view: inside the editor, not under the toolbar or behind another panel. */
-export function inView(box: { x: number; y: number; right: number; bottom: number }, view: View): boolean {
+export function inView(box: Bounds, view: View): boolean {
     const [left, right] = [box.x, box.right].map((x) => x * view.zoom + view.x)
     const [top, bottom] = [box.y, box.bottom].map((y) => y * view.zoom + view.y)
-    // the zoom buttons (left) and the minimap (right) cover the bottom corners, with their margin of 15 px
-    const inCorner = bottom > view.height - 95 && (left < 41 || right > view.width - 135)
     // 0.5: a place that was made to fit can be a rounding error outside
+    const inCorner =
+        bottom > view.height - CORNERS.height + 0.5 &&
+        (left < CORNERS.left - 0.5 || right > view.width - CORNERS.right + 0.5)
     return (
         !inCorner && left >= -0.5 && right <= view.width + 0.5 && top >= view.top - 0.5 && bottom <= view.height + 0.5
     )
+}
+
+function boundsOf(items: readonly ItemBox[]): Bounds {
+    const sizes = items.map((i) => ({ ...itemSize(i), x: i.x, y: i.y }))
+    return {
+        x: Math.min(...sizes.map((s) => s.x)),
+        y: Math.min(...sizes.map((s) => s.y)),
+        right: Math.max(...sizes.map((s) => s.x + s.width)),
+        bottom: Math.max(...sizes.map((s) => s.y + s.height)),
+    }
+}
+
+/**
+ * The view that shows the new items `made`: `view` itself when it does, else the one that keeps the most of `others` in
+ * view, with a smaller zoom only when there is no room.
+ */
+export function revealView(made: readonly ItemBox[], others: readonly ItemBox[], view: View): View {
+    const shows = (items: readonly ItemBox[], v: View) => items.every((i) => inView(boundsOf([i]), v))
+    if (shows(made, view)) return view
+    const { width, height, top } = view
+    const all = { left: width * 0.05, right: width * 0.95, bottom: height * 0.95 }
+    // the free areas: all below the toolbar, above the corners, and between them
+    const areas = [
+        all,
+        { ...all, bottom: height - CORNERS.height },
+        { ...all, left: CORNERS.left, right: width - CORNERS.right },
+    ]
+    /** The shortest way to a view that has the items in the area, with the largest zoom up to the one of now. */
+    const viewOf = (items: readonly ItemBox[], area: typeof all): View => {
+        const b = boundsOf(items)
+        const fit = Math.min((area.right - area.left) / (b.right - b.x), (area.bottom - top) / (b.bottom - b.y))
+        const zoom = Math.max(MIN_ZOOM, Math.min(view.zoom, fit))
+        // what is in the middle of the view stays there when the zoom changes
+        const x = width / 2 - ((width / 2 - view.x) / view.zoom) * zoom
+        const y = height / 2 - ((height / 2 - view.y) / view.zoom) * zoom
+        return {
+            ...view,
+            x: Math.max(Math.min(x, area.right - b.right * zoom), area.left - b.x * zoom),
+            y: Math.max(Math.min(y, area.bottom - b.bottom * zoom), top - b.y * zoom),
+            zoom,
+        }
+    }
+    const seen = others.filter((i) => shows([i], view))
+    const kept = (v: View) => seen.filter((i) => shows([i], v)).length
+    const views = [[...made, ...seen], made].flatMap((items) => areas.map((area) => viewOf(items, area)))
+    const [best] = views.filter((v) => shows(made, v)).sort((a, b) => kept(b) - kept(a) || b.zoom - a.zoom)
+    return best ?? viewOf(made, all)
 }
 
 /** From one column of new nodes to the next: a bit more than the width of an item, one step of a chain. */

@@ -1,4 +1,4 @@
-import { canConnect, editorLevel, groupPath, itemSize, type Graph, type LevelItem } from '@xpen/tools'
+import { canConnect, editorLevel, groupPath, type Graph, type LevelItem } from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -13,7 +13,6 @@ import {
     type OnBeforeDelete,
     type OnNodeDrag,
     type OnSelectionChangeFunc,
-    getViewportForBounds,
     useReactFlow,
     useReactFlowStoreApi,
 } from '@xyflow/react'
@@ -21,7 +20,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { useStudio } from '../../../state/studio'
 import { findTemplate } from '../../../state/templates'
 import { AddNodeMenu } from './AddNodeMenu'
-import { deleteAllowed, flowEdges, flowNodes, freeSpot, inView, wireOf, type FlowNode, type Level } from './flow-model'
+import {
+    deleteAllowed,
+    flowEdges,
+    flowNodes,
+    freeSpot,
+    MIN_ZOOM,
+    revealView,
+    wireOf,
+    type FlowNode,
+    type Level,
+} from './flow-model'
 import { flowNodeTypes } from './GraphNodeView'
 import { GroupActions, type GroupKeys } from './GroupActions'
 import { GroupPath } from './GroupPath'
@@ -39,8 +48,6 @@ export interface NodeEditorProps {
     onOpen(id: string | null): void
 }
 
-/** The default 0.5 cannot fit the 8-node chain of Swirly at the default editor height. */
-const MIN_ZOOM = 0.25
 /** The view starts below the toolbar: the buttons, and in a group the line of its path. */
 const FIT_TOP_LEVEL = { maxZoom: 1, padding: { top: '52px', x: '5%', bottom: '5%' } } as const
 const FIT_GROUP = { maxZoom: 1, padding: { top: '84px', x: '5%', bottom: '5%' } } as const
@@ -98,51 +105,19 @@ function LevelToolbar({
     const { getViewport, setViewport } = useReactFlow()
     const { optionsStore } = useReactFlowStoreApi()
 
-    const { padding } = fitOptions(open)
-
     /** What the editor shows now; the size is 0 without a layout. */
     function viewNow() {
         const { clientWidth: width, clientHeight: height } = container.current ?? { clientWidth: 0, clientHeight: 0 }
-        return { ...getViewport(), width, height, top: parseInt(padding.top) }
-    }
-    /** Brings what an action made into view. Nothing moves when it is there already. */
-    function reveal({ made, others }: Edited) {
-        const v = viewNow()
-        const { width, height, top } = v
-        if (made.length === 0 || width === 0 || height === 0) return
-        const boundsOf = (items: readonly LevelItem[]) => {
-            const boxes = items.map((i) => ({ x: i.x, y: i.y, ...itemSize(i) }))
-            return {
-                x: Math.min(...boxes.map((b) => b.x)),
-                y: Math.min(...boxes.map((b) => b.y)),
-                right: Math.max(...boxes.map((b) => b.x + b.width)),
-                bottom: Math.max(...boxes.map((b) => b.y + b.height)),
-            }
-        }
-        const own = boundsOf(made)
-        if (inView(own, v)) return
-        const viewOf = ({ x, y, right, bottom }: typeof own) => {
-            // the shortest way into view, when all fits at the zoom of now; else the largest zoom that shows all
-            const near = {
-                ...v,
-                x: Math.min(Math.max(v.x, width * 0.05 - x * v.zoom), width * 0.95 - right * v.zoom),
-                y: Math.max(Math.min(v.y, height * 0.95 - bottom * v.zoom), top - y * v.zoom),
-            }
-            if (inView({ x, y, right, bottom }, near)) return near
-            const bounds = { x, y, width: right - x, height: bottom - y }
-            return { ...v, ...getViewportForBounds(bounds, width, height, MIN_ZOOM, v.zoom, padding) }
-        }
-        // What is in view now stays in view: with no room left the zoom gets smaller, and nothing goes under the toolbar.
-        // At the smallest zoom only what was made counts.
-        const all = viewOf(boundsOf([...made, ...others.filter((i) => inView(boundsOf([i]), v))]))
-        const { x, y, zoom } = inView(own, all) ? all : viewOf(own)
-        void setViewport({ x, y, zoom })
+        return { ...getViewport(), width, height, top: parseInt(fitOptions(open).padding.top) }
     }
     function run(action: () => void) {
         const edited = edit(action)
         // The frame of a box selection would stay above the new items and take their clicks.
         if (edited.made.length > 0) optionsStore.setState({ nodesSelectionActive: false })
-        reveal(edited)
+        const now = viewNow()
+        if (edited.made.length === 0 || now.width === 0 || now.height === 0) return
+        const { x, y, zoom } = revealView(edited.made, edited.others, now)
+        if (x !== now.x || y !== now.y || zoom !== now.zoom) void setViewport({ x, y, zoom })
     }
 
     return (

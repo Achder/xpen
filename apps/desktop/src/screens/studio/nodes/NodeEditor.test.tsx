@@ -4,6 +4,7 @@ import { groupItems, toolOf, valuesOf } from '@xpen/tools'
 import { useCallback, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { currentGraph, resetStudioStore, useStudio } from '../../../state/studio'
+import { inView } from './flow-model'
 import NodeEditor from './NodeEditor'
 
 // jsdom has no layout: the library's nodes stay without a size, but they are in the document and take keys and clicks.
@@ -382,4 +383,29 @@ test('new nodes go to free places in view, and the view does not move', async ()
         .nodes.slice(-4)
         .map((n) => `${n.x} ${n.y}`)
     expect(new Set(places).size).toBe(4)
+})
+
+test('Duplicate at the right edge of a low editor keeps the other nodes in view', async () => {
+    const [width, height] = [700, 200]
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height)
+    const row = ['core-hidden', 'core-pens', 'core-join']
+    useStudio.getState().moveNodes(
+        'grid',
+        currentGraph(useStudio.getState()).nodes.map((n) =>
+            row.includes(n.id) ? { id: n.id, x: 50 + 220 * row.indexOf(n.id), y: 100 } : { id: n.id, x: n.x, y: 2000 }
+        )
+    )
+    render(<Editor start={null} />)
+    await pick('core-join')
+    shortcut('d')
+    await waitFor(() => expect(picked()).toEqual(['n1']))
+    const { transform } = document.querySelector<HTMLElement>('.react-flow__viewport')!.style
+    const [, x, y, zoom] = /translate\(([^,]+?)px(?:, ?(.+)px)?\) scale\((.+)\)/
+        .exec(transform)!
+        .map((n) => Number(n ?? 0))
+    for (const n of currentGraph(useStudio.getState()).nodes.filter((n) => [...row, 'n1'].includes(n.id))) {
+        const box = { x: n.x, y: n.y, right: n.x + 200, bottom: n.y + 32 }
+        expect(inView(box, { x, y, zoom, width, height, top: 52 }), n.id).toBe(true)
+    }
 })

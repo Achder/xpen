@@ -1,6 +1,25 @@
-import { getNodeType, getTemplate, groupItems, editorLevel, itemSize, type Graph } from '@xpen/tools'
+import {
+    duplicateItems,
+    getNodeType,
+    getTemplate,
+    groupItems,
+    editorLevel,
+    itemSize,
+    type Graph,
+    type ItemBox,
+} from '@xpen/tools'
 import { describe, expect, test } from 'vitest'
-import { edgeId, flowEdges, flowNodes, freeSpot, inView, wireOf, type FlowNode, type Level } from './flow-model'
+import {
+    edgeId,
+    flowEdges,
+    flowNodes,
+    freeSpot,
+    inView,
+    revealView,
+    wireOf,
+    type FlowNode,
+    type Level,
+} from './flow-model'
 
 const knot = getTemplate('knot')!.graph
 /** The nodes of the Knot template, in the order of its graph. */
@@ -307,5 +326,36 @@ describe('the visible area', () => {
         expect(last.x).toBe(400)
         expect(last.y).toBeGreaterThan(316)
         expect(items.every((i) => inView(boxOf(i), view))).toBe(true)
+    })
+})
+
+describe('revealView', () => {
+    const boxOf = (i: ItemBox) => {
+        const { width, height } = itemSize(i)
+        return { x: i.x, y: i.y, right: i.x + width, bottom: i.y + height }
+    }
+
+    test('a copy at the right edge of a low editor: what was in view stays in view', () => {
+        const { graph } = getTemplate('waves')!
+        const copied = top(duplicateItems(graph, ['border'])).items
+        const made = copied.filter((i) => i.id === 'n1')
+        const others = copied.filter((i) => i.id !== 'n1')
+        const border = others.find((i) => i.id === 'border')!
+        // the right end of Border at the right end of the view
+        const view = { x: 700 - border.x - 200, y: 70 - border.y, zoom: 1, width: 700, height: 200, top: 52 }
+        const seen = others.filter((i) => inView(boxOf(i), view))
+        expect(seen.map((i) => i.id)).toContain('border')
+        expect(seen.length).toBeGreaterThan(1)
+        const next = revealView(made, others, view)
+        for (const i of [...made, ...seen]) expect(inView(boxOf(i), next), i.id).toBe(true)
+    })
+
+    test.each([1.7, 1.8, 1.9])('a new item at zoom %d in a very low editor is not behind the minimap', (zoom) => {
+        const item = { x: 0, y: 0, inputs: [], outputs: [null] }
+        // the item is right of the view
+        const view = { x: 590, y: 90, zoom, width: 600, height: 160, top: 52 }
+        const next = revealView([item], [], view)
+        expect(inView(boxOf(item), next)).toBe(true)
+        expect(next.zoom).toBe(zoom)
     })
 })
