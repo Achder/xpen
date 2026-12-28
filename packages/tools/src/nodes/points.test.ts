@@ -332,6 +332,14 @@ describe('Displace Points', () => {
         expect(Math.max(...sizes)).toBeLessThanOrEqual(16_384)
     })
 
+    it('gives a field the row count of the whole grid in each block', () => {
+        const seen: number[] = []
+        const x: Field = { cost: () => 1, sample: (at, _c, out) => (seen.push(at.rows), void out.fill(0)) }
+        displace({ points: pointsOf(300, 300), x })
+        expect(seen.length).toBeGreaterThan(2)
+        expect(new Set(seen)).toEqual(new Set([300]))
+    })
+
     it('takes a value that is not finite as 0', () => {
         const values = [NaN, Infinity, -Infinity, 0.5]
         const field: Field = { cost: () => 1, sample: (_at, _c, out) => out.set(values) }
@@ -359,7 +367,7 @@ it.each([
         columns,
         rows,
         readRow: (_y, out) => void out.fill(1),
-        home: { x: none, y: none, z: none },
+        home: { x: none, y: none, z: none, rows },
     }
     const moved = displacePointsNode.lineArt(amounts, ctx, { points, x, y: ZERO_FIELD }, displace({ points, x }))
     const scaled = scalePointsNode.lineArt({ scale: 0.5 }, ctx, { points: moved }, undefined)

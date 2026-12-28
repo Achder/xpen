@@ -233,7 +233,7 @@ export const rowPoints = defineNode({
             rows: 1,
             columns: p.columns,
             readRow: (_y, out) => out.forEach((_, i) => (out[i] = i % 2 === 0 ? 5 * i : p.top)),
-            home: { x, y: new Float64Array(x.length), z: new Float64Array(x.length) },
+            home: { x, y: new Float64Array(x.length), z: new Float64Array(x.length), rows: 1 },
         }
     },
 })

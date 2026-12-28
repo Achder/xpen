@@ -2,6 +2,7 @@ import { defineNode } from '../graph/types'
 import { MAX_COST, PASS_COST, ZERO_FIELD, type Field } from '../graph/field'
 import { gridSheet } from '../grid/grid'
 import { simplex3 } from '../noise'
+import { wavesSheet } from '../waves/waves'
 
 const field = { key: 'field', label: 'Field', type: 'field' } as const
 
@@ -26,6 +27,34 @@ export const noiseNode = defineNode({
                     y[i] * scale + shiftY + v + seed,
                     z[i] * scale + time
                 )
+            }
+        },
+    }),
+})
+
+/** `row / rows * rows` can miss the row in its last digit: a value next to a whole number becomes that number. */
+function whole(r: number) {
+    const nearest = Math.round(r)
+    return Math.abs(r - nearest) < 1e-9 ? nearest : r
+}
+
+/** Noise along each row that changes from one row to the next, as the Waves tool has it. */
+export const rowNoiseNode = defineNode({
+    type: 'row-noise',
+    name: 'Row Noise',
+    category: 'pattern',
+    inputs: [],
+    output: 'field',
+    params: { noiseScale: wavesSheet.noiseScale, noiseMorph: wavesSheet.noiseMorph, seed: wavesSheet.seed },
+    lineArt: ({ noiseScale, noiseMorph, seed }) => ({
+        cost: () => 1,
+        // the order of the operations decides the last bits
+        sample({ x, y, rows }, { scale, shiftX, shiftY, variant }, out) {
+            const z = seed * 1000
+            const v = variant * 1000
+            for (let i = 0, n = x.length; i < n; i++) {
+                const row = whole((y[i] * scale + shiftY) * rows)
+                out[i] = simplex3((x[i] * scale + shiftX) * noiseScale + v + z, row * noiseMorph, z * 0.37)
             }
         },
     }),

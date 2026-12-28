@@ -3,6 +3,7 @@ import type { ParamValue, ToolContext } from '../define'
 import { compileGraph } from '../graph/compile'
 import { PASS_COST, workBudget, ZERO_FIELD, type Field, type FieldContext, type Places } from '../graph/field'
 import { gridSheet } from '../grid/grid'
+import { simplex3 } from '../noise'
 import { defaultParams, sanitizeParams } from '../params'
 import {
     combineNode,
@@ -11,6 +12,7 @@ import {
     noiseNode,
     octavesNode,
     remapNode,
+    rowNoiseNode,
     shiftNode,
     usefulOctaves,
     waveNode,
@@ -46,6 +48,7 @@ function gridPlaces({ xShapes, yShapes }: GridNoise): Places {
         x: new Float64Array(xShapes * yShapes),
         y: new Float64Array(xShapes * yShapes),
         z: new Float64Array(xShapes * yShapes),
+        rows: yShapes,
     }
     for (let y = 0; y < yShapes; y++) {
         for (let x = 0; x < xShapes; x++) {
@@ -221,16 +224,17 @@ const remap = (field: Field, min: number, max: number, clamp = false) =>
     remapNode.lineArt({ min, max, clamp }, ctx, { field }, undefined)
 const constant = (v: number): Field => ({ cost: () => 1, sample: (_at, _c, out) => void out.fill(v) })
 
-/** The values of a field at these places. */
-function valuesAt(field: Field, places: [number, number][]) {
+/** The values of a field at these places of a source with `rows` rows. */
+function valuesAt(field: Field, places: [number, number][], rows = 1, variant: 0 | 1 = 0) {
     const at = {
         x: Float64Array.from(places, (p) => p[0]),
         y: Float64Array.from(places, (p) => p[1]),
         z: new Float64Array(places.length),
+        rows,
     }
     // old values in `out`: `sample` has to overwrite them
     const out = new Float64Array(places.length).fill(7)
-    field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: 1e-4 }, out)
+    field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance: 1e-4 }, out)
     return Array.from(out)
 }
 function expectClose(got: number[], want: number[]) {
@@ -287,6 +291,40 @@ it('shift moves the pattern to the right and down by a part of the sheet', () =>
     expectClose(valuesAt(shift(field, 0.1, 0.2), [[0.6, 0.5]]), valuesAt(field, [[0.5, 0.3]]))
     const tight = frequency(field, 3)
     expectClose(valuesAt(shift(tight, 0.1, 0.2), [[0.6, 0.5]]), valuesAt(tight, [[0.5, 0.3]]))
+})
+
+describe('row noise', () => {
+    const field = rowNoiseNode.lineArt({ noiseScale: 3, noiseMorph: 0.08, seed: 0.4242 }, ctx, {}, undefined)
+
+    it('row noise gives the noise of Waves bit for bit', () => {
+        const z = 0.4242 * 1000
+        for (const rows of [1, 49, 60, 400]) {
+            const places: [number, number, number][] = []
+            for (let i = 0; i < rows; i++) for (const x of [0, 1 / 3, 1]) places.push([x, i / rows, i])
+            const got = valuesAt(
+                field,
+                places.map(([x, y]) => [x, y]),
+                rows
+            )
+            const wrong = places.filter(([x, , i], k) => !Object.is(got[k], simplex3(x * 3 + z, i * 0.08, z * 0.37)))
+            expect(wrong, `${rows} rows`).toEqual([])
+        }
+    })
+
+    it('Review Focus 5: row noise changes smoothly behind other nodes', () => {
+        const behind = shift(frequency(octaves(field, 3, 2, 0.5), 1.37), 0.013, 0.021)
+        const down = Array.from({ length: 2000 }, (_, k): [number, number] => [0.3, k * 1e-4])
+        const values = valuesAt(behind, down, 60)
+        const steps = values.slice(1).map((v, k) => Math.abs(v - values[k]))
+        expect(Math.max(...steps)).toBeLessThan(0.05)
+        expect(Math.max(...steps)).toBeGreaterThan(0)
+    })
+
+    it('the two variants of row noise are different', () => {
+        const places = [0.1, 0.4, 0.7].map((v): [number, number] => [v, v])
+        const [a, b] = ([0, 1] as const).map((variant) => valuesAt(field, places, 60, variant))
+        expect(a.filter((v, i) => v === b[i])).toEqual([])
+    })
 })
 
 describe('combine', () => {
@@ -402,6 +440,7 @@ describe('the new patterns draw through Displace Points', () => {
     const straight = draw([], [], {})
 
     it.each<[string, string[], Record<string, ParamValue>]>([
+        ['row-noise', [], {}],
         ['wave', [], {}],
         ['gradient', [], {}],
         ['shift', ['field'], { x: 0.2 }],

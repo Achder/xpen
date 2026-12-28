@@ -68,7 +68,7 @@ export const gridPointsNode = defineNode({
 
 function gridHome(rows: number, columns: number): Places {
     const n = rows * columns
-    const home = { x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n) }
+    const home = { x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n), rows }
     let i = 0
     for (let y = 0; y < rows; y++) {
         for (let x = 0; x < columns; x++) {
@@ -101,12 +101,12 @@ const BLOCK = 16_384
 function sampleBoth(points: Points, x: Field, y: Field, yVariant: 0 | 1, tolerance: number): Float32Array {
     const n = points.rows * points.columns
     const out = new Float32Array(n * 2)
-    const { x: hx, y: hy, z: hz } = points.home
+    const { x: hx, y: hy, z: hz, rows } = points.home
     const block = new Float64Array(Math.min(n, BLOCK))
     const read = (field: Field, variant: 0 | 1, axis: 0 | 1) => {
         for (let start = 0; start < n; start += BLOCK) {
             const end = Math.min(n, start + BLOCK)
-            const at = { x: hx.subarray(start, end), y: hy.subarray(start, end), z: hz.subarray(start, end) }
+            const at = { x: hx.subarray(start, end), y: hy.subarray(start, end), z: hz.subarray(start, end), rows }
             const values = block.subarray(0, end - start)
             field.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant, tolerance }, values)
             for (let i = 0, k = start * 2 + axis; i < values.length; i++, k += 2) {

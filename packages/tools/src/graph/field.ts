@@ -17,6 +17,8 @@ export interface Places {
     x: Float64Array
     y: Float64Array
     z: Float64Array
+    /** The number of rows of the source; y of row i is `i / rows`. */
+    rows: number
 }
 /** What a `field` wire carries: a value for each place. */
 export interface Field {
@@ -84,5 +86,5 @@ export const NO_POINTS: Points = {
     rows: 0,
     columns: 0,
     readRow: () => {},
-    home: { x: new Float64Array(0), y: new Float64Array(0), z: new Float64Array(0) },
+    home: { x: new Float64Array(0), y: new Float64Array(0), z: new Float64Array(0), rows: 0 },
 }

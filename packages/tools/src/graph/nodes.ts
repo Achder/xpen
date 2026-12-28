@@ -21,6 +21,7 @@ import {
     noiseNode,
     octavesNode,
     remapNode,
+    rowNoiseNode,
     shiftNode,
     waveNode,
 } from '../nodes/patterns'
@@ -71,6 +72,7 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         hatchNode,
         importNode,
         noiseNode,
+        rowNoiseNode,
         waveNode,
         gradientNode,
         octavesNode,
