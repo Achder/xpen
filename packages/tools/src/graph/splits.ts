@@ -190,15 +190,16 @@ export const subGraphs = new Map<string, SubGraph>([
             name: 'Warped Grid',
             sheet: gridSheet,
             nodes: [
-                // Two rows, so that the open group fits the low editor at a readable zoom. Displace Points is right of
-                // Frequency: the wire between the rows goes forward and through no node.
+                // Two rows, so that the open group fits the low editor at a readable zoom. Octaves is in the lower one:
+                // a wire from Noise to Frequency goes free above it. Frequency is above Grid Points, and Displace Points
+                // right of both: the wire between the rows goes forward and through no node.
                 { suffix: 'noise', type: 'noise', x: 0, y: 0 },
-                { suffix: 'octaves', type: 'octaves', x: 140, y: 0 },
-                { suffix: 'freq', type: 'frequency', x: 280, y: 0 },
-                { suffix: 'points', type: 'grid-points', x: 240, y: 80 },
-                { suffix: 'displace', type: 'displace-points', x: 420, y: 80 },
-                { suffix: 'scale', type: 'scale-points', x: 600, y: 80 },
-                { suffix: '', type: 'grid-lines', x: 780, y: 80 },
+                { suffix: 'octaves', type: 'octaves', x: 140, y: 80 },
+                { suffix: 'freq', type: 'frequency', x: 340, y: 0 },
+                { suffix: 'points', type: 'grid-points', x: 340, y: 80 },
+                { suffix: 'displace', type: 'displace-points', x: 560, y: 80 },
+                { suffix: 'scale', type: 'scale-points', x: 760, y: 80 },
+                { suffix: '', type: 'grid-lines', x: 960, y: 80 },
             ],
             wires: [
                 { from: 'noise', to: 'octaves', input: 'field' },
