@@ -256,7 +256,7 @@ describe('levelOf', () => {
                 id: 'out:wind',
                 kind: 'outside',
                 name: 'Noise 2',
-                x: -240,
+                x: -200,
                 y: 0,
                 inputs: [],
                 outputs: [output('wind', 'field')],
@@ -265,7 +265,7 @@ describe('levelOf', () => {
                 id: 'out:hidden',
                 kind: 'outside',
                 name: 'Hidden Lines',
-                x: 1120,
+                x: 1080,
                 y: 0,
                 inputs: [input('hidden', 'shapes', 'Shapes', 'shapes')],
                 outputs: [],
@@ -433,9 +433,7 @@ describe('duplicateItems', () => {
         const copies = next.nodes.slice(g.nodes.length)
         const groupIds: Record<string, string> = { g1: 'g3', g2: 'g4' }
         expect(copies).toEqual(
-            g.nodes
-                .filter((n) => n.group)
-                .map((n, i) => ({ ...n, id: `n${i + 1}`, x: n.x + 40, y: 40, group: groupIds[n.group!] }))
+            g.nodes.filter((n) => n.group).map((n, i) => ({ ...n, id: `n${i + 1}`, group: groupIds[n.group!] }))
         )
         expect(next.exposed).toEqual([...g.exposed, 'n1.seed'])
         expect(next.wires.slice(g.wires.length)).toEqual([
@@ -450,8 +448,8 @@ describe('duplicateItems', () => {
             {
                 id: 'g3',
                 name: 'Warped Grid 2',
-                x: 480,
-                y: 40,
+                x: 440,
+                y: 72,
                 inputs: [{ node: 'n4', input: 'y' }],
                 outputs: ['n5'],
             },
@@ -460,8 +458,8 @@ describe('duplicateItems', () => {
                 id: 'g4',
                 name: 'Group 3',
                 parent: 'g3',
-                x: 590,
-                y: 40,
+                x: 550,
+                y: 0,
                 inputs: expect.anything(),
                 outputs: ['n4'],
             },
@@ -491,6 +489,17 @@ describe('duplicateItems', () => {
         expect(next.nodes.slice(10)).toMatchObject([{ id: 'n1', type: 'frequency', group: 'g1' }])
         const g = grouped()
         expect(duplicateItems(g, ['plot', 'nope'])).toBe(g)
+    })
+
+    it('puts the copies below as a block, clear of their originals and of other items', () => {
+        const wall = moveNodes(grid(), [{ id: 'pens', x: 660, y: 150 }])
+        const next = pure(wall, (x) => duplicateItems(x, ['points', 'displace']))
+        const at = (id: string) => next.nodes.find((n) => n.id === id)!
+        // the copies n1 and n2 keep their places to each other, below Row and Column Pens (32 high)
+        expect(at('n1')).toMatchObject({ x: 440, y: at('n2').y })
+        expect(at('n2').x).toBe(660)
+        expect(at('n2').y).toBeGreaterThanOrEqual(150 + 32)
+        for (const n of wall.nodes) expect(at(n.id)).toEqual(n)
     })
 
     it('changes nothing when the graph would have too many nodes', () => {

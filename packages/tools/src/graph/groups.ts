@@ -5,18 +5,16 @@ import type { Graph, GraphGroup, GraphNode, NodeInput, NodeLookup, SocketType, W
 
 // A group is data beside the flat node list: it changes what the editor shows, never the compiled tool.
 
-/** A copy is this far from its original, to the right and down. */
-const COPY_OFFSET = 40
 /** The room between the content of an open group and the outside items. */
-const OUTSIDE_GAP = 240
+const OUTSIDE_GAP = 200
 /** The height that an outside item is given: its title and gap, and each input. */
 const OUTSIDE_HEIGHT = 56
 const OUTSIDE_INPUT_HEIGHT = 24
-/** The size that an item is given when `ungroup` looks for a free place: about what the editor draws. */
+/** The size that an item is given when it needs a free place: about what the editor draws. */
 const ITEM_WIDTH = 160
 const ITEM_HEIGHT = 32
 const ITEM_ROW_HEIGHT = 22
-/** The room that `ungroup` leaves below an item when it moves the content of the group. */
+/** The room below an item that others move away from. */
 const MOVE_GAP = 40
 
 /** The groups that `group` is in, from the outermost, and the group itself; none for null or an unknown group. */
@@ -166,21 +164,39 @@ export function ungroup(graph: Graph, id: string, types: NodeLookup = getNodeTyp
         { ...graph, nodes },
         groups.map((g) => (content.has(g.id) ? inParent(g, group.parent) : g))
     )
-    const items = levelOf(next, group.parent ?? null, types).items.filter((i) => i.kind !== 'outside')
+    return movedClear(next, group.parent, content, types)
+}
+
+/** The graph with the items `ids` of one level moved down as a block, when they cover other items there. */
+function movedClear(graph: Graph, level: string | undefined, ids: ReadonlySet<string>, types: NodeLookup): Graph {
+    const items = levelOf(graph, level ?? null, types).items.filter((i) => i.kind !== 'outside')
     const down = roomBelow(
-        items.filter((i) => content.has(i.id)),
-        items.filter((i) => !content.has(i.id))
+        items.filter((i) => ids.has(i.id)),
+        items.filter((i) => !ids.has(i.id))
     )
-    if (down === 0) return next
-    const lower = <T extends { id: string; y: number }>(x: T): T => (content.has(x.id) ? { ...x, y: x.y + down } : x)
-    return withGroups({ ...next, nodes: next.nodes.map(lower) }, (next.groups ?? []).map(lower))
+    if (down === 0) return graph
+    const lower = <T extends { id: string; y: number }>(x: T): T => (ids.has(x.id) ? { ...x, y: x.y + down } : x)
+    return withGroups({ ...graph, nodes: graph.nodes.map(lower) }, (graph.groups ?? []).map(lower))
+}
+
+/** What the place of an item needs: where it is and how many sockets it shows. */
+export interface ItemBox {
+    x: number
+    y: number
+    inputs: readonly unknown[]
+    outputs: readonly unknown[]
+}
+
+/** About the size that the editor draws an item with. */
+export function itemSize({ inputs, outputs }: Pick<ItemBox, 'inputs' | 'outputs'>): { width: number; height: number } {
+    // an item with one socket on a side shows it beside its name, several have a row each
+    const rows = (sockets: readonly unknown[]) => (sockets.length > 1 ? sockets.length : 0)
+    return { width: ITEM_WIDTH, height: ITEM_HEIGHT + ITEM_ROW_HEIGHT * (rows(inputs) + rows(outputs)) }
 }
 
 /** How far `block` moves down until it covers none of `others`; 0 when it covers none now. */
-function roomBelow(block: readonly LevelItem[], others: readonly LevelItem[]): number {
-    // an item with one socket on a side shows it beside its name, several have a row each
-    const rows = (sockets: readonly unknown[]) => (sockets.length > 1 ? sockets.length : 0)
-    const height = (i: LevelItem) => ITEM_HEIGHT + ITEM_ROW_HEIGHT * (rows(i.inputs) + rows(i.outputs))
+export function roomBelow(block: readonly ItemBox[], others: readonly ItemBox[]): number {
+    const height = (i: ItemBox) => itemSize(i).height
     const freeFrom = (gap: number) => {
         // each pair forbids the moves between `from` and `to`
         const forbidden = block
@@ -252,8 +268,9 @@ export function showOnGroup(
 
 /**
  * The graph with copies of the nodes and groups `ids`, with their content, values, pins and labels, the wires between
- * them and the wires that come in from outside. A copied group gets a free name. The output node is not copied. The
- * graph itself when there is nothing to copy or no room.
+ * them and the wires that come in from outside. The items are of one level; the copies go below them, to a free
+ * place. A copied group gets a free name. The output node is not copied. The graph itself when there is
+ * nothing to copy or no room.
  */
 export function duplicateItems(graph: Graph, ids: readonly string[], types: NodeLookup = getNodeType): Graph {
     const items = new Set(ids)
@@ -272,12 +289,6 @@ export function duplicateItems(graph: Graph, ids: readonly string[], types: Node
     for (const g of groups) newId.set(g.id, freeId(taken, 'g'))
     /** The copy of an item, or the item itself when it is not copied. */
     const to = (id: string) => newId.get(id) ?? id
-    const moved = <T extends { id: string; x: number; y: number }>(item: T): T => ({
-        ...item,
-        id: to(item.id),
-        x: item.x + COPY_OFFSET,
-        y: item.y + COPY_OFFSET,
-    })
     const wires = graph.wires
         .filter((w) => newId.has(w.to))
         .map((w) => ({ from: to(w.from), to: to(w.to), input: w.input }))
@@ -285,7 +296,7 @@ export function duplicateItems(graph: Graph, ids: readonly string[], types: Node
         ...graph,
         nodes: [
             ...graph.nodes,
-            ...nodes.map((n) => inGroup({ ...moved(n), params: { ...n.params } }, n.group && to(n.group))),
+            ...nodes.map((n) => inGroup({ ...n, id: to(n.id), params: { ...n.params } }, n.group && to(n.group))),
         ],
         wires: [...graph.wires, ...wires],
         exposed: [
@@ -297,18 +308,26 @@ export function duplicateItems(graph: Graph, ids: readonly string[], types: Node
             }),
         ],
     }
-    if (groups.length === 0) return withBorders(next, wires)
+    // the copies that show on the level: not the content of a copied group
+    const top = [
+        ...nodes.map((n) => ({ id: n.id, level: n.group })),
+        ...groups.map((g) => ({ id: g.id, level: g.parent })),
+    ].filter((i) => !copied.has(i.level ?? ''))
+    // each copy is on its original now: this always moves them
+    const placed = (g: Graph) => movedClear(g, top[0].level, new Set(top.map((i) => to(i.id))), types)
+    if (groups.length === 0) return placed(withBorders(next, wires))
     const names = new Set(graph.groups!.map((g) => g.name))
     const copies = groups.map((g) => {
         const copy = {
-            ...moved(g),
+            ...g,
+            id: to(g.id),
             name: freeName(names, g.name),
             inputs: g.inputs.map((s) => ({ node: to(s.node), input: s.input })),
             outputs: g.outputs.map(to),
         }
         return inParent(copy, g.parent && to(g.parent))
     })
-    return withBorders({ ...next, groups: [...graph.groups!, ...copies] }, wires)
+    return placed(withBorders({ ...next, groups: [...graph.groups!, ...copies] }, wires))
 }
 
 export interface LevelItem {

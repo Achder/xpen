@@ -177,13 +177,15 @@ export const subGraphs = new Map<string, SubGraph>([
         {
             name: 'Warped Grid',
             nodes: [
+                // Two rows, so that the open group fits the low editor at a readable zoom. Displace Points is right of
+                // Frequency: the wire between the rows goes forward and through no node.
                 { suffix: 'noise', type: 'noise', x: 0, y: 0 },
-                { suffix: 'octaves', type: 'octaves', x: STEP_X, y: 0 },
-                { suffix: 'freq', type: 'frequency', x: 2 * STEP_X, y: 0 },
-                { suffix: 'points', type: 'grid-points', x: 2 * STEP_X, y: 140 },
-                { suffix: 'displace', type: 'displace-points', x: 3 * STEP_X, y: 0 },
-                { suffix: 'scale', type: 'scale-points', x: 4 * STEP_X, y: 0 },
-                { suffix: '', type: 'grid-lines', x: 5 * STEP_X, y: 0 },
+                { suffix: 'octaves', type: 'octaves', x: 140, y: 0 },
+                { suffix: 'freq', type: 'frequency', x: 280, y: 0 },
+                { suffix: 'points', type: 'grid-points', x: 240, y: 80 },
+                { suffix: 'displace', type: 'displace-points', x: 420, y: 80 },
+                { suffix: 'scale', type: 'scale-points', x: 600, y: 80 },
+                { suffix: '', type: 'grid-lines', x: 780, y: 80 },
             ],
             wires: [
                 { from: 'noise', to: 'octaves', input: 'field' },
