@@ -429,7 +429,7 @@ test('no room for copies: the button and the key say why, until the next key or 
     await pick('plot')
     expect(button('Duplicate')).not.toHaveAccessibleDescription(/nodes/)
     shortcut('d')
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 
     const reason = 'Too many nodes for one graph. Delete nodes first.'
     await pick('core-hidden')
@@ -438,15 +438,32 @@ test('no room for copies: the button and the key say why, until the next key or 
     expect(button('Group')).toBeEnabled()
     shortcut('d')
     expect(screen.getByRole('status')).toHaveTextContent(reason)
+    // a second refusal is a new text for a screen reader
+    const said = screen.getByRole('status').firstChild
+    shortcut('d')
+    expect(screen.getByRole('status')).toHaveTextContent(reason)
+    expect(screen.getByRole('status').firstChild).not.toBe(said)
     // the key is still down
     shortcut('d', { repeat: true })
-    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement()
     fireEvent.pointerDown(item('plot'))
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     shortcut('d')
     await key('ArrowRight')
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(currentGraph(useStudio.getState()).nodes).toHaveLength(before.nodes.length)
+})
+
+test('the reason goes away when the graph changes outside the editor', async () => {
+    const free = Array.from({ length: 1999 }, (_, i) => `x.p${i}`)
+    setGraph((g) => ({ ...g, exposed: ['core-hidden.x', ...free] }))
+    render(<Editor start={null} />)
+    await pick('core-hidden')
+    shortcut('d')
+    expect(screen.getByRole('status')).toHaveTextContent('Too many pinned parameters. Unpin some first.')
+    act(() => useStudio.getState().setExposed('grid', ['core-hidden.x', 'x.p0'], false))
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(button('Duplicate')).toBeEnabled()
 })
 
 test('no room for a group: the button and the key say why', async () => {
@@ -492,12 +509,17 @@ function wireUp(count: number) {
     })
     return inputs
 }
+/** jsdom has no layout: the test says which element is below the pointer, for this test only. */
+function stubBelow(below: () => Element | null) {
+    Object.assign(document, { elementFromPoint: below })
+    onTestFinished(() => void Reflect.deleteProperty(document, 'elementFromPoint'))
+}
 const handle = (node: string, id: string) =>
     item(node).querySelector<HTMLElement>(`.react-flow__handle[data-handleid="${id}"]`)!
 
 test('a wire by two clicks over the limit says why; a wrong wire and a click beside it do not', () => {
-    // jsdom has no layout: the library then takes the clicked socket
-    Object.assign(document, { elementFromPoint: () => null })
+    // the library then takes the clicked socket
+    stubBelow(() => null)
     const [first, second] = wireUp(1999)
     render(<Editor start={null} />)
     const wires = () => currentGraph(useStudio.getState()).wires.length
@@ -508,7 +530,7 @@ test('a wire by two clicks over the limit says why; a wrong wire and a click bes
     click(handle('n1', 'out'))
     click(handle('n2', first))
     expect(wires()).toBe(2000)
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 
     click(handle('n1', 'out'))
     click(handle('n2', second))
@@ -516,28 +538,31 @@ test('a wire by two clicks over the limit says why; a wrong wire and a click bes
     expect(screen.getByRole('status')).toHaveTextContent('Too many wires for one graph. Delete wires first.')
 
     click(handle('n1', 'out'))
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     click(document.querySelector('.react-flow__pane')!)
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 
     // Number into a socket for shapes
     click(handle('n1', 'out'))
     click(handle('core-hidden', 'shapes'))
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 })
 
 test('a wire by a drag over the limit says why, only when it ends on the socket', async () => {
     // Enough layout for a drag: the library measures the items, and the test says which socket is below the pointer.
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(30)
+    const plain = ResizeObserver
+    onTestFinished(() => {
+        vi.unstubAllGlobals()
+        vi.stubGlobal('ResizeObserver', plain)
+    })
     vi.stubGlobal(
         'DOMMatrixReadOnly',
         class {
             m22 = 1
         }
     )
-    const plain = ResizeObserver
-    onTestFinished(() => void vi.stubGlobal('ResizeObserver', plain))
     vi.stubGlobal(
         'ResizeObserver',
         class {
@@ -550,7 +575,7 @@ test('a wire by a drag over the limit says why, only when it ends on the socket'
         }
     )
     let below: Element | null = null
-    Object.assign(document, { elementFromPoint: () => below })
+    stubBelow(() => below)
     const [first] = wireUp(2000)
     render(<Editor start={null} />)
     await act(async () => {})
@@ -568,10 +593,10 @@ test('a wire by a drag over the limit says why, only when it ends on the socket'
     expect(screen.getByRole('status')).toHaveTextContent('Too many wires for one graph. Delete wires first.')
     // the other way round
     drag(handle('n2', first), number)
-    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement()
     // over the socket, but to a free place or to an output
     drag(number, handle('n2', first), null)
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
     drag(number, handle('n2', first), handle('core-hidden', 'out'))
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 })

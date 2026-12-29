@@ -163,15 +163,20 @@ const inTextField = (target: Element) => target.matches('input, textarea, select
  * The graph of a template as nodes and wires, one level at a time: the top level or the content of the open group.
  * Double-click or Enter on a group opens it, Escape goes one level up. Mod+G groups the selected items, Mod+Shift+G
  * dissolves the selected group, Mod+D duplicates the selected items. When a limit stops a shortcut or a wire, a line
- * below the buttons says so until the next key or click.
+ * below the buttons says so until the next key or click, or until the graph changes.
  */
 export default function NodeEditor(props: NodeEditorProps) {
     const { templateId, graph, open, onOpen } = props
     const container = useRef<HTMLDivElement>(null)
     /** The actions of the open level: it has the selection. */
     const actions = useRef<GroupKeys>(null)
-    /** What stopped the last shortcut or wire. */
-    const [limit, setLimit] = useState<Limit | null>(null)
+    /** What stopped the last shortcut or wire, in which graph; `count`: a new one for each refusal. */
+    const [refused, setRefused] = useState<{ limit: Limit; graph: Graph; count: number } | null>(null)
+    const refusals = useRef(0)
+    const onLimit = useCallback(
+        (limit: Limit | null) => setRefused(limit && { limit, graph, count: ++refusals.current }),
+        [graph]
+    )
 
     // The item with the focus goes away with its level: the editor itself takes the focus, so that its keys still work.
     // The same function until `onOpen` changes: the library passes it to every node, and a new one renders them all.
@@ -185,7 +190,7 @@ export default function NodeEditor(props: NodeEditorProps) {
 
     function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
         // a shortcut that is held down keeps its message
-        if (!e.repeat) setLimit(null)
+        if (!e.repeat) setRefused(null)
         // React also reports the keys of a dialog that is opened from here but sits elsewhere in the document.
         if (!(e.target instanceof Element) || !e.currentTarget.contains(e.target)) return
         const letter = e.key.toLowerCase()
@@ -215,15 +220,16 @@ export default function NodeEditor(props: NodeEditorProps) {
             tabIndex={-1}
             className="relative size-full [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onKeyDown={onKeyDown}
-            onPointerDownCapture={() => setLimit(null)}
+            onPointerDownCapture={() => setRefused(null)}
         >
             {/* A new flow for each level: it measures the items and fits the view as on opening the editor. */}
             <LevelFlow
                 key={open ?? ''}
                 {...props}
                 onOpen={openLevel}
-                limit={limit}
-                onLimit={setLimit}
+                // an edit elsewhere (the panel, undo) can have made room
+                refused={refused?.graph === graph ? refused : null}
+                onLimit={onLimit}
                 containerRef={container}
                 actionsRef={actions}
             />
@@ -246,14 +252,13 @@ function LevelFlow({
     onSelect,
     open,
     onOpen,
-    limit,
+    refused,
     onLimit,
     containerRef,
     actionsRef,
 }: NodeEditorProps & {
-    /** The limit to show a message for. */
-    limit: Limit | null
-    /** Keep it the same between renders. */
+    /** The limit to show a message for; another `count` is another message. */
+    refused: { limit: Limit; count: number } | null
     onLimit(limit: Limit | null): void
     containerRef: RefObject<HTMLDivElement | null>
     actionsRef: RefObject<GroupKeys | null>
@@ -447,14 +452,17 @@ function LevelFlow({
                     path={groupPath(graph, open)}
                     onOpen={onOpen}
                 />
-                {limit && (
-                    <p
-                        role="status"
-                        className="max-w-[calc(100cqw-30px)] rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
-                    >
-                        {limitText[limit]}
-                    </p>
-                )}
+                {/* Always there: a screen reader reads a text that changes in it, not one that comes with it. */}
+                <div role="status">
+                    {refused && (
+                        <p
+                            key={refused.count}
+                            className="max-w-[calc(100cqw-30px)] rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
+                        >
+                            {limitText[refused.limit]}
+                        </p>
+                    )}
+                </div>
             </Panel>
             <Background />
             {/* In a very low editor nearer to the bottom: its top would be behind the path of an open group. */}
