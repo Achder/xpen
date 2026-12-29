@@ -114,10 +114,12 @@ describe('hidden lines', () => {
     /** The work that Hidden Lines counts for a chain with it, for the full result and for a draft. */
     function countsOf(nodes: Chain, over: Record<string, ParamValue>, size: { w: number; h: number }) {
         let work = 0
+        let leftOut: ShapeLines['leftOut']
         // counts, and gives no lines: the settings near the limit would take seconds
         const counting: typeof hiddenLinesNode = {
             ...hiddenLinesNode,
             prepare: (p, ctx, inputs, run) => {
+                leftOut = (inputs.shapes as ShapeLines).leftOut
                 const spendHiding = (w: number) => {
                     work = w
                     throw COUNTED
@@ -136,7 +138,7 @@ describe('hidden lines', () => {
         run()
         const full = work
         expect(draftPrepare(run).coarse).toBe(true)
-        return { full, draft: work }
+        return { full, draft: work, leftOut }
     }
     const COUNTED = new Error('counted')
 
@@ -182,10 +184,18 @@ describe('hidden lines', () => {
         ['a cloth of rows and columns', 'cloth', { detail: 600, rows: 20, lines: 'both' }],
         ['rings', 'squaddle-shapes', { shapes: 20 }],
         ['rings with a hatch', 'squaddle-shapes', { shapes: 20, hatchSpacing: 5 }, true],
-        ['rings of a hatch only', 'squaddle-shapes', { shapes: 20, hatchSpacing: 5, headingStyle: 'hatchOnly' }, true],
     ])('counts a draft as the full result to 1 %%: %s', (_name, type, over, hatched) => {
         const nodes: Chain = [['s', type], ...(hatched ? ([['x', 'hatch']] as Chain) : []), ...FULL.slice(1)]
         const { full, draft } = countsOf(nodes, over, { w: 180, h: 267 })
+        expect(Math.abs(draft / full - 1)).toBeLessThan(0.01)
+    })
+
+    it('counts no lines that a draft leaves out for rings of a hatch only: their outlines only hide', () => {
+        const nodes: Chain = [['s', 'squaddle-shapes'], ['x', 'hatch'], ...FULL.slice(1)]
+        const over = { shapes: 20, hatchSpacing: 5, headingStyle: 'hatchOnly' }
+        const { full, draft, leftOut } = countsOf(nodes, over, { w: 180, h: 267 })
+        expect(leftOut!.lines).toBe(0)
+        expect(leftOut!.fills).toBeGreaterThan(0)
         expect(Math.abs(draft / full - 1)).toBeLessThan(0.01)
     })
 

@@ -7,7 +7,8 @@ import { getTemplate, splitTemplate, templates } from './templates'
 import { defineNode, type CompiledTool, type GraphStructure, type Wire } from './graph/types'
 import { getTool, gridTool, toolFor } from './registry'
 import { hiddenParams } from './test-variants'
-import type { SplitStep } from './graph/splits'
+import { orbChain, type SplitStep } from './graph/splits'
+import { orbSheet } from './orb/orb'
 import { defaultParams, visibleParams } from './params'
 
 test('there is one built-in template for each studio tool, in order', () => {
@@ -133,6 +134,16 @@ describe('a visibleWhen of a sheet', () => {
         const tool = compileGraph(structureOf(t.graph), getNodeType, { specs: t.specs })
         const values = { ...defaultParams(tool.params), fit: 'contain' }
         expect(visibleParams(tool.params, values, 'lineArt')).toContain('scalePct')
+    })
+
+    test('a rule on a param that moves into a sub graph must be the one of its new node', () => {
+        const ruled = (visibleWhen: ParamSchema[string]['visibleWhen']) =>
+            splitTemplate('orb', 'Orb', orbChain, {
+                ...orbSheet,
+                grain: { ...orbSheet.grain, visibleWhen } as ParamSchema[string],
+            })
+        expect(() => ruled(() => true)).toThrow(/grain.*usedWhen/)
+        expect(() => ruled(undefined)).not.toThrow()
     })
 
     test.each(['swirly', 'squaddle', 'wordy'])('%s: no spec of the template has one', (id) => {

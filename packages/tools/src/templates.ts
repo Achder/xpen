@@ -38,7 +38,8 @@ import { wordySheet } from './wordy/wordy'
 /**
  * A built-in template whose core is a chain: `<chain>` → place → border → plot, with the sheet of the old tool. A sheet
  * key belongs to the first chain node that has it; that node takes the sheet default, is exposed with it, and the sheet
- * gives the param order and its resets, hints and `visibleWhen` rules; a rule of the sheet wins over the node's own.
+ * gives the param order and its resets, hints and `visibleWhen` rules; a rule of the sheet wins over the node's own (on
+ * a param that moves into a sub graph it must be the node's own).
  * Chain params that the sheet does not have are not exposed. `position: false`: no `place` node, for a source that
  * places its art itself. A chain node of an old type becomes its sub graph (`withSubGraphs`).
  */
@@ -105,13 +106,20 @@ export function splitTemplate(
 
 /**
  * The template with each node of an old type replaced by its sub graph, as a stored graph is. The params that move keep
- * their flat key and their look in the sheet; the nodes that they are now on have more general ones.
+ * their flat key and their look in the sheet; the nodes that they are now on have more general ones. Throws for a rule
+ * of the sheet that such a param does not have on its new node: it would be lost.
  */
 function withSubGraphs(t: Template, sheet: ParamSchema): Template {
     /** `<old node>.<key>` → the flat key and the new place. */
     const moved = new Map<string, { key: string; ref: string }>()
     for (const n of t.graph.nodes) {
-        for (const [key, to] of Object.entries(subGraphs.get(n.type)?.keys ?? {})) {
+        const sub = subGraphs.get(n.type)
+        if (!sub) continue
+        for (const [key, to] of Object.entries(sub.keys)) {
+            const params: ParamSchema = getNodeType(sub.nodes.find((x) => x.suffix === to.suffix)!.type)!.params
+            const rule = sheet[key]?.visibleWhen
+            if (rule !== undefined && rule !== params[to.key].visibleWhen)
+                throw new Error(`${t.name}: the rule of ${key} is lost in the sub graph; use usedWhen of an input`)
             moved.set(`${n.id}.${key}`, { key, ref: `${partId(n.id, to.suffix)}.${to.key}` })
         }
     }

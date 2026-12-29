@@ -173,6 +173,8 @@ export default function NodeEditor(props: NodeEditorProps) {
     /** What stopped the last shortcut or wire, in which graph; `count`: a new one for each refusal. */
     const [refused, setRefused] = useState<{ limit: Limit; graph: Graph; count: number } | null>(null)
     const refusals = useRef(0)
+    // An edit elsewhere (the panel, undo) can have made room. Cleared, not hidden: a redo can bring the same graph back.
+    if (refused && refused.graph !== graph) setRefused(null)
     const onLimit = useCallback(
         (limit: Limit | null) => setRefused(limit && { limit, graph, count: ++refusals.current }),
         [graph]
@@ -227,8 +229,7 @@ export default function NodeEditor(props: NodeEditorProps) {
                 key={open ?? ''}
                 {...props}
                 onOpen={openLevel}
-                // an edit elsewhere (the panel, undo) can have made room
-                refused={refused?.graph === graph ? refused : null}
+                refused={refused}
                 onLimit={onLimit}
                 containerRef={container}
                 actionsRef={actions}

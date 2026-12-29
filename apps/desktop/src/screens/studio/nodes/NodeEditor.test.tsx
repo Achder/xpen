@@ -464,6 +464,16 @@ test('the reason goes away when the graph changes outside the editor', async () 
     act(() => useStudio.getState().setExposed('grid', ['core-hidden.x', 'x.p0'], false))
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(button('Duplicate')).toBeEnabled()
+
+    act(() => useStudio.temporal.getState().undo())
+    shortcut('d')
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement()
+    act(() => useStudio.temporal.getState().redo())
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    // the graph of the refusal is back, but nobody tried it again
+    act(() => useStudio.temporal.getState().undo())
+    expect(button('Duplicate')).toBeDisabled()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
 })
 
 test('no room for a group: the button and the key say why', async () => {
