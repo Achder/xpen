@@ -499,8 +499,10 @@ const GEOMETRY = [
 const DRAFT_SAMPLE_MM = 0.5
 
 /**
- * A draft also keeps this many points for each wave (never more than Detail): with fewer it cuts off the tops of fast
- * waves, and its rows are up to ten times too short, for the eye and for the limit of Hidden Lines.
+ * Where these points are fewer than this for each wave, a draft takes every f-th point of the full row and the last one:
+ * fewer would cut off the tops of fast waves. This is so with Fill off too, as a draft must stay close to the full
+ * result (rule 2 of `draft.ts`). A line through some of the full points is never longer than the full row, so Hidden
+ * Lines does not refuse a draft of an allowed drawing. The even points of slow waves can count up to 1.5 % too much.
  */
 const DRAFT_WAVE_SAMPLES = 16
 
@@ -559,17 +561,22 @@ export function waveRows(p: P, frame: Size, pattern: Field, spend: Spend): WaveR
         p.amplitude > 0
             ? p.frequency * Math.max(1, 1 + p.freqMorph) * (p.harmonicAmp > 0 ? Math.max(1, p.harmonicRatio) : 1)
             : 0
-    const least = Math.max(width / DRAFT_SAMPLE_MM, waves * DRAFT_WAVE_SAMPLES)
-    const samples = coarser(p.detail, 0.25, Math.min(p.detail, Math.ceil(least)))
+    const even = coarser(p.detail, 0.25, Math.min(p.detail, Math.ceil(width / DRAFT_SAMPLE_MM)))
+    const fast = waves * DRAFT_WAVE_SAMPLES > even
+    // 1 in a full result: every point
+    const f = fast ? Math.max(1, Math.floor(p.detail / (waves * DRAFT_WAVE_SAMPLES))) : 1
+    const samples = fast ? Math.ceil(p.detail / f) : even
+    /** Where point `k` is across the row, 0 to 1. */
+    const across = (k: number) => (fast ? Math.min(k * f, p.detail) / p.detail : k / samples)
 
     // the envelope does not depend on the row
-    const env = Float64Array.from({ length: samples + 1 }, (_, k) => envelopeAt(p, k / samples))
+    const env = Float64Array.from({ length: samples + 1 }, (_, k) => envelopeAt(p, across(k)))
 
     // one unit of the pattern moves a point by `reach` mm; at 0 the pattern is not read
     const reach = p.noiseAmp * spacing
     const values = new Float64Array(samples + 1)
     const at: Places = {
-        x: Float64Array.from(values, (_, k) => k / samples),
+        x: Float64Array.from(values, (_, k) => across(k)),
         y: new Float64Array(samples + 1),
         z: new Float64Array(samples + 1),
         rows: n,
@@ -597,7 +604,7 @@ export function waveRows(p: P, frame: Size, pattern: Field, spend: Spend): WaveR
 
         const points = new Array<number>((samples + 1) * 2)
         for (let k = 0; k <= samples; k++) {
-            const u = k / samples
+            const u = across(k)
             let v = waveform(p.shape, freq * u + phase)
             if (p.harmonicAmp > 0) v += p.harmonicAmp * waveform(p.shape, freq * p.harmonicRatio * u + phase2)
             let d = amp * v
