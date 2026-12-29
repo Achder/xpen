@@ -145,21 +145,23 @@ describe('hidden lines', () => {
         expect(() => draftPrepare(run)).toThrow('Hidden Lines needs too much calculation')
     })
 
-    it.each<[string, string, Record<string, ParamValue>]>([
+    it.each<[string, string, Record<string, ParamValue>, hatched?: boolean]>([
         ['slow waves of many points', 'wave-lines', { detail: 2000, rows: 10 }],
         ['fast waves', 'wave-lines', { detail: 2000, rows: 10, amplitude: 20, frequency: 40 }],
         ['flat rows', 'lifted-rows', { detail: 2000, rows: 10, flat: true }],
         ['a cloth of rows', 'cloth', { detail: 600, rows: 20 }],
         ['a cloth of rows and columns', 'cloth', { detail: 600, rows: 20, lines: 'both' }],
         ['rings', 'squaddle-shapes', { shapes: 20 }],
-    ])('counts a draft as the full result to 1 %%: %s', (_name, type, over) => {
+        ['rings with a hatch', 'squaddle-shapes', { shapes: 20, hatchSpacing: 5 }, true],
+        ['rings of a hatch only', 'squaddle-shapes', { shapes: 20, hatchSpacing: 5, headingStyle: 'hatchOnly' }, true],
+    ])('counts a draft as the full result to 1 %%: %s', (_name, type, over, hatched) => {
         let work = 0
         const counting: typeof hiddenLinesNode = {
             ...hiddenLinesNode,
             prepare: (p, ctx, inputs, run) =>
                 hiddenLinesNode.prepare!(p, ctx, inputs, { ...run, spendHiding: (w) => (work = w) }),
         }
-        const nodes: Chain = [['s', type], ...FULL.slice(1)]
+        const nodes: Chain = [['s', type], ...(hatched ? ([['x', 'hatch']] as Chain) : []), ...FULL.slice(1)]
         const tool = chainWith((t) => (t === 'hidden-lines' ? counting : getNodeType(t)), nodes)
         const p = params(tool, over)
         const run = () => void tool.prepare!(p, { frame: { w: 180, h: 267 } })

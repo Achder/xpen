@@ -144,6 +144,8 @@ export const hatchNode = defineNode({
             // next pen of its list
             pens: v.pens && [...v.pens, 1],
             cut: v.cut,
+            // "Hatch Only" draws no lines of the hatched shapes, so a draft leaves out none of their points
+            leftOut: v.leftOut && { ...v.leftOut, lines: p.headingStyle === 'hatchOnly' ? 0 : v.leftOut.lines },
         }
     },
 })
