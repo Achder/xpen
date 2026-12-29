@@ -79,7 +79,8 @@ const patterns: [string, Field][] = [
 const cases = sources.flatMap(([source, at]) => patterns.map(([name, field]) => ({ source, at, name, field })))
 
 it.each(cases)('$name on $source does not jump when Warp or Bend leaves 0', ({ at, field }) => {
-    for (const push of [warp, bend]) {
+    const both = (f: Field, amount: number) => warp(bend(f, amount), amount)
+    for (const push of [warp, bend, both]) {
         const pushed = (amount: number) =>
             read(shift(frequency(push(shift(field, 0.05, 0.1), amount), 3), 0.1, 0.2), at)
         const still = pushed(0)

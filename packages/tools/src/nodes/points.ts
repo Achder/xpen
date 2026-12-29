@@ -96,8 +96,9 @@ type Kept = (Result & { key: string })[]
 const kept: Record<'draft' | 'full', Kept> = { draft: [], full: [] }
 
 /**
- * The places of one `sample` call: each node of a chain keeps arrays of this length, not of all places (Bend four, about
- * 0.5 MB; Warp two, and up to two more when its input reads the places as parts of the sheet).
+ * The places of one `sample` call: each node of a chain keeps arrays of this length, not of all places. Warp and Bend
+ * keep two, two more when the input reads the places as parts of the sheet, and one more when it reads the depth at a
+ * scale other than 1: at most about 0.7 MB.
  */
 const BLOCK = 16_384
 

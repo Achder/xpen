@@ -52,7 +52,12 @@ export interface Side {
     y: Float64Array
 }
 
-const scaled = (values: Float64Array, size: number) => values.map((v) => v * size)
+/** `values * by / per`. Plain loop: `map` with a function is slower. */
+function scaled(values: Float64Array, by: number, per = 1): Float64Array {
+    const out = new Float64Array(values.length)
+    for (let i = 0; i < out.length; i++) out[i] = (values[i] * by) / per
+    return out
+}
 
 /** The places in short sides of the sheet: a distance is the same to the right and down. */
 export function shortSides(at: Places): { x: Float64Array; y: Float64Array } {
@@ -72,13 +77,6 @@ export function ballPlaces(at: Places): { x: Float64Array; y: Float64Array; z: F
     if (at.ball) return at.ball
     const { x, y } = shortSides(at)
     return { x: scaled(x, 2), y: scaled(y, 2), z: scaled(at.z, 2) }
-}
-
-/** Plain loop: `map` with a function is slower. */
-function divided(values: Float64Array, size: number): Float64Array {
-    const out = new Float64Array(values.length)
-    for (let i = 0; i < out.length; i++) out[i] = values[i] / size
-    return out
 }
 
 /** Moves `other` with places that went from `from` to `to`: it gets the same scale, shift and push, `unit` times. */
@@ -105,8 +103,8 @@ export function pushedPlaces(
     to: Required<Pick<Places, 'shortX' | 'shortY'>> | Required<Pick<Places, 'mmX' | 'mmY'>>
 ): Places {
     const { rows, sizeX, sizeY } = at
-    const x = once(() => ('mmX' in to ? divided(to.mmX, at.frame.w) : divided(to.shortX, sizeX)))
-    const y = once(() => ('mmY' in to ? divided(to.mmY, at.frame.h) : divided(to.shortY, sizeY)))
+    const x = once(() => ('mmX' in to ? scaled(to.mmX, 1, at.frame.w) : scaled(to.shortX, 1, sizeX)))
+    const y = once(() => ('mmY' in to ? scaled(to.mmY, 1, at.frame.h) : scaled(to.shortY, 1, sizeY)))
     const z = once(() => (scale === 1 ? at.z : scaled(at.z, scale)))
     const ball = once(() => {
         if (!at.ball) return undefined
