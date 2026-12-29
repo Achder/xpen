@@ -12,6 +12,9 @@ export const MIN_PIECE_MM = 0.5
  */
 export const DRAFT_RES = 0.5
 
+/** Segments of at most this many half-pixel steps are first tested as a whole. */
+const BOX_STEPS = 64
+
 /** A shape for `occlude`: the lines it draws and the closed contours it covers (nonzero rule); `fill` defaults to `lines`. */
 export interface OccludeShape {
     lines: readonly number[][]
@@ -96,6 +99,29 @@ function occludePieces(
         const j = Math.floor(y / res) - j0
         return i >= 0 && j >= 0 && i < W && j < H && ((mask[j * WW + (i >>> 5)] >>> (i & 31)) & 1) === 1
     }
+    /** What `covered` gives for all points between a and b, from the box of pixels around them, or null if that differs. */
+    const boxCovered = (ax: number, ay: number, bx: number, by: number): boolean | null => {
+        // a pixel more on each side: rounding can put a point between a and b just past them
+        const left = Math.floor((ax < bx ? ax : bx) / res) - i0 - 1
+        const right = Math.floor((ax < bx ? bx : ax) / res) - i0 + 1
+        const top = Math.floor((ay < by ? ay : by) / res) - j0 - 1
+        const bottom = Math.floor((ay < by ? by : ay) / res) - j0 + 1
+        // NaN fails this too
+        if (!(left >= 0 && top >= 0 && right < W && bottom < H)) return null
+        const from = left >>> 5
+        const to = right >>> 5
+        let any = 0
+        let all = -1
+        for (let w = from; w <= to; w++) {
+            const bits = (w === from ? -1 << (left & 31) : -1) & (w === to ? -1 >>> (31 - (right & 31)) : -1)
+            for (let row = top; row <= bottom; row++) {
+                const word = mask[row * WW + w]
+                any |= word & bits
+                all &= word | ~bits
+            }
+        }
+        return any === 0 ? false : all === -1 ? true : null
+    }
 
     // Where a line runs along the edge of a front shape, the mask pixels flicker between covered and visible. That
     // gives many tiny pieces, and each one plots as a dot. So short hidden gaps are bridged and short pieces dropped.
@@ -127,6 +153,14 @@ function occludePieces(
                 const length = Math.hypot(dx, dy)
                 const n = Math.max(1, Math.ceil(length / (res / 2)))
                 const step = length / n
+                // most short segments are all visible or all covered: the same as the steps below, at once
+                const whole = n > 3 && n <= BOX_STEPS ? boxCovered(ax, ay, p[i + 2], p[i + 3]) : null
+                if (whole === false && cur) {
+                    cur.push(ax + (dx * n) / n, ay + (dy * n) / n)
+                    continue
+                }
+                // the length of a hidden stretch only matters after a piece, up to `maxGap`
+                if (whole === true && !cur && !(last && hidden <= maxGap)) continue
                 for (let k = 0; k < n; k++) {
                     const tm = (k + 0.5) / n
                     if (covered(ax + dx * tm, ay + dy * tm)) {

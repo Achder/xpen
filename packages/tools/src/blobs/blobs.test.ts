@@ -170,6 +170,14 @@ describe('pileBlobs', () => {
         expect(empty).toBeLessThan(0.7 * unit)
     })
 
+    // the last try of a full page goes on as the final simulation; with the exact count it starts from the beginning
+    it('a pile that goes on from its quick simulation is the same as one simulated in one go', () => {
+        const full = fill({ gravity: true, count: 250 })
+        const exact = fill({ gravity: true, count: full.bodies.length })
+        expect(full.bodies.length).toBeLessThan(250)
+        expect(exact).toEqual(full)
+    })
+
     it('a pile sinks lower when the blobs are soft', () => {
         const firm = level({ pressure: 0.2, gravity: true, softness: 0 })
         expect(firm).toBeGreaterThan(level({ pressure: 0.2 }) + 10)

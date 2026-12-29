@@ -244,39 +244,66 @@ function frontLines(
     return out.filter((l) => l.length >= 4)
 }
 
-/** The last simulated pile: the grid, wobble and pen params do not change it, so they need no new simulation. */
-let last: { key: string; count: number; pile: Pile } | undefined
+/** What is drawn of a pile, apart from its grid. */
+interface Skins {
+    pile: Pile
+    surfaces: Float64Array[]
+    covered: ((x: number, y: number, z: number) => boolean)[]
+    /** The blobs from far to near. */
+    order: number[]
+    /** The outlines, by how many points they have (a draft has fewer). */
+    outlines: Map<number, number[][]>
+}
 
-function pileFor(p: P, frame: Size, seed: number): Pile {
+/** The last simulated pile: the grid, wobble and pen params do not change it, so they need no new simulation. */
+let last: { key: string; count: number; skins: Skins } | undefined
+
+function skinsOf(pile: Pile): Skins {
+    const surfaces = pile.bodies.map(fineSurface)
+    return {
+        pile,
+        surfaces,
+        covered: pile.bodies.map((body, b) => coveredBy(body, surfaces[b])),
+        order: paintOrder(pile.bodies, surfaces, pile.unit),
+        outlines: new Map(),
+    }
+}
+
+function skinsFor(p: P, frame: Size, seed: number): Skins {
     const { size, variety, depth, gap, pressure, softness, gravity } = p
     const count = Math.round(p.count)
     const options = { size, variety, depth, gap, pressure, softness, gravity }
     const key = JSON.stringify([options, seed, frame.w, frame.h])
     // on a full page more blobs change nothing
-    const full = last && last.pile.bodies.length < last.count && count > last.pile.bodies.length
+    const full = last && last.skins.pile.bodies.length < last.count && count > last.skins.pile.bodies.length
     if (!last || last.key !== key || (last.count !== count && !full))
-        last = { key, count, pile: fillPage({ ...options, count }, frame, seed) }
-    return last.pile
+        last = { key, count, skins: skinsOf(fillPage({ ...options, count }, frame, seed)) }
+    return last.skins
 }
 
 export function blobsData(p: P, frame: Size): Data {
     const seed = Math.abs(p.seed) % 1
-    const { bodies, unit } = pileFor(p, frame, seed)
+    const { pile, surfaces, covered, order, outlines } = skinsFor(p, frame, seed)
+    const { bodies, unit } = pile
     const wobble = wobbler(p.wobble, 2 * unit, frame, seed)
-    const surfaces = bodies.map(fineSurface)
+    const outlinePoints = coarser(OUTLINE_POINTS, 0.5)
+    if (!outlines.has(outlinePoints))
+        outlines.set(
+            outlinePoints,
+            bodies.map((body, b) => outlineOf(body, surfaces[b], outlinePoints))
+        )
+    const plain = outlines.get(outlinePoints)!
     const perRadian = coarser(POINTS_PER_RADIAN, 0.5)
     const used = new Map<string, GridChart>()
 
-    const shapes = paintOrder(bodies, surfaces, unit).map((b, pen) => {
+    const shapes = order.map((b, pen) => {
         const frequency = Math.max(1, Math.round((p.density * bodies[b].radius) / unit))
         const key = [frequency, p.pattern, perRadian, p.copyTurn].join()
         const grid =
             used.get(key) ?? charts.get(key) ?? gridChart(frequency, p.pattern as Pattern, perRadian, p.copyTurn)
         used.set(key, grid)
-        const outline = wobble(outlineOf(bodies[b], surfaces[b], coarser(OUTLINE_POINTS, 0.5)))
-        const lines = frontLines(surfaceOf(bodies[b], grid.chart), grid.ends, coveredBy(bodies[b], surfaces[b])).map(
-            wobble
-        )
+        const outline = wobble(plain[b])
+        const lines = frontLines(surfaceOf(bodies[b], grid.chart), grid.ends, covered[b]).map(wobble)
         if (p.outline) lines.push(outline)
         return { lines, fill: [outline], pen }
     })

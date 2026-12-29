@@ -67,33 +67,41 @@ export function packBlobs(o: PackOptions, frame: Size, random: () => number): Pa
 
 /** Centers spread out over the box: each one moves to the middle of its cell of the power diagram, step by step. */
 function spread(rest: readonly number[], box: Vec3, random: () => number): Vec3[] {
-    const point = (): Vec3 => [random() * box[0], random() * box[1], random() * box[2]]
-    const centers = rest.map(point)
+    const n = rest.length
+    const centers = Float64Array.from({ length: n * 3 }, (_, k) => random() * box[k % 3])
+    const squares = Float64Array.from(rest, (r) => r ** 2)
+    const sums = new Float64Array(n * 3)
+    const counts = new Int32Array(n)
     for (let step = 0; step < RELAX_STEPS; step++) {
-        const sums = centers.map(() => [0, 0, 0, 0])
-        for (let k = 0; k < Math.max(2000, rest.length * SAMPLES_PER_BLOB); k++) {
-            const [x, y, z] = point()
+        sums.fill(0)
+        counts.fill(0)
+        for (let k = 0; k < Math.max(2000, n * SAMPLES_PER_BLOB); k++) {
+            const x = random() * box[0]
+            const y = random() * box[1]
+            const z = random() * box[2]
             let best = 0
             let least = Infinity
-            for (let i = 0; i < centers.length; i++) {
-                const c = centers[i]
-                const d = (x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2 - rest[i] ** 2
+            for (let i = 0; i < n; i++) {
+                const dx = x - centers[i * 3]
+                const dy = y - centers[i * 3 + 1]
+                const dz = z - centers[i * 3 + 2]
+                const d = dx * dx + dy * dy + dz * dz - squares[i]
                 if (d < least) {
                     least = d
                     best = i
                 }
             }
-            const s = sums[best]
-            s[0] += x
-            s[1] += y
-            s[2] += z
-            s[3]++
+            sums[best * 3] += x
+            sums[best * 3 + 1] += y
+            sums[best * 3 + 2] += z
+            counts[best]++
         }
-        sums.forEach((s, i) => {
-            if (s[3] > 0) centers[i] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]]
-        })
+        for (let k = 0; k < n * 3; k++) {
+            const count = counts[Math.floor(k / 3)]
+            if (count > 0) centers[k] = sums[k] / count
+        }
     }
-    return centers
+    return rest.map((_, i) => [centers[i * 3], centers[i * 3 + 1], centers[i * 3 + 2]])
 }
 
 /** Simulated time: enough to fall down the page and come to rest (1 = the time to fall about half a mean radius). */
@@ -109,77 +117,79 @@ function settle(centers: Vec3[], rest: readonly number[], box: Vec3, unit: numbe
     const stiffness = 160 * 0.04 ** o.softness
     const dt = 1 / Math.sqrt(60 * stiffness)
     const steps = Math.ceil(SETTLE_TIME / dt)
-    const size = rest.map((r) => r / unit)
+    const size = Float64Array.from(rest, (r) => r / unit)
     const mass = size.map((r) => r ** 3)
-    const speed = centers.map((): Vec3 => [0, 0, 0])
-    const force = centers.map((): Vec3 => [0, 0, 0])
+    // three values per ball
+    const at = Float64Array.from(centers.flat())
+    const speed = new Float64Array(n * 3)
+    const force = new Float64Array(n * 3)
     // the summed stiffness of the contacts of each ball
     const grip = new Float64Array(n)
     const push = (overlap: number, r: number) => stiffness * r * r * overlap * (1 + 4 * (overlap / r) ** 2)
     const slope = (overlap: number, r: number) => stiffness * r * r * (1 + 12 * (overlap / r) ** 2)
     for (let step = 0; step < steps; step++) {
+        force.fill(0)
+        grip.fill(0)
+        if (o.gravity) for (let i = 0; i < n; i++) force[i * 3 + 1] = mass[i]
         for (let i = 0; i < n; i++) {
-            const f = force[i]
-            f[0] = 0
-            f[1] = o.gravity ? mass[i] : 0
-            f[2] = 0
-            grip[i] = 0
-        }
-        for (let i = 0; i < n; i++) {
-            const a = centers[i]
+            const ri = rest[i]
+            const si = size[i]
             for (let axis = 0; axis < 3; axis++) {
                 // a ball thicker than the container stays in the middle
-                const r = Math.min(rest[i], box[axis] / 2)
-                const low = (r - a[axis]) / unit
-                const high = (a[axis] + r - box[axis]) / unit
-                for (const [overlap, sign] of [
-                    [low, 1],
-                    [high, -1],
-                ]) {
-                    if (overlap <= 0) continue
-                    force[i][axis] += sign * push(overlap, size[i])
-                    grip[i] += slope(overlap, size[i])
+                const r = Math.min(ri, box[axis] / 2)
+                const low = (r - at[i * 3 + axis]) / unit
+                const high = (at[i * 3 + axis] + r - box[axis]) / unit
+                if (low > 0) {
+                    force[i * 3 + axis] += push(low, si)
+                    grip[i] += slope(low, si)
+                }
+                if (high > 0) {
+                    force[i * 3 + axis] -= push(high, si)
+                    grip[i] += slope(high, si)
                 }
             }
+            const x = at[i * 3]
+            const y = at[i * 3 + 1]
+            const z = at[i * 3 + 2]
             for (let j = i + 1; j < n; j++) {
-                const b = centers[j]
-                const dx = b[0] - a[0]
-                const dy = b[1] - a[1]
-                const dz = b[2] - a[2]
-                const reach = rest[i] + rest[j]
+                const dx = at[j * 3] - x
+                const dy = at[j * 3 + 1] - y
+                const dz = at[j * 3 + 2] - z
+                const reach = ri + rest[j]
                 const square = dx * dx + dy * dy + dz * dz
                 if (square >= reach * reach) continue
                 const d = Math.max(1e-6, Math.sqrt(square))
                 const overlap = (reach - d) / unit
-                const small = Math.min(size[i], size[j])
+                const small = Math.min(si, size[j])
                 const k = push(overlap, small) / d
                 const s = slope(overlap, small)
                 grip[i] += s
                 grip[j] += s
-                force[i][0] -= k * dx
-                force[i][1] -= k * dy
-                force[i][2] -= k * dz
-                force[j][0] += k * dx
-                force[j][1] += k * dy
-                force[j][2] += k * dz
+                force[i * 3] -= k * dx
+                force[i * 3 + 1] -= k * dy
+                force[i * 3 + 2] -= k * dz
+                force[j * 3] += k * dx
+                force[j * 3 + 1] += k * dy
+                force[j * 3 + 2] += k * dz
             }
         }
         for (let i = 0; i < n; i++) {
-            const v = speed[i]
+            const slow = 1 + DRAG * dt + (dt * dt * grip[i]) / mass[i]
             for (let axis = 0; axis < 3; axis++) {
+                const k = i * 3 + axis
                 // the grip in the divisor keeps a small ball between stiff contacts from bouncing; where the forces
                 // balance it changes nothing. At most 2 mean radii per unit of time, so nothing jumps through a neighbour
-                const next =
-                    (v[axis] + (dt * force[i][axis]) / mass[i]) / (1 + DRAG * dt + (dt * dt * grip[i]) / mass[i])
-                v[axis] = Math.max(-2, Math.min(2, next))
+                const next = (speed[k] + (dt * force[k]) / mass[i]) / slow
+                speed[k] = Math.max(-2, Math.min(2, next))
                 // the hardest squeeze against an edge leaves half a radius of room
                 const room = Math.min(rest[i] / 2, box[axis] / 2)
-                const to = centers[i][axis] + dt * v[axis] * unit
-                centers[i][axis] = Math.max(room, Math.min(box[axis] - room, to))
-                if (centers[i][axis] !== to) v[axis] = 0
+                const to = at[k] + dt * speed[k] * unit
+                at[k] = Math.max(room, Math.min(box[axis] - room, to))
+                if (at[k] !== to) speed[k] = 0
             }
         }
     }
+    centers.forEach((c, i) => c.splice(0, 3, at[i * 3], at[i * 3 + 1], at[i * 3 + 2]))
 }
 
 const FLOW_STEPS = 8
