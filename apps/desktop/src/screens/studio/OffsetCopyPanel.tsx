@@ -34,7 +34,7 @@ export function OffsetCopyPanel({
             <div className="flex flex-col gap-3">
                 <p className="text-sm text-muted">
                     {available
-                        ? 'The same artwork with some settings changed at random, plotted before the original (the last copy first), each pen mapped to a pen of your choice.'
+                        ? 'The same artwork with small random changes, plotted before the original (the last copy first), each pen mapped to a pen of your choice.'
                         : 'This tool has no settings that an offset copy can change.'}
                 </p>
                 {available && (

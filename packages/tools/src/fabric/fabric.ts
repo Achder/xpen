@@ -4,6 +4,7 @@ import { colorParams, colorRamp, linearGradient } from '../color/mix'
 import { defineTool, type NumberSpec, type ParamValue, type ParamValues } from '../define'
 import { isDraft } from '../draft'
 import { dot, lambert, normalize, type Vec3 } from '../mesh3d'
+import { random } from '../random'
 import { simplex3 } from '../noise'
 import { isMulti } from '../border'
 import { joinByPen, occludeGeometry, packParts, unpackParts, type PackedParts } from '../occlude'
@@ -233,18 +234,6 @@ const TAU = Math.PI * 2
 const RAD = Math.PI / 180
 /** A draft keeps fewer grid columns, at most this far apart (mm), unless Detail already puts them further apart. */
 const DRAFT_STEP_MM = 2
-
-/** A small seeded random generator (mulberry32), 0..1. */
-function random(seed: number): () => number {
-    let a = Math.round(seed * 1e6) >>> 0
-    return () => {
-        a = (a + 0x6d2b79f5) >>> 0
-        let t = a
-        t = Math.imul(t ^ (t >>> 15), t | 1)
-        t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-    }
-}
 
 interface Fold {
     /** Unit vector across the fold (the crests run perpendicular to it). */
