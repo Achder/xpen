@@ -10,13 +10,15 @@ import {
     connectWithValue,
     hasRoom,
     moveNodes,
+    pinLimit,
     removeNodes,
     removeWires,
     setExposed,
     showSocket,
+    wireLimit,
 } from './edit'
 import { MAX_NODES, sanitizeGraph, socketType, structureKey, structureOf } from './graph'
-import { duplicateItems, groupItems, groupPath, nodesIn, showOnGroup } from './groups'
+import { borderLimit, duplicateItems, duplicateLimit, groupItems, groupPath, nodesIn, showOnGroup } from './groups'
 import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_SOCKETS, MAX_WIRES } from './limits'
 import { getNodeType, nodeTypes } from './nodes'
 import { graphOf, testTypes } from './test-nodes'
@@ -452,15 +454,24 @@ describe('no edit makes a graph that a reload cuts', () => {
         const more = wireTo(sockets[count])
         expect(canConnect(full, more)).toBe(false)
         expect(connect(full, more)).toBe(full)
+        expect(wireLimit(full, more)).toBe('wires')
         expect(duplicateItems(full, ['r0'])).toBe(full)
+        expect(duplicateLimit(full, ['r0'])).toBe('wires')
+        // a wire that is wrong at any number of wires has no limit to name
+        expect(wireLimit(full, { from: 'a', to: 'r0', input: 'nope' })).toBeNull()
+        expect(wireLimit(full, { from: 'r0', to: more.to, input: more.input })).toBeNull()
 
+        expect(wireLimit(full, wireTo(sockets[0], 'b'))).toBeNull()
         const replaced = connect(full, wireTo(sockets[0], 'b'))
         expect(replaced.wires).toHaveLength(MAX_WIRES)
         expect(replaced.wires.at(-1)!.from).toBe('b')
         reloads(replaced)
         // edits that add no wire
         expect(duplicateItems(full, ['a']).nodes).toHaveLength(full.nodes.length + 1)
-        const last = connect(removeWires(full, [wireTo(sockets[0])]), more)
+        expect(duplicateLimit(full, ['a'])).toBeNull()
+        const below = removeWires(full, [wireTo(sockets[0])])
+        expect(wireLimit(below, more)).toBeNull()
+        const last = connect(below, more)
         expect(last.wires).toHaveLength(MAX_WIRES)
         reloads(last)
     })
@@ -468,12 +479,22 @@ describe('no edit makes a graph that a reload cuts', () => {
     it('pins', () => {
         const pins = rows.flatMap((id) => params.map((key) => `${id}.${key}`))
         const almost = { ...base(), exposed: pins.slice(0, MAX_EXPOSED - 1) }
-        expect(setExposed(almost, pins.slice(MAX_EXPOSED - 1, MAX_EXPOSED + 1), true)).toBe(almost)
+        const two = pins.slice(MAX_EXPOSED - 1, MAX_EXPOSED + 1)
+        expect(setExposed(almost, two, true)).toBe(almost)
+        expect(pinLimit(almost, two)).toBe('pins')
+        // one of the two is pinned already, unknown or there twice: only one is new
+        for (const other of [pins[0], 'nope.x', two[0]]) {
+            expect(pinLimit(almost, [two[0], other]), other).toBeNull()
+            expect(setExposed(almost, [two[0], other], true).exposed, other).toHaveLength(MAX_EXPOSED)
+        }
         const full = setExposed(almost, [pins[MAX_EXPOSED - 1]], true)
         expect(full.exposed).toHaveLength(MAX_EXPOSED)
         reloads(full)
         expect(setExposed(full, [pins[MAX_EXPOSED]], true)).toBe(full)
+        expect(pinLimit(full, [pins[MAX_EXPOSED]])).toBe('pins')
+        expect(pinLimit(full, [pins[0]])).toBeNull()
         expect(duplicateItems(full, ['r0'])).toBe(full)
+        expect(duplicateLimit(full, ['r0'])).toBe('pins')
         expect(setExposed(full, [pins[0]], false).exposed).toHaveLength(MAX_EXPOSED - 1)
         expect(duplicateItems(full, ['a']).nodes).toHaveLength(full.nodes.length + 1)
     })
@@ -484,11 +505,19 @@ describe('no edit makes a graph that a reload cuts', () => {
         const full = { ...grouped, groups: [{ ...group, inputs: sockets.slice(0, MAX_WIRES) }] }
         reloads(full)
         expect(showOnGroup(full, group.id, sockets[MAX_WIRES], true)).toBe(full)
+        expect(borderLimit(full, group.id, sockets[MAX_WIRES])).toBe('sockets')
+        // stored already, or an output: these have no limit
+        expect(borderLimit(full, group.id, sockets[0])).toBeNull()
+        expect(borderLimit(full, group.id, { node: 'r0' })).toBeNull()
+        expect(showOnGroup(full, group.id, { node: 'r0' }, true)).not.toBe(full)
         // the socket of a wire shows without a place on the border
         const wired = connect(full, wireTo(sockets[MAX_WIRES]))
         expect(wired.wires).toHaveLength(full.wires.length + 1)
         reloads(wired)
-        expect(showOnGroup(full, group.id, sockets[0], false).groups![0].inputs).toHaveLength(MAX_WIRES - 1)
+        const below = showOnGroup(full, group.id, sockets[0], false)
+        expect(below.groups![0].inputs).toHaveLength(MAX_WIRES - 1)
+        expect(borderLimit(below, group.id, sockets[MAX_WIRES])).toBeNull()
+        expect(showOnGroup(below, group.id, sockets[MAX_WIRES], true).groups![0].inputs).toHaveLength(MAX_WIRES)
     })
 
     it('no node type has more sockets than a reload reads', () => {

@@ -1,6 +1,6 @@
 import { defaultParams, sanitizeParams, sliderRange } from '../params'
 import { checkStructure, MAX_NODES, socketType, structureOf } from './graph'
-import { freeId, groupPath, groupsIn, idsOf, withBorders, withGroups } from './groups'
+import { freeId, groupPath, groupsIn, idsOf, withBorders, withGroups, type Limit } from './groups'
 import { MAX_EXPOSED, MAX_GROUP_DEPTH, MAX_GROUPS, MAX_WIRES } from './limits'
 import { getNodeType } from './nodes'
 import { expandSubGraphs, partId, subGraphs, subGroupId } from './splits'
@@ -125,13 +125,21 @@ export function moveNodes(graph: Graph, moves: readonly { id: string; x: number;
 /** The graph's wires with `wire` in place of the one into the same socket. */
 const rewired = (graph: Graph, wire: Wire): Wire[] => [...graph.wires.filter((w) => !sameSocket(w, wire)), wire]
 
+const hasWireRoom = (graph: Graph, wire: Wire) => rewired(graph, wire).length <= MAX_WIRES
+const isValidWith = (graph: Graph, wire: Wire, types: NodeLookup) =>
+    checkStructure({ ...structureOf(graph), wires: rewired(graph, wire) }, types) === null
+
 /**
  * Whether the graph stays valid with `wire`, replacing the wire into the same socket, and keeps all its wires in
  * storage.
  */
 export function canConnect(graph: Graph, wire: Wire, types: NodeLookup = getNodeType): boolean {
-    const wires = rewired(graph, wire)
-    return wires.length <= MAX_WIRES && checkStructure({ ...structureOf(graph), wires }, types) === null
+    return hasWireRoom(graph, wire) && isValidWith(graph, wire, types)
+}
+
+/** The limit that stops `connect` for a wire that is valid otherwise. */
+export function wireLimit(graph: Graph, wire: Wire, types: NodeLookup = getNodeType): Limit | null {
+    return !hasWireRoom(graph, wire) && isValidWith(graph, wire, types) ? 'wires' : null
 }
 
 /**
@@ -201,19 +209,31 @@ export function showSocket(
     return { ...next, groups }
 }
 
-/**
- * The graph with `keys` (`<nodeId>.<paramKey>`) pinned or unpinned; unknown keys are ignored when pinning. The graph
- * itself when not all of them have room.
- */
-export function setExposed(graph: Graph, keys: readonly string[], on: boolean, types: NodeLookup = getNodeType): Graph {
+/** The `keys` (`<nodeId>.<paramKey>`) of params that are not pinned yet, each once. */
+function newPins(graph: Graph, keys: readonly string[], types: NodeLookup): string[] {
     const known = (key: string) => {
         const dot = key.indexOf('.')
         const node = graph.nodes.find((n) => n.id === key.slice(0, dot))
         return dot > 0 && !!node && Object.hasOwn(types(node.type)?.params ?? {}, key.slice(dot + 1))
     }
+    return [...new Set(keys)].filter((key) => known(key) && !graph.exposed.includes(key))
+}
+
+/** The limit that stops `setExposed` when it pins `keys`. */
+export function pinLimit(graph: Graph, keys: readonly string[], types: NodeLookup = getNodeType): Limit | null {
+    // most graphs are far below it: the panel asks for each of its buttons
+    if (graph.exposed.length + keys.length <= MAX_EXPOSED) return null
+    return graph.exposed.length + newPins(graph, keys, types).length > MAX_EXPOSED ? 'pins' : null
+}
+
+/**
+ * The graph with `keys` (`<nodeId>.<paramKey>`) pinned or unpinned; unknown keys are ignored when pinning. The graph
+ * itself when not all of them have room.
+ */
+export function setExposed(graph: Graph, keys: readonly string[], on: boolean, types: NodeLookup = getNodeType): Graph {
+    if (on && pinLimit(graph, keys, types)) return graph
     const exposed = on
-        ? [...new Set([...graph.exposed, ...keys.filter(known)])]
+        ? [...graph.exposed, ...newPins(graph, keys, types)]
         : graph.exposed.filter((e) => !keys.includes(e))
-    if (on && exposed.length > MAX_EXPOSED) return graph
     return exposed.length === graph.exposed.length ? graph : { ...graph, exposed }
 }

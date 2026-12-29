@@ -4,6 +4,7 @@ import {
     groupPath,
     nodeName,
     panelSchema,
+    pinLimit,
     structureOf,
     unorderedStructureKey,
     visibleParams,
@@ -40,6 +41,7 @@ import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './
 import { layerPensForFile, samePenMap } from './match-pens'
 import { OffsetCopyPanel } from './OffsetCopyPanel'
 import { GroupName, ShowOnGroup } from './nodes/GroupPanel'
+import { limitText } from './nodes/limit-text'
 import { SplitHandle } from './nodes/SplitHandle'
 import { ParamPanel } from './ParamPanel'
 import { PlotPanel } from './PlotPanel'
@@ -189,14 +191,14 @@ export function StudioScreen({
     const pins = useMemo(() => {
         const exposed = new Set(graph.exposed)
         const keyOf = (key: string) => exposedKey(graph, key)
+        const keysOf = (keys: string[]) => keys.flatMap((k) => keyOf(k) ?? [])
         return {
             pinned: (key: string) => exposed.has(keyOf(key) ?? ''),
-            toggle: (keys: string[], on: boolean) =>
-                useStudio.getState().setExposed(
-                    templateId,
-                    keys.flatMap((k) => keyOf(k) ?? []),
-                    on
-                ),
+            toggle: (keys: string[], on: boolean) => useStudio.getState().setExposed(templateId, keysOf(keys), on),
+            refusal: (keys: string[]) => {
+                const limit = pinLimit(graph, keysOf(keys))
+                return limit ? limitText[limit] : undefined
+            },
         }
     }, [graph, templateId])
     const sockets = useMemo(() => {

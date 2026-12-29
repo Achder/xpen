@@ -65,8 +65,12 @@ export interface ParamPanelProps {
     onReset?(): void
     /** The label of the reset button. */
     resetLabel?: string
-    /** Gives each item a pin button; `keys` are the flat keys of the item. */
-    pins?: { pinned(key: string): boolean; toggle(keys: string[], on: boolean): void }
+    /** Gives each item a pin button; `keys` are the flat keys of the item. `refusal`: why they cannot be pinned now. */
+    pins?: {
+        pinned(key: string): boolean
+        toggle(keys: string[], on: boolean): void
+        refusal?(keys: string[]): string | undefined
+    }
     /**
      * The sockets of the number and seed params. `source`: the name of the node that a wire comes from; such a param
      * shows its value and no control. An item with a pin button gets a button for each socket too: `shown` or hidden.
@@ -390,7 +394,7 @@ function itemLabel(item: Item, schema: ParamSchema, section: string): string {
     return item.type === 'pair' ? (schema[item.key] as NumberSpec).pair!.label : schema[item.key].label
 }
 
-/** Pins or unpins all params of an item; pinned when all are. */
+/** Pins or unpins all params of an item; pinned when all are. Disabled when there is no room: its tooltip says why. */
 function PinButton({
     label,
     keys,
@@ -403,9 +407,12 @@ function PinButton({
 }) {
     const pinned = keys.every((k) => pins.pinned(k))
     const Icon = pinned ? Pin : PinOff
+    const refusal = pinned ? undefined : pins.refusal?.(keys)
     return (
         <IconButton
             label={`Pin ${label}`}
+            title={refusal ?? `Pin ${label}`}
+            disabled={refusal !== undefined}
             aria-pressed={pinned}
             icon={<Icon aria-hidden="true" className="size-3" />}
             onClick={() => pins.toggle(keys, !pinned)}

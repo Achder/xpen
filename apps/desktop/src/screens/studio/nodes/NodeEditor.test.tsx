@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { groupItems, toolOf, valuesOf } from '@xpen/tools'
+import { addNode, groupItems, nodeTypes, toolOf, valuesOf, type Graph, type GraphGroup } from '@xpen/tools'
 import { useCallback, useEffect, useState } from 'react'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { currentGraph, resetStudioStore, useStudio } from '../../../state/studio'
 import { inView } from './flow-model'
 import NodeEditor from './NodeEditor'
@@ -408,4 +408,170 @@ test('Duplicate at the right edge of a low editor keeps the other nodes in view'
         const box = { x: n.x, y: n.y, right: n.x + 200, bottom: n.y + 32 }
         expect(inView(box, { x, y, zoom, width, height, top: 52 }), n.id).toBe(true)
     }
+})
+
+/** Changes the graph without a check: the edits themselves stop at the limits. */
+function setGraph(change: (graph: Graph) => Graph) {
+    useStudio.setState((s) => ({ graphs: { ...s.graphs, grid: change(s.graphs.grid) } }))
+}
+/** Nodes in a group of their own, so that the open level stays small. */
+const store: GraphGroup = { id: 'store', name: 'Store', x: 900, y: 900, inputs: [], outputs: [] }
+
+test('no room for copies: the button and the key say why, until the next key or click', async () => {
+    setGraph((g) => {
+        const noise = g.nodes.find((n) => n.id === 'core-noise')!
+        const more = Array.from({ length: 200 - g.nodes.length }, (_, i) => ({ ...noise, id: `s${i}`, group: 'store' }))
+        return { ...g, nodes: [...g.nodes, ...more], groups: [...g.groups!, store] }
+    })
+    render(<Editor start={null} />)
+    const before = currentGraph(useStudio.getState())
+    // refused at any size: no reason
+    await pick('plot')
+    expect(button('Duplicate')).not.toHaveAccessibleDescription(/nodes/)
+    shortcut('d')
+    expect(screen.queryByRole('status')).toBeNull()
+
+    const reason = 'Too many nodes for one graph. Delete nodes first.'
+    await pick('core-hidden')
+    expect(button('Duplicate')).toBeDisabled()
+    expect(button('Duplicate')).toHaveAccessibleDescription(reason)
+    expect(button('Group')).toBeEnabled()
+    shortcut('d')
+    expect(screen.getByRole('status')).toHaveTextContent(reason)
+    // the key is still down
+    shortcut('d', { repeat: true })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    fireEvent.pointerDown(item('plot'))
+    expect(screen.queryByRole('status')).toBeNull()
+    shortcut('d')
+    await key('ArrowRight')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(currentGraph(useStudio.getState()).nodes).toHaveLength(before.nodes.length)
+})
+
+test('no room for a group: the button and the key say why', async () => {
+    setGraph((g) => ({
+        ...g,
+        groups: [
+            ...g.groups!,
+            store,
+            ...Array.from({ length: 97 }, (_, i) => ({ ...store, id: `e${i}`, parent: 'store' })),
+        ],
+    }))
+    render(<Editor start={null} />)
+    const reason = 'Too many groups for one graph. Ungroup some first.'
+    await pick('core-hidden')
+    expect(button('Group')).toBeDisabled()
+    expect(button('Group')).toHaveAccessibleDescription(reason)
+    expect(button('Duplicate')).toBeEnabled()
+    shortcut('g')
+    expect(screen.getByRole('status')).toHaveTextContent(reason)
+})
+
+/** A graph with `count` wires; at the top level a Number `n1` and Wave Lines `n2` with free number sockets. */
+function wireUp(count: number) {
+    const params = nodeTypes.get('wave-lines')!.params
+    const inputs = Object.keys(params).filter((k) => params[k].kind === 'number')
+    setGraph((g) => {
+        const at = { x: 0, y: 0 }
+        const two = addNode(addNode(g, 'number', at), 'wave-lines', at)
+        const [number, lines] = two.nodes.slice(-2)
+        const rows = Array.from({ length: Math.ceil(count / inputs.length) }, (_, i) => `r${i}`)
+        const wires = rows.flatMap((to) => inputs.map((input) => ({ from: 'a', to, input })))
+        return {
+            ...two,
+            nodes: [
+                ...two.nodes.slice(0, -1),
+                { ...lines, sockets: inputs.slice(0, 2) },
+                { ...number, id: 'a', group: 'store' },
+                ...rows.map((id) => ({ ...lines, id, group: 'store' })),
+            ],
+            wires: [...two.wires, ...wires.slice(0, count - two.wires.length)],
+            groups: [...two.groups!, store],
+        }
+    })
+    return inputs
+}
+const handle = (node: string, id: string) =>
+    item(node).querySelector<HTMLElement>(`.react-flow__handle[data-handleid="${id}"]`)!
+
+test('a wire by two clicks over the limit says why; a wrong wire and a click beside it do not', () => {
+    // jsdom has no layout: the library then takes the clicked socket
+    Object.assign(document, { elementFromPoint: () => null })
+    const [first, second] = wireUp(1999)
+    render(<Editor start={null} />)
+    const wires = () => currentGraph(useStudio.getState()).wires.length
+    const click = (element: Element) => {
+        fireEvent.pointerDown(element)
+        fireEvent.click(element)
+    }
+    click(handle('n1', 'out'))
+    click(handle('n2', first))
+    expect(wires()).toBe(2000)
+    expect(screen.queryByRole('status')).toBeNull()
+
+    click(handle('n1', 'out'))
+    click(handle('n2', second))
+    expect(wires()).toBe(2000)
+    expect(screen.getByRole('status')).toHaveTextContent('Too many wires for one graph. Delete wires first.')
+
+    click(handle('n1', 'out'))
+    expect(screen.queryByRole('status')).toBeNull()
+    click(document.querySelector('.react-flow__pane')!)
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // Number into a socket for shapes
+    click(handle('n1', 'out'))
+    click(handle('core-hidden', 'shapes'))
+    expect(screen.queryByRole('status')).toBeNull()
+})
+
+test('a wire by a drag over the limit says why, only when it ends on the socket', async () => {
+    // Enough layout for a drag: the library measures the items, and the test says which socket is below the pointer.
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(30)
+    vi.stubGlobal(
+        'DOMMatrixReadOnly',
+        class {
+            m22 = 1
+        }
+    )
+    const plain = ResizeObserver
+    onTestFinished(() => void vi.stubGlobal('ResizeObserver', plain))
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            constructor(private report: (entries: { target: Element }[]) => void) {}
+            observe(target: Element) {
+                queueMicrotask(() => this.report([{ target }]))
+            }
+            unobserve() {}
+            disconnect() {}
+        }
+    )
+    let below: Element | null = null
+    Object.assign(document, { elementFromPoint: () => below })
+    const [first] = wireUp(2000)
+    render(<Editor start={null} />)
+    await act(async () => {})
+    const drag = (from: Element, ...over: (Element | null)[]) => {
+        fireEvent.pointerDown(from)
+        fireEvent.mouseDown(from, { button: 0, clientX: 0, clientY: 0 })
+        for (const [i, element] of over.entries()) {
+            below = element
+            fireEvent.mouseMove(document, { clientX: 5000 + 50 * i, clientY: 5000 })
+        }
+        fireEvent.mouseUp(document)
+    }
+    const number = handle('n1', 'out')
+    drag(number, handle('n2', first))
+    expect(screen.getByRole('status')).toHaveTextContent('Too many wires for one graph. Delete wires first.')
+    // the other way round
+    drag(handle('n2', first), number)
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    // over the socket, but to a free place or to an output
+    drag(number, handle('n2', first), null)
+    expect(screen.queryByRole('status')).toBeNull()
+    drag(number, handle('n2', first), handle('core-hidden', 'out'))
+    expect(screen.queryByRole('status')).toBeNull()
 })

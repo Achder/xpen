@@ -269,6 +269,25 @@ test('a selected node shows all its params with pins; Show pinned goes back', as
     expect(controls().queryByRole('button', { name: 'Show pinned' })).toBeNull()
 })
 
+test('with no room for a pin the pin buttons are disabled and say why; a pin can still be taken away', async () => {
+    useStudio.getState().setTemplate('swirly')
+    useStudio.getState().setExposed('swirly', ['core.stride'], false)
+    const { graphs } = useStudio.getState()
+    const pins = ['core.stride', ...Array.from({ length: 1999 }, (_, i) => `x.p${i}`)]
+    useStudio.setState({ graphs: { ...graphs, swirly: { ...graphs.swirly, exposed: pins } } })
+    render(<StudioScreen initialSelectedNode="core" />)
+    const buttons = () => controls().getAllByRole('button', { name: /^Pin / })
+    const stride = () => controls().getByRole('button', { name: 'Pin Stride' })
+    for (const b of buttons().filter((x) => x !== stride())) {
+        expect(b).toBeDisabled()
+        expect(b).toHaveAccessibleDescription('Too many pinned parameters. Unpin some first.')
+    }
+    await userEvent.click(stride())
+    expect(stride()).toHaveAttribute('aria-pressed', 'false')
+    expect(stride()).toBeEnabled()
+    expect(useStudio.getState().graphs.swirly.exposed).toHaveLength(1999)
+})
+
 test('a selected node that is removed gives back the pinned params', () => {
     useStudio.getState().setTemplate('swirly')
     render(<StudioScreen initialSelectedNode="place" />)

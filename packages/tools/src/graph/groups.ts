@@ -116,25 +116,46 @@ function freeName(taken: Set<string>, name: string): string {
 export const idsOf = (graph: Graph) => new Set([...graph.nodes, ...(graph.groups ?? [])].map((x) => x.id))
 
 /**
+ * What has no room for an edit; `depth`: groups in groups, `sockets`: the border of a group. The function that finds it
+ * for an edit gives null when there is room, and when the edit is refused at any size of the graph.
+ */
+export type Limit = 'nodes' | 'wires' | 'pins' | 'groups' | 'depth' | 'sockets'
+
+/** The nodes and groups `ids`, when they can be one group: all of one level, and no output node. */
+function groupable(graph: Graph, ids: readonly string[], types: NodeLookup) {
+    const items = new Set(ids)
+    const nodes = graph.nodes.filter((n) => items.has(n.id))
+    const inner = (graph.groups ?? []).filter((g) => items.has(g.id))
+    const all = [...nodes, ...inner]
+    if (all.length === 0 || all.length < items.size) return null
+    if (nodes.some((n) => types(n.type)?.output === null)) return null
+    const levels = new Set([...nodes.map((n) => n.group), ...inner.map((g) => g.parent)])
+    if (levels.size > 1) return null
+    const [parent] = levels
+    return { items, all, parent }
+}
+
+/** The limit that stops `groupItems`. */
+export function groupLimit(graph: Graph, ids: readonly string[], types: NodeLookup = getNodeType): Limit | null {
+    const found = groupable(graph, ids, types)
+    if (!found) return null
+    if ((graph.groups?.length ?? 0) >= MAX_GROUPS) return 'groups'
+    const deepest = Math.max(
+        groupPath(graph, found.parent ?? null).length,
+        ...groupsIn(graph, found.items).map((g) => groupPath(graph, g.id).length)
+    )
+    return deepest >= MAX_GROUP_DEPTH ? 'depth' : null
+}
+
+/**
  * The graph with the nodes and groups `ids`, all of one level, in a new group. The graph itself for no item, an
  * unknown one, the output node, items of several levels, too many groups or too deep a nesting.
  */
 export function groupItems(graph: Graph, ids: readonly string[], types: NodeLookup = getNodeType): Graph {
-    const items = new Set(ids)
+    const found = groupable(graph, ids, types)
+    if (!found || groupLimit(graph, ids, types)) return graph
+    const { items, all, parent } = found
     const groups = graph.groups ?? []
-    const nodes = graph.nodes.filter((n) => items.has(n.id))
-    const inner = groups.filter((g) => items.has(g.id))
-    const all = [...nodes, ...inner]
-    if (all.length === 0 || all.length < items.size || groups.length >= MAX_GROUPS) return graph
-    if (nodes.some((n) => types(n.type)?.output === null)) return graph
-    const levels = new Set([...nodes.map((n) => n.group), ...inner.map((g) => g.parent)])
-    if (levels.size > 1) return graph
-    const [parent] = levels
-    const deepest = Math.max(
-        groupPath(graph, parent ?? null).length,
-        ...groupsIn(graph, items).map((g) => groupPath(graph, g.id).length)
-    )
-    if (deepest >= MAX_GROUP_DEPTH) return graph
 
     const id = freeId(idsOf(graph), 'g')
     const name = freeName(new Set(groups.map((g) => g.name)), 'Group')
@@ -241,6 +262,14 @@ export function renameGroup(graph: Graph, id: string, name: string): Graph {
     return { ...graph, groups: graph.groups!.map((g) => (g === group ? { ...g, name: next } : g)) }
 }
 
+/** The limit that stops `showOnGroup` for a socket that the border of `group` does not store yet. */
+export function borderLimit(graph: Graph, group: string, socket: { node: string; input?: string }): Limit | null {
+    const { node, input } = socket
+    if (input === undefined) return null
+    const inputs = graph.groups?.find((g) => g.id === group)?.inputs ?? []
+    return inputs.length >= MAX_WIRES && !inputs.some((s) => sameInput(s, { node, input })) ? 'sockets' : null
+}
+
 /**
  * The graph with a socket (`input`, or the output when absent) stored on the border of `group` or taken away. The node
  * is in `group` itself, or the socket already shows on the border of the group in `group` that the node is in. The
@@ -279,7 +308,7 @@ export function showOnGroup(
         )
     if (isStored(target) === on) return graph
     if (!on && isWired(group)) return graph
-    if (on && input !== undefined && target.inputs.length >= MAX_WIRES) return graph
+    if (on && borderLimit(graph, group, socket)) return graph
     if (on && level > 0) {
         const inner = path[level - 1]
         if (!isStored(graph.groups!.find((g) => g.id === inner)!) && !isWired(inner)) return graph
@@ -293,6 +322,29 @@ export function showOnGroup(
     return { ...graph, groups: graph.groups!.map((g) => (g === target ? next : g)) }
 }
 
+/** What `duplicateItems` copies: the groups and nodes `ids` and their content, not the output node. */
+function copiedItems(graph: Graph, ids: readonly string[], types: NodeLookup) {
+    const items = new Set(ids)
+    const groups = groupsIn(graph, items)
+    const copied = new Set(groups.map((g) => g.id))
+    const nodes = graph.nodes.filter(
+        (n) => (items.has(n.id) || copied.has(n.group ?? '')) && types(n.type)?.output !== null
+    )
+    return { groups, copied, nodes }
+}
+
+/** The limit that stops `duplicateItems`. */
+export function duplicateLimit(graph: Graph, ids: readonly string[], types: NodeLookup = getNodeType): Limit | null {
+    const { groups, nodes } = copiedItems(graph, ids, types)
+    if (nodes.length + groups.length === 0) return null
+    const copied = new Set(nodes.map((n) => n.id))
+    if (graph.nodes.length + nodes.length > MAX_NODES) return 'nodes'
+    if ((graph.groups?.length ?? 0) + groups.length > MAX_GROUPS) return 'groups'
+    if (graph.wires.length + graph.wires.filter((w) => copied.has(w.to)).length > MAX_WIRES) return 'wires'
+    const pins = graph.exposed.filter((e) => copied.has(e.slice(0, e.indexOf('.'))))
+    return graph.exposed.length + pins.length > MAX_EXPOSED ? 'pins' : null
+}
+
 /**
  * The graph with copies of the nodes and groups `ids`, with their content, values, pins and labels, the wires between
  * them and the wires that come in from outside. The items are of one level; the copies go below them, to a free
@@ -300,15 +352,8 @@ export function showOnGroup(
  * nothing to copy or no room.
  */
 export function duplicateItems(graph: Graph, ids: readonly string[], types: NodeLookup = getNodeType): Graph {
-    const items = new Set(ids)
-    const groups = groupsIn(graph, items)
-    const copied = new Set(groups.map((g) => g.id))
-    const nodes = graph.nodes.filter(
-        (n) => (items.has(n.id) || copied.has(n.group ?? '')) && types(n.type)?.output !== null
-    )
-    if (nodes.length + groups.length === 0) return graph
-    if (graph.nodes.length + nodes.length > MAX_NODES) return graph
-    if ((graph.groups?.length ?? 0) + groups.length > MAX_GROUPS) return graph
+    const { groups, copied, nodes } = copiedItems(graph, ids, types)
+    if (nodes.length + groups.length === 0 || duplicateLimit(graph, ids, types)) return graph
 
     const taken = idsOf(graph)
     const newId = new Map<string, string>()
@@ -324,8 +369,6 @@ export function duplicateItems(graph: Graph, ids: readonly string[], types: Node
         const id = newId.get(e.slice(0, dot))
         return id === undefined ? [] : [id + e.slice(dot)]
     })
-    if (graph.wires.length + wires.length > MAX_WIRES) return graph
-    if (graph.exposed.length + exposed.length > MAX_EXPOSED) return graph
     const next: Graph = {
         ...graph,
         nodes: [

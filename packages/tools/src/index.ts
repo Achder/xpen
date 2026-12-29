@@ -11,10 +11,12 @@ export {
     connectWithValue,
     hasRoom,
     moveNodes,
+    pinLimit,
     removeNodes,
     removeWires,
     setExposed,
     showSocket,
+    wireLimit,
 } from './graph/edit'
 export {
     MAX_NODES,
@@ -25,8 +27,11 @@ export {
     withoutFiles,
 } from './graph/graph'
 export {
+    borderLimit,
     duplicateItems,
+    duplicateLimit,
     groupItems,
+    groupLimit,
     groupPath,
     hasInputRows,
     itemSize,
@@ -40,6 +45,7 @@ export {
     type ItemBox,
     type LevelItem,
     type LevelWire,
+    type Limit,
 } from './graph/groups'
 export { getNodeType, nodeTypes } from './graph/nodes'
 export { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './graph/panel'

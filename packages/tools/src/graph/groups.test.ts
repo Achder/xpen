@@ -5,7 +5,9 @@ import { addNode, addSubGraph, connect, moveNodes, removeNodes, removeWires, sho
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
 import {
     duplicateItems,
+    duplicateLimit,
     groupItems,
+    groupLimit,
     groupPath,
     itemSize,
     levelOf,
@@ -121,21 +123,36 @@ describe('groupItems and ungroup', () => {
             ['g1', 'noise'],
         ]) {
             expect(groupItems(g, ids), ids.join()).toBe(g)
+            expect(groupLimit(g, ids), ids.join()).toBeNull()
         }
         expect(ungroup(g, 'nope')).toBe(g)
     })
 
     it('stops at the greatest depth and number, also when the new group goes around others', () => {
         let g = grid()
-        for (let i = 0; i < MAX_GROUP_DEPTH; i++) g = groupItems(g, ['noise'])
+        for (let i = 0; i < MAX_GROUP_DEPTH; i++) {
+            expect(groupLimit(g, ['noise'])).toBeNull()
+            g = groupItems(g, ['noise'])
+        }
         expect(groupPath(g, g.nodes[0].group!)).toHaveLength(MAX_GROUP_DEPTH)
         expect(groupItems(g, ['noise'])).toBe(g)
         expect(groupItems(g, ['g1'])).toBe(g)
+        for (const id of ['noise', 'g1']) expect(groupLimit(g, [id])).toBe('depth')
 
         const empty = (i: number): GraphGroup => ({ id: `e${i}`, name: 'E', x: 0, y: 0, inputs: [], outputs: [] })
         const full = { ...grid(), groups: Array.from({ length: MAX_GROUPS }, (_, i) => empty(i)) }
         expect(groupItems(full, ['noise'])).toBe(full)
         expect(duplicateItems(full, ['e0'])).toBe(full)
+        expect(groupLimit(full, ['noise'])).toBe('groups')
+        expect(duplicateLimit(full, ['e0'])).toBe('groups')
+        // refused at any number of groups
+        for (const ids of [[], ['nope'], ['plot']]) expect(groupLimit(full, ids), ids.join()).toBeNull()
+
+        const below = { ...full, groups: full.groups.slice(1) }
+        expect(groupLimit(below, ['noise'])).toBeNull()
+        expect(groupItems(below, ['noise']).groups).toHaveLength(MAX_GROUPS)
+        expect(duplicateLimit(below, ['e1'])).toBeNull()
+        expect(duplicateItems(below, ['e1']).groups).toHaveLength(MAX_GROUPS)
     })
 })
 
@@ -545,7 +562,14 @@ describe('duplicateItems', () => {
         const more = Array.from({ length: MAX_NODES - 14 }, (_, i) => ({ ...grid().nodes[0], id: `s${i}` }))
         const g = { ...base, nodes: [...base.nodes, ...more] }
         expect(duplicateItems(g, ['g1'])).toBe(g)
-        expect(duplicateItems(g, ['noise', 'freq', 'points', 'displace']).nodes).toHaveLength(MAX_NODES)
+        expect(duplicateLimit(g, ['g1'])).toBe('nodes')
+        const four = ['noise', 'freq', 'points', 'displace']
+        expect(duplicateLimit(g, four)).toBeNull()
+        const full = duplicateItems(g, four)
+        expect(full.nodes).toHaveLength(MAX_NODES)
+        expect(duplicateLimit(full, ['noise'])).toBe('nodes')
+        // nothing to copy: not the limit
+        for (const ids of [[], ['plot']]) expect(duplicateLimit(full, ids), ids.join()).toBeNull()
     })
 })
 

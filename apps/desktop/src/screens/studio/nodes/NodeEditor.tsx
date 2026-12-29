@@ -1,4 +1,13 @@
-import { canConnect, editorLevel, groupPath, type Graph, type LevelItem } from '@xpen/tools'
+import {
+    canConnect,
+    editorLevel,
+    groupPath,
+    wireLimit,
+    type Graph,
+    type LevelItem,
+    type Limit,
+    type Wire,
+} from '@xpen/tools'
 import {
     Background,
     Controls,
@@ -11,6 +20,7 @@ import {
     type NodeChangeset,
     type NodeMouseHandler,
     type OnBeforeDelete,
+    type OnConnectEnd,
     type OnNodeDrag,
     type OnSelectionChangeFunc,
     useReactFlow,
@@ -34,6 +44,7 @@ import {
 import { flowNodeTypes } from './GraphNodeView'
 import { GroupActions, type GroupKeys } from './GroupActions'
 import { GroupPath } from './GroupPath'
+import { limitText } from './limit-text'
 import { TemplateActions } from './TemplateActions'
 
 export interface NodeEditorProps {
@@ -88,6 +99,7 @@ function LevelToolbar({
     open,
     ids,
     edit,
+    onLimit,
     container,
     actionsRef,
 }: {
@@ -99,6 +111,7 @@ function LevelToolbar({
     ids: readonly string[]
     /** Runs a store action and selects the items that it brings to this level: `made`, and `others` are the rest. */
     edit(action: () => void): Edited
+    onLimit(limit: Limit): void
     container: RefObject<HTMLDivElement | null>
     actionsRef: RefObject<GroupKeys | null>
 }) {
@@ -131,7 +144,14 @@ function LevelToolbar({
                     run(() => useStudio.getState().addNode(templateId, type, at, open))
                 }}
             />
-            <GroupActions ref={actionsRef} templateId={templateId} graph={graph} ids={ids} run={run} />
+            <GroupActions
+                ref={actionsRef}
+                templateId={templateId}
+                graph={graph}
+                ids={ids}
+                run={run}
+                onLimit={onLimit}
+            />
         </div>
     )
 }
@@ -142,13 +162,16 @@ const inTextField = (target: Element) => target.matches('input, textarea, select
 /**
  * The graph of a template as nodes and wires, one level at a time: the top level or the content of the open group.
  * Double-click or Enter on a group opens it, Escape goes one level up. Mod+G groups the selected items, Mod+Shift+G
- * dissolves the selected group, Mod+D duplicates the selected items.
+ * dissolves the selected group, Mod+D duplicates the selected items. When a limit stops a shortcut or a wire, a line
+ * below the buttons says so until the next key or click.
  */
 export default function NodeEditor(props: NodeEditorProps) {
     const { templateId, graph, open, onOpen } = props
     const container = useRef<HTMLDivElement>(null)
     /** The actions of the open level: it has the selection. */
     const actions = useRef<GroupKeys>(null)
+    /** What stopped the last shortcut or wire. */
+    const [limit, setLimit] = useState<Limit | null>(null)
 
     // The item with the focus goes away with its level: the editor itself takes the focus, so that its keys still work.
     // The same function until `onOpen` changes: the library passes it to every node, and a new one renders them all.
@@ -161,6 +184,8 @@ export default function NodeEditor(props: NodeEditorProps) {
     )
 
     function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+        // a shortcut that is held down keeps its message
+        if (!e.repeat) setLimit(null)
         // React also reports the keys of a dialog that is opened from here but sits elsewhere in the document.
         if (!(e.target instanceof Element) || !e.currentTarget.contains(e.target)) return
         const letter = e.key.toLowerCase()
@@ -190,9 +215,18 @@ export default function NodeEditor(props: NodeEditorProps) {
             tabIndex={-1}
             className="relative size-full [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onKeyDown={onKeyDown}
+            onPointerDownCapture={() => setLimit(null)}
         >
             {/* A new flow for each level: it measures the items and fits the view as on opening the editor. */}
-            <LevelFlow key={open ?? ''} {...props} onOpen={openLevel} containerRef={container} actionsRef={actions} />
+            <LevelFlow
+                key={open ?? ''}
+                {...props}
+                onOpen={openLevel}
+                limit={limit}
+                onLimit={setLimit}
+                containerRef={container}
+                actionsRef={actions}
+            />
             {/* Not part of the level: a name typed here stays when another level opens. Above the panels of the flow. */}
             <Panel position="top-right" className="z-10">
                 <TemplateActions templateId={templateId} graph={graph} />
@@ -212,9 +246,15 @@ function LevelFlow({
     onSelect,
     open,
     onOpen,
+    limit,
+    onLimit,
     containerRef,
     actionsRef,
 }: NodeEditorProps & {
+    /** The limit to show a message for. */
+    limit: Limit | null
+    /** Keep it the same between renders. */
+    onLimit(limit: Limit | null): void
     containerRef: RefObject<HTMLDivElement | null>
     actionsRef: RefObject<GroupKeys | null>
 }) {
@@ -302,9 +342,12 @@ function LevelFlow({
         [templateId]
     )
 
+    /** The wire that the library asked about last. It does not say at the end of a wire by two clicks which one it was. */
+    const tried = useRef<Wire | null>(null)
     const isValidConnection = useCallback(
         (c: Edge | Connection) => {
             const wire = wireOf(level, c)
+            tried.current = wire
             return wire !== null && canConnect(graph, wire)
         },
         [graph, level]
@@ -315,6 +358,21 @@ function LevelFlow({
             if (wire) useStudio.getState().connect(templateId, wire)
         },
         [templateId, level]
+    )
+
+    /** After a wire by hand, valid or not. */
+    const onClickConnectEnd = useCallback(() => {
+        const wire = tried.current
+        tried.current = null
+        onLimit(wire && wireLimit(graph, wire))
+    }, [graph, onLimit])
+    const onConnectEnd = useCallback<OnConnectEnd>(
+        (_event, { fromHandle, toHandle }) => {
+            // It asks only about a socket of the other side: for any other end, the last question was about another one.
+            if (!toHandle || toHandle.type === fromHandle.type) tried.current = null
+            onClickConnectEnd()
+        },
+        [onClickConnectEnd]
     )
 
     // The library deletes nothing itself: the store removes the nodes, groups and wires, and the view follows the graph.
@@ -357,6 +415,8 @@ function LevelFlow({
             onNodeDoubleClick={onNodeDoubleClick}
             isValidConnection={isValidConnection}
             onConnect={onConnect}
+            onConnectEnd={onConnectEnd}
+            onClickConnectEnd={onClickConnectEnd}
             onBeforeDelete={onBeforeDelete}
             deleteKeyCode={DELETE_KEYS}
             // a double-click opens a group: it must not zoom beside one
@@ -378,6 +438,7 @@ function LevelFlow({
                     open={open}
                     ids={nodes.flatMap((n) => (n.selected ? [n.id] : []))}
                     edit={editItems}
+                    onLimit={onLimit}
                     container={containerRef}
                     actionsRef={actionsRef}
                 />
@@ -386,6 +447,14 @@ function LevelFlow({
                     path={groupPath(graph, open)}
                     onOpen={onOpen}
                 />
+                {limit && (
+                    <p
+                        role="status"
+                        className="max-w-[calc(100cqw-30px)] rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
+                    >
+                        {limitText[limit]}
+                    </p>
+                )}
             </Panel>
             <Background />
             {/* In a very low editor nearer to the bottom: its top would be behind the path of an open group. */}

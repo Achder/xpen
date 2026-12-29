@@ -102,3 +102,21 @@ test('a socket that the inner group hides now can still be taken from the open o
     // the row is gone: on the page, a Backspace would delete the selected item
     expect(screen.getByRole('group', { name: 'Show on group' })).toHaveFocus()
 })
+
+test('a full border: a socket that is not on it is disabled and says why, the others can be taken away', async () => {
+    const s = useStudio.getState()
+    s.showOnGroup('grid', 'core-group', { node: 'core-octaves', input: 'field' }, true)
+    const inputs = Array.from({ length: 1999 }, (_, i) => ({ node: 'core-octaves', input: `x${i}` }))
+    const full = graph().groups!.map((g) => (g.id === 'core-group' ? { ...g, inputs: [...g.inputs, ...inputs] } : g))
+    useStudio.setState({ graphs: { ...useStudio.getState().graphs, grid: { ...graph(), groups: full } } })
+    s.showSocket('grid', 'core-octaves', 'octaves', true)
+    render(<Sockets open="core-group" item="core-octaves" />)
+    const [field, number] = screen.getAllByRole('checkbox')
+    expect(number).toBeDisabled()
+    expect(number).toHaveAccessibleDescription('Too many sockets on this group. Hide some first.')
+    expect(field).toBeEnabled()
+    await userEvent.click(field)
+    expect(number).toBeEnabled()
+    await userEvent.click(number)
+    expect(number).toBeChecked()
+})

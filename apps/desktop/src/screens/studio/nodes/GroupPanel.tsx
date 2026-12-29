@@ -1,7 +1,8 @@
-import { groupPath, editorLevel, nodesIn, type Graph, type GraphGroup } from '@xpen/tools'
+import { borderLimit, groupPath, editorLevel, nodesIn, type Graph, type GraphGroup } from '@xpen/tools'
 import { TextField } from '@xpen/ui'
 import { useRef, useState } from 'react'
 import { useStudio } from '../../../state/studio'
+import { limitText } from './limit-text'
 
 export interface GroupNameProps {
     templateId: string
@@ -65,7 +66,7 @@ function socketsOf(graph: Graph, open: string | null, id: string): Socket[] {
 /**
  * Which sockets of `item`, a node or group in the group `open`, that group shows on its border. A socket whose wire
  * crosses the border always shows. A socket that an inner group hides now, but the open one still has, is in the list:
- * it could not be taken away otherwise.
+ * it could not be taken away otherwise. A socket that the border has no room for is disabled; its tooltip says why.
  */
 export function ShowOnGroup({
     templateId,
@@ -100,25 +101,30 @@ export function ShowOnGroup({
         >
             <legend className="text-xs text-muted">Show on group</legend>
             {sockets.length === 0 && <p className="text-xs text-muted">No sockets.</p>}
-            {sockets.map(({ key, label, socket }) => (
-                <label key={key} className="flex min-h-7 items-center gap-2.5 text-xs text-text">
-                    <input
-                        type="checkbox"
-                        className="xp-switch disabled:cursor-not-allowed disabled:opacity-40"
-                        checked={shown.has(key)}
-                        disabled={wired.has(key)}
-                        onChange={(e) => {
-                            // This row goes away: with the focus on the page, the next Backspace would delete the item.
-                            if (hidden.some((h) => h.key === key)) list.current?.focus()
-                            useStudio.getState().showOnGroup(templateId, open, socket, e.target.checked)
-                        }}
-                    />
-                    <span className="min-w-0">
-                        {label}
-                        {wired.has(key) && <span className="text-muted"> (wired outside the group)</span>}
-                    </span>
-                </label>
-            ))}
+            {sockets.map(({ key, label, socket }) => {
+                const limit = shown.has(key) ? null : borderLimit(graph, open, socket)
+                const reason = limit ? limitText[limit] : undefined
+                return (
+                    <label key={key} title={reason} className="flex min-h-7 items-center gap-2.5 text-xs text-text">
+                        <input
+                            type="checkbox"
+                            className="xp-switch disabled:cursor-not-allowed disabled:opacity-40"
+                            checked={shown.has(key)}
+                            disabled={wired.has(key) || limit !== null}
+                            title={reason}
+                            onChange={(e) => {
+                                // This row goes away: with the focus on the page, the next Backspace would delete the item.
+                                if (hidden.some((h) => h.key === key)) list.current?.focus()
+                                useStudio.getState().showOnGroup(templateId, open, socket, e.target.checked)
+                            }}
+                        />
+                        <span className="min-w-0">
+                            {label}
+                            {wired.has(key) && <span className="text-muted"> (wired outside the group)</span>}
+                        </span>
+                    </label>
+                )
+            })}
         </fieldset>
     )
 }
