@@ -638,16 +638,17 @@ const plainCtx = { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: FULL_T
 function readTrack({ field, lane, ribbon, z }: Track, frame: Size, x: Float64Array): Float64Array {
     const side = Math.min(frame.w, frame.h)
     const values = new Float64Array(x.length)
+    const filled = (v: number) => new Float64Array(x.length).fill(v)
     field.sample(
         {
             x,
-            y: new Float64Array(x.length).fill(lane + ribbon * 7.3),
-            z: new Float64Array(x.length).fill(z),
+            y: filled(lane + ribbon * 7.3),
+            z: filled(z),
             rows: 1,
             sizeX: 1,
             sizeY: 1,
             frame: { w: side, h: side },
-            strand: { lane, seed: ribbon * RIBBON_SEED },
+            strand: { lane: filled(lane), seed: ribbon * RIBBON_SEED },
         },
         plainCtx,
         values

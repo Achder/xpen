@@ -23,7 +23,7 @@ function strandPlaces(lane: number, ribbon: number, z: number, x = along): Place
         sizeX: 1,
         sizeY: 1,
         frame: { w: 180, h: 180 },
-        strand: { lane, seed: ribbon * 0.1234567 },
+        strand: { lane: new Float64Array(x.length).fill(lane), seed: ribbon * 0.1234567 },
     }
 }
 /** Places on a flat sheet, as parts of it. */
@@ -72,22 +72,6 @@ it('frequency scales the place, the lane and z', () => {
     const at = strandPlaces(31.7, 1, 0.05)
     const want = Array.from(along, (x) => simplex3(x * 2, (0.3141 + at.strand!.seed) * 1000 + 31.7 * 2, 0.05 * 2))
     expect(equalCount(read(doubled, at), want)).toBe(along.length)
-})
-
-it.each<[string, (field: Field) => Field]>([
-    ['Warp', (field) => warpNode.lineArt({ warp: 0.5 }, ctx, { field }, undefined)],
-    ['Bend', (field) => bendNode.lineArt({ warp: 0.5, warpScale: 0.6 }, ctx, { field }, undefined)],
-])('%s makes new places, which lie on no strand', (_name, change) => {
-    const seen: Places[] = []
-    const recorder: Field = {
-        cost: () => 1,
-        sample: (at, _ctx, out) => {
-            seen.push(at)
-            out.fill(0)
-        },
-    }
-    read(change(recorder), strandPlaces(31.7, 1, 0.05))
-    expect(seen.map((at) => at.strand)).toEqual([undefined])
 })
 
 it('shift moves drift along the line', () => {

@@ -1,5 +1,13 @@
 import { displaceSheet, layerNoise } from '../displace/displace'
-import { MAX_COST, PASS_COST, shortSides, ZERO_FIELD, type FieldContext, type Places } from '../graph/field'
+import {
+    MAX_COST,
+    PASS_COST,
+    pushedPlaces,
+    shortSides,
+    ZERO_FIELD,
+    type FieldContext,
+    type Places,
+} from '../graph/field'
 import { defineNode } from '../graph/types'
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
@@ -21,13 +29,6 @@ function placesIn(at: Places, { scale, shiftX, shiftY }: FieldContext) {
         y[i] = fromY[i] * scale + moveY
     }
     return { x, y }
-}
-
-/** The places as parts of the sheet. */
-function partsOf(short: Float64Array, size: number): Float64Array {
-    const parts = new Float64Array(short.length)
-    for (let i = 0; i < parts.length; i++) parts[i] = short[i] / size
-    return parts
 }
 
 /** Layers of noise as hills, 0 to 1, as the Displace tool has them; round on each sheet. */
@@ -98,39 +99,15 @@ export const warpNode = defineNode({
             sample(at, ctx, out) {
                 const layer = layerNoise(input.seed ?? 0, ctx.variant)
                 const { x: shortX, y: shortY } = placesIn(at, ctx)
-                const { z, rows, sizeX, sizeY } = at
                 for (let i = 0, n = shortX.length; i < n; i++) {
                     const x = shortX[i]
                     const y = shortY[i]
                     shortX[i] = x + warp * layer(x * 0.5 + 5.2, y * 0.5 + 1.3, 60)
                     shortY[i] = y + warp * layer(x * 0.5 + 9.7, y * 0.5 + 2.8, 61)
                 }
-                let partX: Float64Array | undefined
-                let partY: Float64Array | undefined
-                input.sample(
-                    {
-                        // made at the first read: another Warp and Hills read the short sides only
-                        get x() {
-                            return (partX ??= partsOf(shortX, sizeX))
-                        },
-                        get y() {
-                            return (partY ??= partsOf(shortY, sizeY))
-                        },
-                        z,
-                        rows,
-                        sizeX,
-                        sizeY,
-                        shortX,
-                        shortY,
-                        // read only when the input needs it: Displace Points notes the read
-                        get frame() {
-                            return at.frame
-                        },
-                    },
-                    // the places have the scale and the shift
-                    { ...ctx, scale: 1, shiftX: 0, shiftY: 0 },
-                    out
-                )
+                // the places have the scale and the shift
+                const plain = { ...ctx, scale: 1, shiftX: 0, shiftY: 0 }
+                input.sample(pushedPlaces(at, ctx.scale, { shortX, shortY }), plain, out)
             },
         }
     },

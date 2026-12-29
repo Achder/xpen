@@ -95,7 +95,7 @@ it('Review Focus 4: Warp and Bend read new places and keep the depth', () => {
         ]) {
             const front = read(moved, sides(0.5))
             expect(equalCount(front, read(moved, sides(-0.5)))).toBeLessThan(5)
-            // the places in the ball are not passed on: Bumps would read those and not see the new ones
+            // the push moves the places in the ball too, which Bumps reads
             expect(equalCount(front, read(field, sides(0.5)))).toBeLessThan(5)
         }
     }

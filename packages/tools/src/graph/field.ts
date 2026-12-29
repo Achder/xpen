@@ -39,12 +39,12 @@ export interface Places {
      */
     ball?: { x: Float64Array; y: Float64Array; z: Float64Array }
     /**
-     * All these places lie on one line of a source with several signals: the lane of the signal, and what the line adds
-     * to the seed. A node that makes new places gives none. On a strand x is no part of the frame: it runs along the
-     * line in the unit of the source (Ribbon Lines: 1 is two swirls), also below 0 and above 1, and y is only
-     * another number for each line.
+     * All these places lie on one line of a source with several signals: the lane of the signal at each place (all equal,
+     * until a node pushes the places), and what the line adds to the seed. On a strand x is no part of the frame: it
+     * runs along the line in the unit of the source (Ribbon Lines: 1 is two swirls), also below 0 and above 1, and y is
+     * only another number for each line.
      */
-    strand?: { lane: number; seed: number }
+    strand?: { lane: Float64Array; seed: number }
 }
 /** How far a cloth slides sideways at each place, in mm: all 0 when `sample` gets it. */
 export interface Side {
@@ -65,13 +65,89 @@ export function millimetres(at: Places): { x: Float64Array; y: Float64Array } {
 }
 
 /**
- * The places in a ball of radius 1. A flat source has none: the short side of its sheet is 2 long, and z from -0.5 to 0.5
- * becomes -1 to 1.
+ * The places in a ball of radius 1. A flat source has none: the short side of its sheet is 2 long, from 0 on, so that a
+ * place is the same before and after a node puts the scale in; z from -0.5 to 0.5 becomes -1 to 1.
  */
 export function ballPlaces(at: Places): { x: Float64Array; y: Float64Array; z: Float64Array } {
     if (at.ball) return at.ball
     const { x, y } = shortSides(at)
-    return { x: x.map((v) => 2 * v - 1), y: y.map((v) => 2 * v - 1), z: scaled(at.z, 2) }
+    return { x: scaled(x, 2), y: scaled(y, 2), z: scaled(at.z, 2) }
+}
+
+/** Plain loop: `map` with a function is slower. */
+function divided(values: Float64Array, size: number): Float64Array {
+    const out = new Float64Array(values.length)
+    for (let i = 0; i < out.length; i++) out[i] = values[i] / size
+    return out
+}
+
+/** Moves `other` with places that went from `from` to `to`: it gets the same scale, shift and push, `unit` times. */
+function movedWith(other: Float64Array, from: Float64Array, to: Float64Array, scale: number, unit: number) {
+    const out = new Float64Array(other.length)
+    for (let i = 0; i < out.length; i++) out[i] = unit * to[i] + (other[i] - unit * from[i]) * scale
+    return out
+}
+
+/** Calls `make` at the first read only. */
+function once<T>(make: () => T): () => T {
+    let made: T | undefined
+    return () => (made ??= make())
+}
+
+/**
+ * The places that a node gives its input when it pushes `at`. `to` has the new x and y, with the scale and the shift of
+ * the context in them, so the input gets scale 1 and shift 0. All other places follow: the depth, the ball and the strand.
+ * Each is made at its first read: most patterns read only one kind.
+ */
+export function pushedPlaces(
+    at: Places,
+    scale: number,
+    to: Required<Pick<Places, 'shortX' | 'shortY'>> | Required<Pick<Places, 'mmX' | 'mmY'>>
+): Places {
+    const { rows, sizeX, sizeY } = at
+    const x = once(() => ('mmX' in to ? divided(to.mmX, at.frame.w) : divided(to.shortX, sizeX)))
+    const y = once(() => ('mmY' in to ? divided(to.mmY, at.frame.h) : divided(to.shortY, sizeY)))
+    const z = once(() => (scale === 1 ? at.z : scaled(at.z, scale)))
+    const ball = once(() => {
+        if (!at.ball) return undefined
+        const from = shortSides(at)
+        const short = shortSides(pushed)
+        return {
+            // a short side is 2 long in the ball
+            x: movedWith(at.ball.x, from.x, short.x, scale, 2),
+            y: movedWith(at.ball.y, from.y, short.y, scale, 2),
+            z: scale === 1 ? at.ball.z : scaled(at.ball.z, scale),
+        }
+    })
+    const strand = once(
+        () => at.strand && { lane: movedWith(at.strand.lane, at.y, y(), scale, 1), seed: at.strand.seed }
+    )
+    const pushed: Places = {
+        ...to,
+        rows,
+        sizeX,
+        sizeY,
+        get x() {
+            return x()
+        },
+        get y() {
+            return y()
+        },
+        get z() {
+            return z()
+        },
+        get ball() {
+            return ball()
+        },
+        get strand() {
+            return strand()
+        },
+        // read only when the input needs it: Displace Points notes the read
+        get frame() {
+            return at.frame
+        },
+    }
+    return pushed
 }
 
 /** The size of the sheet in its short sides. */

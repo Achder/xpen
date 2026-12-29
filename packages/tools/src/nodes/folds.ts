@@ -4,6 +4,7 @@ import {
     MAX_COST,
     millimetres,
     PASS_COST,
+    pushedPlaces,
     ZERO_FIELD,
     type Field,
     type FieldContext,
@@ -214,30 +215,23 @@ export const bendNode = defineNode({
             cost: (tolerance, limit = MAX_COST) => input.cost(tolerance, limit - own) + own,
             sample(at, ctx, out, side) {
                 const { x, y, scale, moveX, moveY, size } = placesIn(at, ctx)
-                const { z, rows, sizeX, sizeY, frame } = at
                 const z0 = seedOf(seed, ctx.variant) * 17.3
                 const wide = Math.max(1, warpScale * size)
                 const amount = warp * foldSize * size * 0.5
                 const n = x.length
-                const bent = {
-                    x: new Float64Array(n),
-                    y: new Float64Array(n),
-                    mmX: new Float64Array(n),
-                    mmY: new Float64Array(n),
-                }
+                const mmX = new Float64Array(n)
+                const mmY = new Float64Array(n)
                 for (let i = 0; i < n; i++) {
                     const px = x[i] * scale + moveX
                     const py = y[i] * scale + moveY
                     const u = px / wide
                     const v = py / wide
-                    bent.mmX[i] = px + amount * simplex3(u, v, z0)
-                    bent.mmY[i] = py + amount * simplex3(u + 31.7, v - 17.1, z0)
-                    bent.x[i] = bent.mmX[i] / frame.w
-                    bent.y[i] = bent.mmY[i] / frame.h
+                    mmX[i] = px + amount * simplex3(u, v, z0)
+                    mmY[i] = py + amount * simplex3(u + 31.7, v - 17.1, z0)
                 }
                 // the places have the scale and the shift
                 const plain = { ...ctx, scale: 1, shiftX: 0, shiftY: 0 }
-                input.sample({ ...bent, z, rows, sizeX, sizeY, frame }, plain, out, side)
+                input.sample(pushedPlaces(at, scale, { mmX, mmY }), plain, out, side)
             },
         }
     },

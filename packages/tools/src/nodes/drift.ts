@@ -20,7 +20,7 @@ export const driftNode = defineNode({
             const v = variant * 1000
             const start = (seed + (strand?.seed ?? 0)) * 1000
             for (let i = 0, n = x.length; i < n; i++) {
-                const lane = start + (strand ? strand.lane : y[i]) * scale + shiftY + v
+                const lane = start + (strand ? strand.lane[i] : y[i]) * scale + shiftY + v
                 out[i] = simplex3(x[i] * scale + shiftX, lane, z[i] * scale)
             }
         },
