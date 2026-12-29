@@ -287,10 +287,9 @@ describe('the panel of a sub graph in another graph', () => {
         // n1 has no Hills, n2 has no wire to its own: a node alone in its group is not for the other group
         const apart = unwired(removeNodes(both, ['n1-hills']))
         expect(refs(apart)).toEqual([...orderWithout(type, ['n1-hills']), ...sheetOrder(type, 'n2')])
-        // on one level nothing says whose Hills it is: the params stay in node order
+        // on one level the place in the list of nodes says whose Hills it is
         const flat = ungroup(ungroup(apart, 'n1-group'), 'n2-group')
-        const inNodeOrder = Object.keys(toolOf(flat).params).map((key) => exposedKey(flat, key)!)
-        expect(refs(flat)).toEqual(inNodeOrder.filter((ref) => refs(flat).includes(ref)))
+        expect(refs(flat)).toEqual(refs(apart))
         // the wires of all come first: n1 lacks its Hills, but the ones of n2 are not free
         const wired = ungroup(ungroup(removeNodes(both, ['n1-hills']), 'n1-group'), 'n2-group')
         expect(refs(wired)).toEqual([...orderWithout(type, ['n1-hills']), ...sheetOrder(type, 'n2')])
@@ -360,6 +359,71 @@ describe('the panel of a sub graph in another graph', () => {
         }
     })
 
+    /** The refs of the nodes `ids` in panel order. */
+    const refsOf = (g: Graph, ids: string[]) =>
+        Object.keys(panelSchema(g, null))
+            .map((flat) => exposedKey(g, flat)!)
+            .filter((ref) => ids.includes(ref.split('.')[0]))
+    const withPins = (g: Graph, id: string) => {
+        const node = g.nodes.find((n) => n.id === id)!
+        return setExposed(
+            g,
+            Object.keys(node.params).map((key) => `${id}.${key}`),
+            true
+        )
+    }
+
+    it.each(
+        ['wave-rows', 'orb-slices', 'displaced-rows', 'ribbon-bands'].flatMap((type) =>
+            [true, false].map((grouped) => ({ type, grouped }))
+        )
+    )('$type: a new pattern goes with the sub graph that it is wired to, grouped: $grouped', ({ type, grouped }) => {
+        const { nodes, wires } = subGraphs.get(type)!
+        const { from: suffix, input } = wires.find((w) => w.to === '')!
+        const pattern = nodes.find((n) => n.suffix === suffix)!.type
+        const others = nodes.filter((n) => n.suffix !== '')
+        const pair = grouped ? addSubGraph(addSubGraph(swirly(), type, at), type, at) : pairOf(type)
+        const bare = removeNodes(
+            pair,
+            ['n1', 'n2'].flatMap((id) => others.map((n) => partId(id, n.suffix)))
+        )
+        const add = (g: Graph, id: string, to: string) => {
+            const more = addNode(g, pattern, at, getNodeType, grouped ? `${to}-group` : undefined)
+            expect(more.nodes.at(-1)!.id).toBe(id)
+            return withPins(connect(more, { from: id, to, input }), id)
+        }
+        const want = (root: string, id: string) =>
+            Object.values(subGraphs.get(type)!.keys)
+                .filter((to) => to.suffix === '' || to.suffix === suffix)
+                .map((to) => `${to.suffix === '' ? root : id}.${to.key}`)
+        const one = add(bare, 'n3', 'n1')
+        expect(refsOf(one, ['n1', 'n3'])).toEqual(want('n1', 'n3'))
+        const two = add(one, 'n4', 'n2')
+        expect(refsOf(two, ['n1', 'n3'])).toEqual(want('n1', 'n3'))
+        expect(refsOf(two, ['n2', 'n4'])).toEqual(want('n2', 'n4'))
+    })
+
+    it('Wave Lines and Row Noise nodes added by hand go in the pairs of their wires', () => {
+        let g = swirly()
+        for (const type of ['wave-lines', 'wave-lines', 'row-noise', 'row-noise']) g = addNode(g, type, at)
+        for (const id of ['n1', 'n2', 'n3', 'n4']) g = withPins(g, id)
+        for (const [line, noise] of [
+            ['n1', 'n3'],
+            ['n2', 'n4'],
+        ]) {
+            g = connect(g, { from: noise, to: line, input: 'pattern' })
+        }
+        for (const [line, noise] of [
+            ['n1', 'n3'],
+            ['n2', 'n4'],
+        ]) {
+            const want = Object.values(subGraphs.get('wave-rows')!.keys).map(
+                (to) => `${to.suffix === '' ? line : noise}.${to.key}`
+            )
+            expect(refsOf(g, [line, noise])).toEqual(want)
+        }
+    })
+
     it('two sub graphs do not mix when one has the pattern of the other and that one has none', () => {
         for (const [type, last] of [
             ['wave-rows', '-noise'],
@@ -398,10 +462,18 @@ describe('the panel of a sub graph in another graph', () => {
         ).toBe('n3.seed')
     })
 
-    it('two sub graphs that lack the same wires keep the order of the graph', () => {
-        const g = unwired(pairOf('displaced-rows'))
-        const inNodeOrder = Object.keys(toolOf(g).params).map((flat) => exposedKey(g, flat)!)
-        expect(both(g)).toEqual(inNodeOrder.filter((ref) => both(g).includes(ref)))
+    it('a wire past a loose part of the own run does not take the node of another sub graph', () => {
+        const g = connect(removeNodes(pairOf('fabric-sheet'), ['n1-ripples', 'n2-folds']), {
+            from: 'n1-folds',
+            to: 'n2',
+            input: 'pattern',
+        })
+        const ids = both(g).map((ref) => ref.slice(0, 2))
+        expect(ids).toEqual([...ids].sort())
+    })
+
+    it('two sub graphs on one level without their wires do not mix', () => {
+        expect(both(unwired(pairOf('displaced-rows')))).toEqual(inTurn('displaced-rows'))
     })
 
     it('a pattern node that two sources share is ordered one time, and no param is lost', () => {

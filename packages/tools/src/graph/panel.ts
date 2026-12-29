@@ -12,12 +12,28 @@ const MAX_MISSING = 5
 const MAX_TYPE_LENGTH = 40
 
 /**
+ * Node type → id of the nodes next to the one at `at` that stand in the order of `types`, in one group: a deleted one
+ * leaves no gap.
+ */
+function runAt(nodes: Graph['nodes'], at: number, types: string[]): Map<string, string> {
+    const run = new Map<string, string>()
+    for (const step of [1, -1]) {
+        let place = types.indexOf(nodes[at].type)
+        for (let i = at + step; nodes[i] !== undefined && nodes[i].group === nodes[at].group; i += step) {
+            const next = types.indexOf(nodes[i].type)
+            if (next < 0 || (next - place) * step <= 0) break
+            place = next
+            run.set(nodes[i].type, nodes[i].id)
+        }
+    }
+    return run
+}
+
+/**
  * `keys` with those of each sub graph (`subGraphs`) in the order of the old node, in the places that they have in the
  * list; the other keys stay where they are. A copy has other ids, so the parts are found by their wires, from the
- * output node up, also through other nodes. A part that no wire leads to is the only free node of its type in the group
- * of the output node, when no other sub graph there lacks it too; a node that feeds a part of another sub graph is not
- * free. A node that was added with another sub graph is never a part, wherever its wires go. A part that is not found
- * is left out.
+ * output node up, also through other nodes; a part that no wire leads to by its run (see `runOf`). A part that is not
+ * found is left out.
  */
 function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool): string[] {
     const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]))
@@ -28,14 +44,11 @@ function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool
         targetsOf.get(w.from)!.push(w.to)
     }
     const placeOf = new Map(keys.map((flat, i) => [flat, i]))
-    const found = graph.nodes.flatMap(({ id, type, group }, at) =>
+    const found = graph.nodes.flatMap(({ id, type }, at) =>
         [...subGraphs.values()]
             .filter((sub) => sub.nodes.some((n) => n.suffix === '' && n.type === type))
             .map((sub) => ({
-                group,
-                at,
                 moved: sub.keys,
-                types: sub.nodes.map((n) => n.type),
                 // the wires are listed from the sources down
                 steps: [...sub.wires].reverse().map((w) => ({
                     ...w,
@@ -43,78 +56,74 @@ function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool
                 })),
                 /** Suffix → node id. */
                 parts: new Map([['', id]]),
+                /** Node type → the node of the run of the output node (see `runOf`). */
+                run: runAt(
+                    graph.nodes,
+                    at,
+                    sub.nodes.map((n) => n.type)
+                ),
             }))
     )
     type Found = (typeof found)[number]
     type Step = Found['steps'][number]
-    /** Node id → the sub graph that it is a part of, or that it was added with. */
-    const ownerOf = new Map<string, Found>()
-    // The nodes of a sub graph are added in one run, also those of a copy. Some of them can be deleted.
-    for (const sub of found) {
-        const root = sub.types.indexOf(graph.nodes[sub.at].type)
-        for (const step of [1, -1]) {
-            let place = root
-            for (let at = sub.at + step; at >= 0 && at < graph.nodes.length; at += step) {
-                const { id, type } = graph.nodes[at]
-                const next = sub.types.indexOf(type)
-                if (next < 0 || (next - place) * step <= 0) break
-                place = next
-                ownerOf.set(id, sub)
-            }
-        }
-    }
-    for (const sub of found) ownerOf.set(sub.parts.get('')!, sub)
-    const canHave = (sub: Found, id: string) => (ownerOf.get(id) ?? sub) === sub
+    /** Node id → the sub graph that it is a part of. */
+    const partOf = new Map<string, Found>()
+    for (const sub of found) partOf.set(sub.parts.get('')!, sub)
+    /**
+     * Node id → the sub graph in whose run it stands: the nodes of a sub graph are added one after the other, also those
+     * of a copy. A node added by hand can stand in a run too, so a run is only a guess and a wire wins over it.
+     */
+    const runOf = new Map(found.flatMap((sub) => [...sub.run.values()].map((id) => [id, sub] as const)))
 
-    /** The nearest part of a type above a node, or above one input of it: not through the nodes of other sub graphs. */
-    const above = (sub: Found, id: string, type: string, input?: string) => {
-        const own = new Set(sub.parts.values())
-        const wires = wiresTo.get(id)!.filter((w) => input === undefined || w.input === input)
+    /**
+     * The nearest node of the type of a part above the part that it feeds; when that one is deleted, above the next. Not
+     * through parts of other sub graphs, and not through a node in the run of another one while the own run has such a
+     * node. `shared` false: through no node in the run of another one.
+     */
+    const byWire = (sub: Found, step: Step, shared: boolean) => {
+        let { to, input } = step
+        while (!sub.parts.has(to)) {
+            const missing = sub.steps.find((s) => s.from === to)!
+            // it is there without its wire: nothing says what is above it
+            if (sub.run.has(missing.type)) return undefined
+            ;({ to, input } = missing)
+        }
+        const canHave = (id: string) => {
+            if ((partOf.get(id) ?? sub) !== sub) return false
+            return (runOf.get(id) ?? sub) === sub || (shared && !sub.run.has(typeOf.get(id)!))
+        }
+        const wires = wiresTo.get(sub.parts.get(to)!)!.filter((w) => w.input === input)
         const seen = new Set(wires.map((w) => w.from))
         // a Set also gives what is added while it is read: nearest first
-        for (const at of seen) {
-            if (!canHave(sub, at)) continue
-            if (typeOf.get(at) === type && !own.has(at)) return at
-            for (const w of wiresTo.get(at)!) seen.add(w.from)
+        for (const id of seen) {
+            if (!canHave(id)) continue
+            if (typeOf.get(id) === step.type) return id
+            for (const w of wiresTo.get(id)!) seen.add(w.from)
         }
         return undefined
     }
-    const feedsOther = (sub: Found, id: string) => {
-        const seen = new Set([id])
-        for (const at of seen) {
-            if (!canHave(sub, at)) return true
-            if (!ownerOf.has(at)) for (const to of targetsOf.get(at)!) seen.add(to)
-        }
-        return false
+    /** The node in the own run, when it is no part and feeds no part of another sub graph. */
+    const byRun = (sub: Found, { type }: Step) => {
+        const id = sub.run.get(type)
+        if (id === undefined) return undefined
+        return [id, ...targetsOf.get(id)!].every((at) => (partOf.get(at) ?? sub) === sub) ? id : undefined
     }
-    const byWire = (sub: Found, { to, input, type }: Step) =>
-        sub.parts.has(to) ? above(sub, sub.parts.get(to)!, type, input) : undefined
-    /** The node that the part goes into is missing, or comes above it. */
-    const byAnyWay = (sub: Found, { type }: Step) => above(sub, sub.parts.get('')!, type)
-    const free = (sub: Found, { type }: Step) => {
-        const lacking = found.filter(
-            (f) => f.group === sub.group && f.steps.some((s) => s.type === type && !f.parts.has(s.from))
-        )
-        if (lacking.length !== 1) return undefined
-        const ids = graph.nodes
-            .filter((n) => n.type === type && n.group === sub.group && !feedsOther(sub, n.id))
-            .map((n) => n.id)
-        return ids.length === 1 ? ids[0] : undefined
-    }
-    /** Finds parts of all sub graphs in one way, and the ones above these by wire. */
-    const findParts = (way: typeof byWire) => {
+    // First the wires of all. A node that feeds two sub graphs goes with the one in whose run it stands.
+    const ways = [
+        (sub: Found, step: Step) => byWire(sub, step, false),
+        (sub: Found, step: Step) => byWire(sub, step, true),
+        (sub: Found, step: Step) => byWire(sub, step, true) ?? byRun(sub, step),
+    ]
+    for (const way of ways) {
         for (const sub of found) {
             for (const step of sub.steps) {
-                if (sub.parts.has(step.from)) continue
-                const id = byWire(sub, step) ?? way(sub, step)
+                const id = sub.parts.has(step.from) ? undefined : way(sub, step)
                 if (id === undefined) continue
-                ownerOf.set(id, sub)
+                partOf.set(id, sub)
                 sub.parts.set(step.from, id)
             }
         }
     }
-    // first the wires of all: a node that one of them leads to is not free
-    for (const way of [byWire, byAnyWay, free]) findParts(way)
 
     const out = [...keys]
     for (const { moved, parts } of found) {
