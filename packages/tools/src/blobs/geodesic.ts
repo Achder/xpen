@@ -43,22 +43,24 @@ export function geodesicMesh(frequency: number): SphereMesh {
     const f = Math.max(1, Math.round(frequency))
     const { corners, faces } = icosahedron()
     const vertices: Vec3[] = []
-    const ids = new Map<string, number>()
+    const ids = new Map<number, number>()
     const triangles: [number, number, number][] = []
     for (const face of faces) {
         // a point is named by its weights on the icosahedron corners, so neighbouring faces share it
+        const known = new Int32Array((f + 1) * (f + 1)).fill(-1)
         const at = (i: number, j: number): number => {
+            const slot = i * (f + 1) + j
+            if (known[slot] >= 0) return known[slot]
             const weights = [f - i - j, i, j]
-            const key = weights
-                .flatMap((w, c) => (w > 0 ? [`${face[c]}:${w}`] : []))
-                .sort()
-                .join()
+            const names = weights.map((w, c) => (w > 0 ? face[c] * (f + 1) + w : 0)).sort((a, b) => a - b)
+            const key = names.reduce((k, name) => k * 12 * (f + 1) + name, 0)
             let id = ids.get(key)
             if (id === undefined) {
                 id = vertices.length
                 ids.set(key, id)
                 vertices.push(normalize(weights.reduce<Vec3>((s, w, c) => add(s, mul(corners[face[c]], w)), [0, 0, 0])))
             }
+            known[slot] = id
             return id
         }
         for (let i = 0; i < f; i++) {
