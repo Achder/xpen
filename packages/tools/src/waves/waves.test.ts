@@ -28,6 +28,7 @@ describe('wavesTool', () => {
             'city',
             'fabric',
             'orb',
+            'blobs',
             'twist',
             'river',
             'import',

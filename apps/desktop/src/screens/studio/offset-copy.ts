@@ -37,13 +37,14 @@ function nudgeable(tool: AnyTool, params: Record<string, ParamValue>): string[] 
 
 /** True when the tool has params an offset copy can change. */
 export function canOffset(tool: AnyTool, params: Record<string, ParamValue>): boolean {
-    return nudgeable(tool, params).length > 0
+    return tool.offsetCopy !== undefined || nudgeable(tool, params).length > 0
 }
 
 /**
  * `params` with some number and point params moved a little at random (`seed` in [0, 1) picks which and how far),
  * snapped to their steps and ranges. `strength` (%, 0–100) scales how far; the same seed moves the same params the
  * same way. Seeds, colors, choices and files stay, so it stays the same artwork.
+ * A tool with its own `offsetCopy` says what changes instead.
  */
 export function offsetParams(
     tool: AnyTool,
@@ -52,6 +53,10 @@ export function offsetParams(
     strength = DEFAULT_STRENGTH
 ): Record<string, ParamValue> {
     const next = random(seed)
+    if (tool.offsetCopy) {
+        const changed = tool.offsetCopy(params, Math.min(100, Math.max(0, strength)) / 100, next)
+        return { ...params, ...sanitizeParams(tool.params, { ...params, ...changed }) }
+    }
     const k = Math.max(0, strength) / DEFAULT_STRENGTH
     const out = { ...params }
     for (const key of nudgeable(tool, params)) {

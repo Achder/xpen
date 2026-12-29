@@ -11,6 +11,7 @@ import { displaceTool as displace } from './displace/displace'
 import { cityTool as city } from './city/city'
 import { fabricTool as fabric } from './fabric/fabric'
 import { orbTool as orb } from './orb/orb'
+import { blobsTool as blobs } from './blobs/blobs'
 import { twistTool as twist } from './twist/twist'
 import { wordyTool as wordy } from './wordy/wordy'
 import { textTool as text } from './text/text'
@@ -29,6 +30,7 @@ export const displaceTool = withBorder(withPlacement(displace))
 export const cityTool = withBorder(city)
 export const fabricTool = withBorder(withPlacement(fabric))
 export const orbTool = withBorder(withPlacement(orb))
+export const blobsTool = withBorder(withPlacement(blobs))
 export const twistTool = withBorder(withPlacement(twist))
 export const ribbonTool = withBorder(withPlacement(ribbon))
 export const importTool = withBorder(withPlacement(importFile))
@@ -46,6 +48,7 @@ export const tools: Tool<any, any>[] = [
     cityTool,
     fabricTool,
     orbTool,
+    blobsTool,
     twistTool,
     ribbonTool,
     importTool,

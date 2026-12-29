@@ -6,7 +6,7 @@ import { canOffset, copyPenMap, defaultCopyPen, joinGeometry, offsetParams, rema
 describe('offsetParams', () => {
     for (const tool of tools) {
         const params = defaultParams(tool.params)
-        if (!canOffset(tool, params)) continue
+        if (!canOffset(tool, params) || tool.offsetCopy) continue
 
         it(`${tool.id}: changes only visible line-art numbers and points, within their ranges`, () => {
             const visible = new Set(visibleParams(tool.params, params, 'lineArt'))
@@ -36,6 +36,21 @@ describe('offsetParams', () => {
         const copies = new Set([0.1, 0.2, 0.3, 0.4, 0.5].map((s) => JSON.stringify(offsetParams(tool, params, s))))
         expect(copies.size).toBeGreaterThan(1)
         expect(copies.has(JSON.stringify(params))).toBe(false)
+    })
+})
+
+describe('a tool with its own offset copy', () => {
+    const tool = tools.find((t) => t.id === 'blobs')!
+    const params = defaultParams(tool.params)
+
+    it('blobs: the copy keeps the pile at every strength', () => {
+        for (const seed of [0, 0.3, 0.999]) {
+            for (const strength of [0, 5, 100]) {
+                const copy = offsetParams(tool, params, seed, strength)
+                expect(offsetParams(tool, params, seed, strength)).toEqual(copy)
+                expect({ ...copy, outline: true, copyTurn: 0 }).toEqual(params)
+            }
+        }
     })
 })
 

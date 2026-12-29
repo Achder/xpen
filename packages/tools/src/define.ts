@@ -289,6 +289,11 @@ export interface Tool<S extends ParamSchema = ParamSchema, D = unknown> {
     prepare?: (p: ParamValues<S>, ctx: ToolContext) => D | Promise<D>
     color?: (target: VectorTarget, p: ParamValues<S>, ctx: ToolContext, data: D) => void
     lineArt: (p: ParamValues<S>, ctx: ToolContext, data: D) => Geometry
+    /**
+     * The params an offset copy changes, for a tool where small random changes give another picture; absent: some of the
+     * visible numbers and points move a little. `strength` is 0..1; `random` gives the same numbers for the same copy.
+     */
+    offsetCopy?: (p: ParamValues<S>, strength: number, random: () => number) => Partial<ParamValues<S>>
     messages?: (p: ParamValues<S>, data: D) => ToolMessage[]
     dynamicOptions?: (data: D) => Record<string, { value: string; label: string; defaultPen?: number }[]>
     /** The controls on the preview, for these values and frame; `data` is absent until prepared. */

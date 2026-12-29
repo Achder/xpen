@@ -37,6 +37,7 @@ const DRAG_PARAMS: Record<string, string> = {
     city: 'rotation',
     fabric: 'flowAngle',
     orb: 'bend',
+    blobs: 'softness',
     twist: 'twist',
     river: 'width',
 }

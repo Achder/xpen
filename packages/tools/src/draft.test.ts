@@ -8,7 +8,7 @@ import { getTool, tools } from './registry'
 import { firstDifference, variantsOf } from './test-variants'
 
 /** The tools with a real draft path: a draft must stay close to the full result and work everywhere the data goes. */
-const DRAFTED = ['grid', 'squaddle', 'waves', 'fabric', 'displace', 'orb']
+const DRAFTED = ['grid', 'squaddle', 'waves', 'fabric', 'displace', 'orb', 'blobs']
 
 const frame = { w: 180, h: 267 }
 
