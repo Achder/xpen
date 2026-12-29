@@ -304,6 +304,106 @@ describe('the panel of a sub graph in another graph', () => {
         expect(shown(mixed, 'n2')).toEqual(orderWithout(type, ['n2-hills'], 'n2'))
     })
 
+    /** Two sub graphs of a type with all nodes on one level. */
+    const pairOf = (type: string) =>
+        ungroup(ungroup(addSubGraph(addSubGraph(swirly(), type, at), type, at), 'n1-group'), 'n2-group')
+    /** The refs of the sub graphs `n1` and `n2` as the panel has them: a mix of the two shows. */
+    const both = (g: Graph) =>
+        Object.keys(panelSchema(g, null))
+            .map((flat) => exposedKey(g, flat)!)
+            .filter((ref) => /^n[12][-.]/.test(ref))
+    const inTurn = (type: string, gone: readonly string[] = []) => [
+        ...orderWithout(type, gone),
+        ...orderWithout(type, gone, 'n2'),
+    ]
+    /** `g` with a new node of `type` in the wire between two nodes. */
+    const between = (g: Graph, type: string, from: string, to: string) => {
+        const { input } = g.wires.find((w) => w.from === from && w.to === to)!
+        const more = addNode(g, type, at)
+        const id = more.nodes.at(-1)!.id
+        const key = getNodeType(type)!.inputs[0].key
+        return connect(connect(more, { from, to: id, input: key }), { from: id, to, input })
+    }
+
+    it.each(
+        [...subGraphs].flatMap(([type, { wires }]) =>
+            wires.map(({ from, to }) => [type, partId('', from), partId('', to)] as const)
+        )
+    )('finds the nodes of two %s through a node between %s and %s', (type, from, to) => {
+        const { input } = subGraphs.get(type)!.wires.find((w) => partId('', w.from) === from)!
+        // of another type than the parts that are looked for behind it
+        const pointsNode = from === '-scale' ? 'displace-points' : 'scale-points'
+        const more = input === 'points' ? pointsNode : 'shift'
+        let g = pairOf(type)
+        for (const id of ['n1', 'n2']) {
+            g = between(g, more, id + from, id + to)
+            g = between(g, more, id + from, g.nodes.at(-1)!.id)
+        }
+        expect(both(g)).toEqual(inTurn(type))
+    })
+
+    it('a sub graph that is wired to the pattern of another one leaves it there', () => {
+        for (const [type, last, input] of [
+            ['displaced-rows', '-freq', 'pattern'],
+            ['wave-rows', '-noise', 'pattern'],
+            ['warped-grid', '-noise', 'field'],
+        ]) {
+            const pair = pairOf(type)
+            const toId = type === 'warped-grid' ? '-octaves' : ''
+            for (const [own, other] of [
+                ['n1', 'n2'],
+                ['n2', 'n1'],
+            ]) {
+                const g = connect(pair, { from: other + last, to: own + toId, input })
+                expect(both(g)).toEqual(inTurn(type))
+            }
+        }
+    })
+
+    it('two sub graphs do not mix when one has the pattern of the other and that one has none', () => {
+        for (const [type, last] of [
+            ['wave-rows', '-noise'],
+            ['orb-slices', '-freq'],
+        ]) {
+            const crossed = connect(pairOf(type), { from: `n2${last}`, to: 'n1', input: 'pattern' })
+            const g = removeWires(crossed, [{ from: `n2${last}`, to: 'n2', input: 'pattern' }])
+            const ids = both(g).map((ref) => ref.slice(0, 2))
+            expect(ids).toEqual([...ids].sort())
+            expect(new Set(both(g))).toEqual(new Set(inTurn(type)))
+        }
+    })
+
+    it('finds the nodes behind a missing one by their way to the output', () => {
+        const type = 'displaced-rows'
+        let g = removeNodes(pairOf(type), ['n1-freq', 'n2-freq'])
+        for (const id of ['n1', 'n2']) g = connect(g, { from: `${id}-warp`, to: id, input: 'pattern' })
+        expect(both(g)).toEqual(inTurn(type, ['n1-freq', 'n2-freq']))
+    })
+
+    it('a new pattern that feeds another sub graph through a node is not free', () => {
+        const type = 'displaced-rows'
+        let g = addSubGraph(addSubGraph(swirly(), 'warped-grid', at), type, at)
+        g = ungroup(ungroup(removeNodes(g, ['n1-noise', 'n2-hills']), 'n1-group'), 'n2-group')
+        g = setExposed(addNode(addNode(g, 'hills', at), 'shift', at), ['n3.seed'], true)
+        g = connect(connect(g, { from: 'n3', to: 'n4', input: 'field' }), {
+            from: 'n4',
+            to: 'n1-octaves',
+            input: 'field',
+        })
+        expect(shown(g, 'n2')).toEqual(orderWithout(type, ['n2-hills'], 'n2'))
+        expect(
+            Object.keys(panelSchema(g, null))
+                .map((flat) => exposedKey(g, flat))
+                .at(-1)
+        ).toBe('n3.seed')
+    })
+
+    it('two sub graphs that lack the same wires keep the order of the graph', () => {
+        const g = unwired(pairOf('displaced-rows'))
+        const inNodeOrder = Object.keys(toolOf(g).params).map((flat) => exposedKey(g, flat)!)
+        expect(both(g)).toEqual(inNodeOrder.filter((ref) => both(g).includes(ref)))
+    })
+
     it('a pattern node that two sources share is ordered one time, and no param is lost', () => {
         let g = addSubGraph(addSubGraph(swirly(), 'wave-rows', at), 'wave-rows', at)
         g = connect(removeNodes(g, ['n2-noise']), { from: 'n1-noise', to: 'n2', input: 'pattern' })
@@ -372,6 +472,18 @@ describe('the params of a node whose output is not used', () => {
         expect(alone).toContain('n1.shape')
         // now Frequency feeds nothing
         expect(visible(g, pattern)).toHaveLength(2)
+    })
+
+    it('finishes with very many ways from a node to the input', () => {
+        let g = withParam(orb(), 'core', 'dents', 0)
+        g = setExposed(addNode(g, 'noise', at), ['n1.seed'], true)
+        for (let i = 2; i <= 100; i++) {
+            g = addNode(g, 'combine', at)
+            for (const input of ['a', 'b']) g = connect(g, { from: `n${i - 1}`, to: `n${i}`, input })
+        }
+        g = connect(g, { from: 'n100', to: 'core', input: 'pattern' })
+        expect(visible(g, ['n1'])).toEqual([])
+        expect(visible(withParam(g, 'core', 'dents', 0.01), ['n1'])).toEqual(['n1.seed'])
     })
 
     it('reads a wired Dents, and hides the number that drives a hidden param', () => {
