@@ -2,11 +2,13 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import type { ParamValue, Tool } from '../define'
 import { draftPrepare } from '../draft'
-import { defaultParams, visibleParams } from '../params'
+import { defaultParams, prepareKey, visibleParams } from '../params'
+import { tools } from '../registry'
 import { compileGraph } from './compile'
 import { checkStructure, structureKey, structureOf } from './graph'
+import { getNodeType } from './nodes'
 import { dotsCalls, graphOf, prepared, testTypes } from './test-nodes'
-import { defineNode, type Graph, type NodeLookup } from './types'
+import { defineNode, type CompiledTool, type Graph, type NodeLookup, type SpecOverride } from './types'
 
 const frame = { w: 100, h: 50 }
 const d = (tool: Tool<any, any>) => defaultParams(tool.params)
@@ -152,6 +154,24 @@ describe('compileGraph params', () => {
         expect(Object.keys(tool.params)).toEqual(Object.keys(plain.params))
         expect(tool.owners).toEqual(plain.owners)
         expect(tool.flatKey('b', 'n')).toBe('b.n')
+    })
+
+    it('gives a param the flat key and the look of the sheet; that key is free for no other node', () => {
+        const look = { label: 'Size', section: 'Shape', min: 0, max: 9, step: 3, visual: 'size' } as const
+        const tool = compileGraph(structureOf(S2), testTypes, {
+            // `a` is before `b` and has the keys `seed` and `n` too
+            specs: { 'b.n': { key: 'seed', ...look }, 'b.alpha': { key: 'fade' } },
+        })
+        const flats = Object.fromEntries(Object.entries(tool.owners).map(([k, o]) => [`${o.node}.${o.key}`, k]))
+        expect(flats).toMatchObject({ 'b.n': 'seed', 'b.alpha': 'fade', 'a.seed': 'a.seed', 'a.n': 'n' })
+        expect(flats['b.seed']).toBe('b.seed')
+        expect(tool.params.seed).toMatchObject(look)
+        expect(tool.flatKey('b', 'n')).toBe('seed')
+        const lines = tool.lineArt({ ...d(tool), n: 1, seed: 2 }, { frame }, undefined)
+        expect(lines.map((l) => l.points)).toEqual([
+            [0, 0, 100, 50],
+            [0, 0, 200, 50],
+        ])
     })
 
     it('puts the params of an order first, in that order, then the others in node order', () => {
@@ -332,6 +352,55 @@ describe('compileGraph hooks', () => {
 
     it('lists the params offset copies keep', () => {
         expect(compile(S1).fixedInCopies).toEqual(new Set(['inset']))
+    })
+})
+
+describe('compileGraph and a node with no input', () => {
+    const chain: [string, string][] = [
+        ['a', 'src'],
+        ['i', 'inset'],
+        ['k', 'inset'],
+        ['o', 'out'],
+    ]
+    const count = (g: Graph) => {
+        const tool = compile(g)
+        return (tool.messages?.(d(tool), undefined) ?? []).length
+    }
+
+    it('gives one message for a chain with its middle node removed', () => {
+        const broken = graphOf(
+            chain.filter(([id]) => id !== 'i'),
+            [['k', 'o', 'art']]
+        )
+        expect(count(broken)).toBe(1)
+    })
+
+    it('gives one message for an output with nothing wired', () => {
+        expect(count(ONLY_OUT)).toBe(1)
+    })
+
+    it('gives none for the same chain fully wired', () => {
+        const wired = graphOf(chain, [
+            ['a', 'i', 'art'],
+            ['i', 'k', 'art'],
+            ['k', 'o', 'art'],
+        ])
+        expect(count(wired)).toBe(0)
+    })
+
+    it('gives none for a node with one of its inputs wired', () => {
+        const half = graphOf(
+            [
+                ['a', 'src'],
+                ['j', 'join'],
+                ['o', 'out'],
+            ],
+            [
+                ['a', 'j', 'back'],
+                ['j', 'o', 'art'],
+            ]
+        )
+        expect(count(half)).toBe(0)
     })
 })
 
@@ -684,5 +753,496 @@ describe('compileGraph shapes', () => {
             ]
         )
         expect(checkStructure(structureOf(g), testTypes)).toBe('Wire from d does not fit i.art')
+    })
+})
+
+describe('compileGraph field and points', () => {
+    /** `r:row-points` (and `f:flat-field`) → `l:lift` → `k:ink` → `o:out` */
+    const LIFT = graphOf(
+        [
+            ['r', 'row-points'],
+            ['f', 'flat-field'],
+            ['l', 'lift'],
+            ['k', 'ink'],
+            ['o', 'out'],
+        ],
+        [
+            ['r', 'l', 'points'],
+            ['f', 'l', 'height'],
+            ['l', 'k', 'shapes'],
+            ['k', 'o', 'art'],
+        ]
+    )
+    const without = (g: Graph, from: string): Graph => ({ ...g, wires: g.wires.filter((w) => w.from !== from) })
+
+    it('evaluates a node with inputs of two types', () => {
+        const tool = compile(LIFT)
+        expect(tool.lineArt({ ...d(tool), level: 3 }, { frame }, undefined)).toEqual([
+            { pen: 1, points: [0, 8, 10, 8] },
+        ])
+        const flat = compile(without(LIFT, 'f'))
+        expect(flat.lineArt(d(flat), { frame }, undefined)).toEqual([{ pen: 1, points: [0, 5, 10, 5] }])
+        const empty = compile(without(LIFT, 'r'))
+        expect(empty.lineArt(d(empty), { frame }, undefined)).toEqual([{ pen: 1, points: [] }])
+    })
+
+    it('has colour when the sources of art and shapes can paint, whatever the fields and points come from', () => {
+        const g = chainOf(['r', 'row-points'], ['l', 'points-lines'], ['k', 'ink'])
+        const tool = compile(g)
+        const { target, calls } = recorder()
+        tool.color!(target, { ...d(tool), top: 7 }, { frame }, undefined)
+        expect(calls).toEqual([['path', [Float64Array.of(0, 7, 10, 7)], false, {}]])
+        // `lift` starts the shapes and has no paints
+        expect(compile(LIFT).color).toBeUndefined()
+        // a source without colour that the output does not reach
+        const apart = graphOf([['z', 'lazy']], [])
+        expect(compile({ ...g, nodes: [...g.nodes, ...apart.nodes] }).color).toBeDefined()
+    })
+
+    it('draws on the GPU by the flag of the node that starts the drawing, whatever its points come from', () => {
+        const flagged = { ...testTypes('points-lines')!, gpuPreview: true }
+        const s = structureOf(chainOf(['r', 'row-points'], ['l', 'points-lines'], ['k', 'ink']))
+        expect(compileGraph(s, (t) => (t === 'points-lines' ? flagged : testTypes(t))).gpuPreview).toBe(true)
+    })
+
+    it('paints the shapes of a node without paints whose first input is a field', () => {
+        const bend = defineNode({
+            type: 'bend',
+            name: 'Bend',
+            category: 'modify',
+            inputs: [
+                { key: 'by', label: 'By', type: 'field' },
+                { key: 'shapes', label: 'Shapes', type: 'shapes' },
+            ],
+            output: 'shapes',
+            params: {},
+            lineArt: (_p, _c, inputs) => inputs.shapes,
+        })
+        const s = structureOf(chainOf(['d', 'dots'], ['b', 'hide'], ['k', 'ink']))
+        const nodes = s.nodes.map((n) => (n.id === 'b' ? { ...n, type: 'bend' } : n))
+        const tool = compileGraph({ ...s, nodes }, (t) => (t === 'bend' ? bend : testTypes(t)))
+        const { target, calls } = recorder()
+        tool.color!(target, d(tool), { frame }, undefined)
+        expect(calls).toHaveLength(3)
+    })
+
+    it('does not ask for a field, but asks for points', () => {
+        const messages = (g: Graph) => {
+            const tool = compile(g)
+            return tool.messages?.(d(tool), undefined) ?? []
+        }
+        expect(messages(chainOf(['q', 'keyed']))).toEqual([])
+        expect(messages(without(LIFT, 'f'))).toEqual([])
+        expect(messages(without(LIFT, 'r'))).toEqual(['Lift has no input. Connect a node to it.'])
+        expect(messages(chainOf(['l', 'points-lines'], ['k', 'ink']))).toEqual([
+            'Points Lines has no input. Connect a node to it.',
+        ])
+    })
+})
+
+describe('keyOf', () => {
+    const nodes: [string, string][] = [
+        ['f', 'flat-field'],
+        ['g', 'flat-field'],
+        ['m', 'both'],
+        ['q', 'keyed'],
+        ['o', 'out'],
+    ]
+    const keys = (wires: [string, string, string][], values: Record<string, number> = {}) => {
+        const tool = compile(graphOf(nodes, [...wires, ['q', 'o', 'art']]))
+        const data = tool.prepare!({ ...d(tool), ...values }, { frame }) as Record<string, { a: string; b: string }>
+        return data.q
+    }
+
+    it('keyOf changes with a value or a wire upstream and not with a value elsewhere', () => {
+        const wires: [string, string, string][] = [
+            ['f', 'm', 'a'],
+            ['m', 'q', 'a'],
+            ['g', 'q', 'b'],
+        ]
+        const base = keys(wires)
+        expect(keys(wires)).toEqual(base)
+        // `level` is the value of f, `g.level` the value of g
+        expect(keys(wires, { level: 2 }).a).not.toBe(base.a)
+        expect(keys(wires, { level: 2 }).b).toBe(base.b)
+        expect(keys(wires, { 'g.level': 2 }).a).toBe(base.a)
+        // the same nodes, wired to the other input of `m`
+        expect(keys([['f', 'm', 'b'], ...wires.slice(1)]).a).not.toBe(base.a)
+        // one node into both inputs of `m` is not the same as two nodes
+        const two = keys([...wires, ['g', 'm', 'b']])
+        expect(two.a).not.toBe(keys([...wires, ['f', 'm', 'b']]).a)
+        expect(keys([['m', 'q', 'a']])).toMatchObject({ b: '' })
+    })
+
+    it('refuses an input that the node does not have', () => {
+        const wrong = {
+            ...testTypes('keyed')!,
+            prepare: (_p: unknown, _c: unknown, _i: unknown, run: any) => run.keyOf('c'),
+        }
+        const s = structureOf(graphOf(nodes, [['q', 'o', 'art']]))
+        const tool = compileGraph(s, (t) => (t === 'keyed' ? wrong : testTypes(t)))
+        expect(() => tool.prepare!(d(tool), { frame })).toThrow('q has no input c')
+    })
+
+    it('keyOf stays short when a node is wired into both inputs of the next, 30 times', () => {
+        const row = Array.from({ length: 30 }, (_, i): [string, string] => [`m${i}`, 'both'])
+        const ids = ['f', ...row.map(([id]) => id), 'q']
+        const g = graphOf(
+            [['f', 'flat-field'], ...row, ['q', 'keyed'], ['o', 'out']],
+            [
+                ...ids.slice(1).flatMap((to, i): [string, string, string][] => [
+                    [ids[i], to, 'a'],
+                    [ids[i], to, 'b'],
+                ]),
+                ['q', 'o', 'art'],
+            ]
+        )
+        const tool = compile(g)
+        const data = tool.prepare!(d(tool), { frame }) as Record<string, { a: string }>
+        expect(data.q.a.length).toBeGreaterThan(0)
+        expect(data.q.a.length).toBeLessThan(20_000)
+    })
+})
+
+describe('the work of a prepare', () => {
+    /** Runs `count` Displace Points in a row, each with 20,000,000 calculations to pay for, half of the limit. */
+    const displaced = (count: number) => {
+        let samples = 0
+        const heavy = defineNode({
+            type: 'heavy-field',
+            name: 'Heavy Field',
+            category: 'pattern',
+            inputs: [],
+            output: 'field',
+            params: {},
+            // for each of 4 points and 2 directions
+            lineArt: () => ({ cost: () => 2_500_000, sample: (_at, _ctx, out) => (samples++, void out.fill(0)) }),
+        })
+        const row = ['p', ...Array.from({ length: count }, (_, i) => `d${i}`), 'l']
+        const structure = {
+            nodes: [
+                { id: 'f', type: 'heavy-field' },
+                { id: 'p', type: 'grid-points' },
+                ...row.slice(1, -1).map((id) => ({ id, type: 'displace-points' })),
+                { id: 'l', type: 'points-lines' },
+                { id: 'k', type: 'ink' },
+                { id: 'o', type: 'out' },
+            ],
+            wires: [
+                ...row.slice(1).map((to, i) => ({ from: row[i], to, input: 'points' })),
+                ...row.slice(1, -1).map((to) => ({ from: 'f', to, input: 'x' })),
+                { from: 'l', to: 'k', input: 'shapes' },
+                { from: 'k', to: 'o', input: 'art' },
+            ],
+        }
+        const tool = compileGraph(structure, (t) => (t === 'heavy-field' ? heavy : (testTypes(t) ?? getNodeType(t))))
+        const p = { ...d(tool), columns: 2, rows: 2 }
+        return { prepare: () => tool.prepare!(p, { frame }), samples: () => samples }
+    }
+    const refused = 'This pattern needs too much calculation. Use fewer octaves or fewer points.'
+
+    it('all heavy nodes of a graph share one budget', () => {
+        expect(displaced(1).prepare).not.toThrow()
+        expect(displaced(2).prepare).not.toThrow()
+        const three = displaced(3)
+        expect(three.prepare).toThrow(refused)
+        // the kept result of the first run answers all of them: they count all the same
+        expect(three.samples()).toBe(0)
+    })
+
+    it('the budget starts again for the next prepare', () => {
+        const { prepare } = displaced(2)
+        for (let i = 0; i < 3; i++) expect(prepare).not.toThrow()
+    })
+})
+
+describe('the work of Hidden Lines', () => {
+    /** `n` heavy nodes in a row, each with this work. */
+    const hiding = (n: number, work: number) => {
+        const hider = defineNode({
+            type: 'hider',
+            name: 'Hider',
+            category: 'modify',
+            inputs: [{ key: 'art', label: 'Art', type: 'art' }],
+            output: 'art',
+            params: {},
+            prepare: (_p, _c, _i, run) => run.spendHiding(work),
+            lineArt: (_p, _c, i) => i.art,
+        })
+        const ids = Array.from({ length: n }, (_, i) => `h${i}`)
+        const nodes = [...ids.map((id) => ({ id, type: 'hider' })), { id: 'o', type: 'out' }]
+        const wires = nodes.slice(1).map(({ id }, i) => ({ from: nodes[i].id, to: id, input: 'art' }))
+        const tool = compileGraph({ nodes, wires }, (t) => (t === 'hider' ? hider : testTypes(t)))
+        return () => tool.prepare!(d(tool), { frame })
+    }
+
+    it('all nodes of a graph share one budget, which starts again for the next prepare', () => {
+        const two = hiding(2, 1e9)
+        for (let i = 0; i < 3; i++) expect(two).not.toThrow()
+        expect(hiding(3, 1e9)).toThrow('Hidden Lines needs too much calculation')
+    })
+
+    it.each([NaN, Infinity])('refuses the work %d', (work) => {
+        expect(hiding(1, work)).toThrow('Hidden Lines needs too much calculation')
+    })
+})
+
+describe('number wires', () => {
+    const lookup: NodeLookup = (t) => testTypes(t) ?? getNodeType(t)
+    type Wires = [from: string, to: string, input: string][]
+    /** `n:noise → oc:octaves → dp:displace-points.x`, `p:grid-points → dp → l → k → o`, and the nodes and wires given. */
+    const grid = (nodes: Record<string, string>, wires: Wires, specs?: Record<string, SpecOverride>) =>
+        compileGraph(
+            {
+                nodes: [
+                    ...Object.entries({ p: 'grid-points', n: 'noise', oc: 'octaves', dp: 'displace-points' }),
+                    ...Object.entries({ l: 'points-lines', k: 'ink', o: 'out', ...nodes }),
+                ].map(([id, type]) => ({ id, type })),
+                wires: [
+                    ...(<Wires>[
+                        ['n', 'oc', 'field'],
+                        ['oc', 'dp', 'x'],
+                        ['p', 'dp', 'points'],
+                        ['dp', 'l', 'points'],
+                        ['l', 'k', 'shapes'],
+                        ['k', 'o', 'art'],
+                    ]),
+                    ...wires,
+                ].map(([from, to, input]) => ({ from, to, input })),
+            },
+            lookup,
+            { specs }
+        )
+    /** The defaults of a tool with a small grid and the values given, by `<node>.<key>`. */
+    const values = (tool: CompiledTool, over: Record<string, ParamValue>) => {
+        const P = d(tool)
+        for (const [ref, v] of Object.entries({ 'p.columns': 6, 'p.rows': 5, ...over })) {
+            const [node, key] = ref.split('.')
+            P[tool.flatKey(node, key)] = v
+        }
+        return P
+    }
+    const draw = (tool: CompiledTool, over: Record<string, ParamValue>) => {
+        const P = values(tool, over)
+        return tool.lineArt(P, { frame }, tool.prepare!(P, { frame }))
+    }
+    /** The value that a param of a node gets. */
+    const seen = (tool: CompiledTool, node: string, key: string, over: Record<string, ParamValue>) =>
+        tool.resolve(values(tool, over))[tool.flatKey(node, key)]
+
+    it('one Number drives two params', () => {
+        const wired = grid({ a: 'number' }, [
+            ['a', 'p', 'columns'],
+            ['a', 'p', 'rows'],
+        ])
+        const plain = grid({}, [])
+        const art = draw(wired, { 'a.value': 8 })
+        expect(art).toEqual(draw(plain, { 'p.columns': 8, 'p.rows': 8 }))
+        expect(art).not.toEqual(draw(plain, {}))
+        expect(wired.wired).toEqual({ columns: 'a', rows: 'a' })
+    })
+
+    it('Review Focus 1: limits and rounds a value, keeps the stored one for a result that is not finite', () => {
+        const direct = (key: string, node = 'p', specs = {}) => grid({ a: 'number' }, [['a', node, key]], specs)
+        expect(seen(direct('columns'), 'p', 'columns', { 'a.value': 3.7 })).toBe(4)
+        expect(seen(direct('columns'), 'p', 'columns', { 'a.value': 1e5 })).toBe(500)
+        // the range that a sheet gives
+        const sheet = direct('columns', 'p', { 'p.columns': { max: 10 } })
+        expect(seen(sheet, 'p', 'columns', { 'a.value': 1e5 })).toBe(10)
+        expect(seen(direct('seed', 'n'), 'n', 'seed', { 'a.value': -0.25 })).toBe(0.75)
+        const divided = grid({ m: 'math' }, [['m', 'p', 'columns']])
+        const over = { 'm.a': 1, 'm.b': 0, 'm.operation': 'divide', 'p.columns': 7 }
+        expect(seen(divided, 'p', 'columns', over)).toBe(7)
+        expect(draw(divided, over)).toEqual(draw(grid({}, []), { 'p.columns': 7 }))
+    })
+
+    it('passes the default of a seed as it is, also outside 0 to 1', () => {
+        const tool = grid({ a: 'number' }, [['a', 'n', 'seed']], { 'n.seed': { default: 7 } })
+        expect(seen(tool, 'n', 'seed', { 'a.value': 7 })).toBe(7)
+        expect(seen(tool, 'n', 'seed', { 'a.value': 7.25 })).toBe(0.25)
+    })
+
+    it('makes a seed below 1 of a number just below 0', () => {
+        const tiny = { ...getNodeType('number')!, lineArt: () => -1e-20 }
+        const tool = compileGraph(
+            {
+                nodes: [
+                    { id: 'a', type: 'number' },
+                    { id: 'n', type: 'noise' },
+                    { id: 'o', type: 'out' },
+                ],
+                wires: [{ from: 'a', to: 'n', input: 'seed' }],
+            },
+            (t) => (t === 'number' ? tiny : lookup(t))
+        )
+        expect(tool.resolve(d(tool)).seed).toBe(0)
+    })
+
+    it('keeps one resolved object for a values object, which it does not change', () => {
+        const tool = grid({ a: 'number' }, [['a', 'p', 'columns']])
+        const P = values(tool, { 'a.value': 9 })
+        const resolved = tool.resolve(P)
+        expect(tool.resolve(P)).toBe(resolved)
+        expect(tool.resolve(resolved)).toBe(resolved)
+        expect([P.columns, resolved.columns]).toEqual([6, 9])
+    })
+
+    it('a chain of numbers changes the prepare key', () => {
+        const tool = grid({ a: 'number', m: 'math', m2: 'math', free: 'number' }, [
+            ['a', 'm', 'a'],
+            ['m', 'm2', 'a'],
+            ['m2', 'dp', 'xAmount'],
+        ])
+        const key = (over: Record<string, ParamValue>) => prepareKey(tool, values(tool, over), frame)
+        expect(key({ 'a.value': 0.2 })).not.toBe(key({ 'a.value': 0.3 }))
+        expect(key({ 'free.value': 0.2 })).toBe(key({ 'free.value': 0.3 }))
+        // where a result is not finite, the stored value of the wired param counts: also inside the chain
+        const divide = { 'm.operation': 'divide', 'm.b': 0 }
+        expect(seen(tool, 'dp', 'xAmount', { ...divide, 'm2.a': 0.2 })).toBe(0.2)
+        expect(key({ ...divide, 'm2.a': 0.2 })).not.toBe(key({ ...divide, 'm2.a': 0.3 }))
+        const last = { 'm2.operation': 'divide', 'm2.b': 0 }
+        expect(key({ ...last, 'dp.xAmount': 0.2 })).not.toBe(key({ ...last, 'dp.xAmount': 0.3 }))
+    })
+
+    it('a slider end starts no new calculation, also when a number is wired into it', () => {
+        const tool = grid({ a: 'number', end: 'number' }, [
+            ['a', 'dp', 'xAmount'],
+            ['end', 'a', 'max'],
+        ])
+        const key = (over: Record<string, ParamValue>) => prepareKey(tool, values(tool, over), frame)
+        const plain = key({})
+        for (const ref of ['a.min', 'a.max', 'end.value']) expect(key({ [ref]: 0.7 }), ref).toBe(plain)
+        expect(key({ 'a.value': 0.7 })).not.toBe(plain)
+    })
+
+    it('the ends of a slider are flat keys; a sheet with its own range drops them', () => {
+        const specOf = (tool: CompiledTool, node: string, key: string) => tool.params[tool.flatKey(node, key)]
+        const tool = grid({ a: 'number', b: 'number' }, [])
+        expect(specOf(tool, 'b', 'value')).toMatchObject({ slider: { min: 'b.min', max: 'b.max' } })
+        const sheet = grid({ a: 'number' }, [], { 'a.value': { min: 0, max: 5 } })
+        expect(specOf(sheet, 'a', 'value')).not.toHaveProperty('slider')
+    })
+
+    it('offset copies keep what drives a param that they keep', () => {
+        // `n` of `src` is not kept, `inset` of `inset` is
+        const nodes = {
+            s: 'src',
+            i: 'inset',
+            far: 'number',
+            m: 'math',
+            other: 'number',
+            sd: 'number',
+            ns: 'noise',
+            o: 'out',
+        }
+        const wires = [
+            ['s', 'i', 'art'],
+            ['i', 'o', 'art'],
+            ['far', 'm', 'a'],
+            ['m', 'i', 'inset'],
+            ['other', 's', 'n'],
+            ['sd', 'ns', 'seed'],
+        ].map(([from, to, input]) => ({ from, to, input }))
+        const tool = compileGraph({ nodes: Object.entries(nodes).map(([id, type]) => ({ id, type })), wires }, lookup)
+        const kept = (node: string, key: string) => tool.fixedInCopies.has(tool.flatKey(node, key))
+        expect([kept('i', 'inset'), kept('m', 'a'), kept('m', 'b'), kept('far', 'value')]).toEqual(Array(4).fill(true))
+        expect(kept('other', 'value')).toBe(false)
+        // another seed would be another drawing
+        expect(kept('sd', 'value')).toBe(true)
+        // a wired param has no value of its own, a slider end changes no art
+        expect([kept('s', 'n'), kept('other', 'min'), kept('other', 'max')]).toEqual(Array(3).fill(true))
+    })
+
+    it('a number wired into the scale after a heavy node changes the prepare key', () => {
+        const nodes = { p: 'grid-points', dp: 'displace-points', sc: 'scale-points', l: 'points-lines', k: 'ink' }
+        const wires: Wires = [
+            ['p', 'dp', 'points'],
+            ['dp', 'sc', 'points'],
+            ['a', 'sc', 'scale'],
+            ['sc', 'l', 'points'],
+            ['l', 'k', 'shapes'],
+            ['k', 'o', 'art'],
+        ]
+        const tool = compileGraph(
+            {
+                nodes: Object.entries({ a: 'number', ...nodes, o: 'out' }).map(([id, type]) => ({ id, type })),
+                wires: wires.map(([from, to, input]) => ({ from, to, input })),
+            },
+            lookup
+        )
+        const key = (value: number) => prepareKey(tool, values(tool, { 'a.value': value }), frame)
+        expect(key(0.5)).not.toBe(key(0.8))
+    })
+
+    // lacunarity: the cost stays the same, so only the key tells the kept results apart
+    it.each([
+        ['octaves', 1, 3],
+        ['lacunarity', 1.5, 2.5],
+    ])('keyOf reads the wired value: %s', (key, one, two) => {
+        const tool = grid({ a: 'number' }, [['a', 'oc', key]])
+        const art = (value: number) => draw(tool, { 'a.value': value, 'dp.xAmount': 0.2, 'dp.yAmount': 0.2 })
+        expect(art(one)).not.toEqual(art(two))
+    })
+
+    it('Review Focus 2: visible when reads the wired value, canvas drops the wired axis', () => {
+        const drags = (...keys: string[]) => {
+            const wires = keys.map((key): [string, string, string] => ['a', 'p', key])
+            const tool = grid({ a: 'number' }, wires)
+            return tool.canvas!(values(tool, {}), frame, undefined)
+        }
+        expect(drags()).toMatchObject([{ kind: 'drag', x: { key: 'xOffset' }, y: { key: 'yOffset' } }])
+        const [drag, ...others] = drags('xOffset')
+        expect(others).toEqual([])
+        expect(drag).toMatchObject({ kind: 'drag', y: { key: 'yOffset' } })
+        expect(drag).not.toHaveProperty('x')
+        expect(drags('xOffset', 'yOffset')).toEqual([])
+
+        // `src` has a scale gesture on `n`; the rules: one of the node, one of a sheet
+        const base = testTypes('src')!
+        const rule = (P: Record<string, ParamValue>) => P.n === 2
+        const src = { ...base, params: { ...base.params, multiOnly: { ...base.params.multiOnly, visibleWhen: rule } } }
+        const wires = [
+            { from: 'a', to: 's', input: 'n' },
+            { from: 's', to: 'o', input: 'art' },
+        ]
+        const nodes = Object.entries({ s: 'src', a: 'number', o: 'out' }).map(([id, type]) => ({ id, type }))
+        const tool = compileGraph({ nodes, wires }, (t) => (t === 'src' ? src : lookup(t)), {
+            specs: { 's.alpha': { visibleWhen: rule } },
+        })
+        const shown = (over: Record<string, ParamValue>) =>
+            visibleParams(tool.params, { ...d(tool), ...over }, 'lineArt')
+        expect(shown({ n: 1, value: 2 })).toEqual(expect.arrayContaining(['alpha', 'multiOnly']))
+        const hidden = shown({ n: 2, value: 1 })
+        expect(hidden).not.toContain('alpha')
+        expect(hidden).not.toContain('multiOnly')
+        expect(tool.canvas!(d(tool), frame, undefined)).toEqual([])
+    })
+
+    it('messages and flags do not see number wires', () => {
+        const plain = grid({}, [])
+        const wired = grid({ a: 'number' }, [['a', 'p', 'columns']])
+        expect(wired.messages?.(d(wired), undefined)).toEqual(plain.messages?.(d(plain), undefined))
+        expect([wired.worker, wired.gpuPreview, !!wired.color]).toEqual([plain.worker, plain.gpuPreview, !!plain.color])
+    })
+
+    it.each((tools as CompiledTool[]).map((t) => [t.id, t] as const))(
+        'resolve gives the same object for a graph without number wires: %s',
+        (_id, tool) => {
+            const P = d(tool)
+            expect(tool.resolve(P)).toBe(P)
+        }
+    )
+
+    it('100 Math nodes with one node in both params finish', () => {
+        const ids = ['a', ...Array.from({ length: 100 }, (_, i) => `m${i}`)]
+        const tool = grid(Object.fromEntries(ids.map((id) => [id, id === 'a' ? 'number' : 'math'])), [
+            ...ids.slice(1).flatMap((to, i): Wires => [
+                [ids[i], to, 'a'],
+                [ids[i], to, 'b'],
+            ]),
+            [ids.at(-1)!, 'p', 'columns'],
+        ])
+        const max = Object.fromEntries(ids.slice(1).map((id) => [`${id}.operation`, 'max']))
+        expect(seen(tool, 'p', 'columns', { ...max, 'a.value': 12 })).toBe(12)
     })
 })

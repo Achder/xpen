@@ -27,7 +27,7 @@ export function parseNumbers(text: string): number[] {
     return (text.match(NUMBER) ?? []).map(Number)
 }
 
-const ITEM = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g
+const ITEM = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^()]*)\)/g
 const DEG = Math.PI / 180
 
 function item(name: string, args: number[]): Matrix | null {

@@ -1,5 +1,6 @@
 import type { Graph } from '@xpen/tools'
 import { Button, ConfirmDialog, TextField } from '@xpen/ui'
+import { Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePresets } from '../../../state/presets'
 import { deleteUserTemplate } from '../../../state/template-actions'
@@ -59,13 +60,30 @@ export function TemplateActions({ templateId, graph }: TemplateActionsProps) {
 
     return (
         <div className="flex flex-col items-end gap-2">
-            <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={naming} onClick={() => setNaming(true)}>
-                    Save as template…
+            {/* The full texts need 581 px beside the buttons on the left; a narrow editor shows short ones. */}
+            <div className="flex gap-2 rounded-sm bg-surface @max-[600px]:gap-1">
+                <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label="Save as template…"
+                    title="Save as template…"
+                    disabled={naming}
+                    onClick={() => setNaming(true)}
+                >
+                    <span className="@max-[600px]:hidden">Save as template…</span>
+                    <span className="@min-[600px]:hidden">Save as</span>
                 </Button>
                 {current && (
-                    <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}>
-                        Delete template
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="Delete template"
+                        title="Delete template"
+                        className="@max-[600px]:w-7 @max-[600px]:px-0"
+                        onClick={() => setDeleting(true)}
+                    >
+                        <span className="@max-[600px]:hidden">Delete template</span>
+                        <Trash2 className="size-4 @min-[600px]:hidden" aria-hidden="true" />
                     </Button>
                 )}
             </div>

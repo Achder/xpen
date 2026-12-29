@@ -3,8 +3,8 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
+import { FULL_TOLERANCE, limited, MAX_PEAK, ZERO_FIELD, type Field, type Places, type Spend } from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
-import { simplex3 } from '../noise'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
 
@@ -57,7 +57,6 @@ export const orbSheet = {
         visual: 'amplitude',
     }),
     grain: num('Grain', texture, 0.5, 12, 3, 0.01, {
-        visibleWhen: textured,
         hint: 'How small and close together the dents are.',
         visual: 'noise',
     }),
@@ -66,7 +65,6 @@ export const orbSheet = {
         label: 'Seed',
         section: texture,
         default: 0.37,
-        visibleWhen: textured,
         hint: 'Picks a different random pattern of dents.',
     },
 
@@ -194,7 +192,7 @@ export const orbSheet = {
     pens: penListParam('The pens, spread evenly across the slices.'),
 } as const
 
-/** The params of the slices: the sphere, texture and deform keys of the sheet, with the same specs. */
+/** The params of the slices: the sphere and deform keys of the sheet and Dents, with the same specs. */
 const sliceParams = {
     slices: orbSheet.slices,
     tilt: orbSheet.tilt,
@@ -202,8 +200,6 @@ const sliceParams = {
     rotation: orbSheet.rotation,
     scale: orbSheet.scale,
     dents: orbSheet.dents,
-    grain: orbSheet.grain,
-    seed: orbSheet.seed,
     stretch: orbSheet.stretch,
     flatten: orbSheet.flatten,
     taper: orbSheet.taper,
@@ -228,8 +224,6 @@ const GEOMETRY = [
     'rotation',
     'scale',
     'dents',
-    'grain',
-    'seed',
     'stretch',
     'flatten',
     'taper',
@@ -245,22 +239,12 @@ const POINTS = 240
 const RAD = Math.PI / 180
 
 /**
- * Moves the point (x, y, z) of the unit sphere (axis x) by the texture and the deforms, in this order, each one
- * control: Dents (radial noise, two octaves at `grain`), Lobes (ribs around the axis), Twist (degrees turned from
- * pole to pole), Taper (the +x end grows, the −x end shrinks), Flatten (squash across the axis, in the picture plane), Stretch (along the axis) and
- * Bend (the axis curved into an arc of `bend` degrees, toward +y).
+ * Moves the point (x, y, z) of the sphere (axis x), after its dents, by the deforms, in this order, each one control:
+ * Lobes (ribs around the axis), Twist (degrees turned from pole to pole), Taper (the +x end grows, the −x end shrinks),
+ * Flatten (squash across the axis, in the picture plane), Stretch (along the axis) and Bend (the axis curved into an
+ * arc of `bend` degrees, toward +y).
  */
 export function deformPoint(p: P, x: number, y: number, z: number, out: number[]): void {
-    if (p.dents > 0) {
-        const f = p.grain
-        const s = (Math.abs(p.seed) % 1) * 173.1
-        const n =
-            simplex3(x * f + s, y * f - s, z * f) + 0.5 * simplex3(x * f * 2.3 - s, y * f * 2.3 + s, z * f * 2.3 + 5.1)
-        const k = 1 + p.dents * (n / 1.5)
-        x *= k
-        y *= k
-        z *= k
-    }
     if (p.lobeDepth > 0) {
         const k = 1 + p.lobeDepth * Math.cos(Math.round(p.lobes) * Math.atan2(z, y))
         y *= k
@@ -293,34 +277,68 @@ export function deformPoint(p: P, x: number, y: number, z: number, out: number[]
 
 /**
  * The slice rings as closed polylines in view units (y up), front to back. Ring i cuts the unit sphere at x across
- * its axis; every ring point is moved by `deformPoint`, then the sphere is turned by `tilt` about y and seen along z:
- * at small tilts the rings are thin ellipses side by side, at 90° they would be circles seen face on.
+ * its axis; the pattern moves every ring point in or out by Dents, then `deformPoint` moves it, then the sphere is turned
+ * by `tilt` about y and seen along z: at small tilts the rings are thin ellipses side by side, at 90° they would be
+ * circles seen face on. For tests: a sheet with a short side of 100 mm, and the work is not counted.
  */
-export function orbSlices(p: P): number[][] {
-    return orbRings(p).map((r) => r.line)
+export function orbSlices(p: P, pattern: Field): number[][] {
+    return orbRings(p, pattern, 100, () => {}).map((r) => r.line)
 }
 
-/** `orbSlices` with the index of each slice across the orb (before the depth sort). */
-function orbRings(p: P): { line: number[]; index: number }[] {
+/** `orbSlices` with the index of each slice across the orb (before the depth sort). `side`: of the sheet, in mm. */
+function orbRings(p: P, pattern: Field, side: number, spend: Spend): { line: number[]; index: number }[] {
     const n = Math.max(1, Math.round(p.slices))
     const count = coarser(POINTS, 0.25, 48)
+    const dented = p.dents > 0 && pattern !== ZERO_FIELD
+    // the work of the full rings, in a draft too: the same graph is always refused or never
+    if (dented) spend(pattern.cost(FULL_TOLERANCE), n * POINTS)
     const t = p.tilt * RAD
     const tc = Math.cos(t)
     const ts = Math.sin(t)
     const q = [0, 0, 0]
+    // one set of arrays, for a ring at a time
+    const ball = { x: new Float64Array(count), y: new Float64Array(count), z: new Float64Array(count) }
+    const at: Places = {
+        x: new Float64Array(count),
+        y: new Float64Array(count),
+        z: new Float64Array(count),
+        rows: n,
+        // the ball is as wide and as high as the short side of the sheet
+        sizeX: 1,
+        sizeY: 1,
+        frame: { w: side, h: side },
+        ball,
+    }
+    const ctx = { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: FULL_TOLERANCE } as const
+    const values = new Float64Array(count)
     const rings: { line: number[]; depth: number; index: number }[] = []
     for (let i = 0; i < n; i++) {
         const x = n > 1 ? -1 + (2 * (i + 0.5)) / n : 0
         const r = Math.sqrt(Math.max(0, 1 - x * x))
+        for (let k = 0; k < count; k++) {
+            const a = (k / count) * Math.PI * 2
+            ball.x[k] = x
+            ball.y[k] = r * Math.cos(a)
+            ball.z[k] = r * Math.sin(a)
+        }
+        if (dented) {
+            for (let k = 0; k < count; k++) {
+                at.x[k] = (ball.x[k] + 1) / 2
+                at.y[k] = (ball.y[k] + 1) / 2
+                at.z[k] = ball.z[k] / 2
+            }
+            pattern.sample(at, ctx, values)
+        }
         const line: number[] = []
         let depth = 0
-        for (let k = 0; k <= count; k++) {
-            const a = ((k % count) / count) * Math.PI * 2
-            deformPoint(p, x, r * Math.cos(a), r * Math.sin(a), q)
+        for (let k = 0; k < count; k++) {
+            const m = dented ? 1 + p.dents * limited(values[k], MAX_PEAK) : 1
+            deformPoint(p, ball.x[k] * m, ball.y[k] * m, ball.z[k] * m, q)
             // turned about y: +x goes away from the viewer
             line.push(q[0] * tc + q[2] * ts, q[1])
-            if (k < count) depth += -q[0] * ts + q[2] * tc
+            depth += -q[0] * ts + q[2] * tc
         }
+        line.push(line[0], line[1])
         rings.push({ line, depth: depth / count, index: i })
     }
     // nearest first
@@ -356,12 +374,12 @@ function place(slices: number[][], p: P, frame: Size): number[][] {
     return turned.map((l) => l.map((v, i) => (i % 2 === 0 ? ox + v * k : oy + v * k)))
 }
 
-/** The slices of the orb, nearest first; with Fill on, each hides what is behind it. */
-export const orbSlicesNode = defineNode({
-    type: 'orb-slices',
-    name: 'Orb Slices',
+/** The slices of a ball that a pattern dents, nearest first; with Fill on, each hides what is behind it. */
+export const ballSlicesNode = defineNode({
+    type: 'ball-slices',
+    name: 'Ball Slices',
     category: 'source',
-    inputs: [],
+    inputs: [{ key: 'pattern', label: 'Pattern', type: 'field', usedWhen: textured }],
     output: 'shapes',
     params: sliceParams,
     canvas: (_p, frame) => [
@@ -375,8 +393,8 @@ export const orbSlicesNode = defineNode({
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare(p, { frame }): Data {
-        const rings = orbRings(p)
+    prepare(p, { frame }, { pattern }, { spend }): Data {
+        const rings = orbRings(p, pattern, Math.min(frame.w, frame.h), spend)
         const outlines = place(
             rings.map((r) => r.line),
             p,

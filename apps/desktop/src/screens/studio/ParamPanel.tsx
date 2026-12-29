@@ -2,6 +2,7 @@ import {
     Button,
     cn,
     Dial,
+    formatValue,
     IconButton,
     PenListEditor,
     PenPicker,
@@ -17,6 +18,7 @@ import {
 } from '@xpen/ui'
 import {
     defaultParams,
+    sliderRange,
     visibleParams,
     type Handle,
     type ImageValue,
@@ -29,7 +31,7 @@ import {
     type Point,
 } from '@xpen/tools'
 import type { PenStyle } from '@xpen/vector/line-art-svg'
-import { ChevronRight, FileUp, ImageUp, Pin, PinOff, RotateCcw } from 'lucide-react'
+import { ChevronRight, FileUp, ImageUp, Pin, PinOff, Plug, RotateCcw, Unplug } from 'lucide-react'
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePens } from '../../state/pens'
 import { decodeImage as realDecodeImage } from './decode-image'
@@ -63,8 +65,21 @@ export interface ParamPanelProps {
     onReset?(): void
     /** The label of the reset button. */
     resetLabel?: string
-    /** Gives each item a pin button; `keys` are the flat keys of the item. */
-    pins?: { pinned(key: string): boolean; toggle(keys: string[], on: boolean): void }
+    /** Gives each item a pin button; `keys` are the flat keys of the item. `refusal`: why they cannot be pinned now. */
+    pins?: {
+        pinned(key: string): boolean
+        toggle(keys: string[], on: boolean): void
+        refusal?(keys: string[]): string | undefined
+    }
+    /**
+     * The sockets of the number and seed params. `source`: the name of the node that a wire comes from; such a param
+     * shows its value and no control. An item with a pin button gets a button for each socket too: `shown` or hidden.
+     */
+    sockets?: {
+        source(key: string): string | undefined
+        shown(key: string): boolean
+        toggle(key: string, on: boolean): void
+    }
     /** Decodes a chosen image file; defaults to the real decoder. */
     decodeImage?(file: File): Promise<ImageValue>
 }
@@ -72,11 +87,12 @@ export interface ParamPanelProps {
 const UNSECTIONED = 'Parameters'
 
 /**
- * One cell of a section's grid: a param, two number params drawn as one 2D control, a section's colors or a section's
- * switches. `wide`: the cell takes both columns.
+ * One cell of a section's grid: a param, a param with a wire, two number params drawn as one 2D control, a section's
+ * colors or a section's switches. `wide`: the cell takes both columns.
  */
 type Item = (
     | { type: 'param'; key: string }
+    | { type: 'wired'; key: string }
     | { type: 'pair'; key: string; y: string }
     | { type: 'palette'; keys: string[] }
     | { type: 'switches'; keys: string[] }
@@ -121,9 +137,13 @@ function shapeRank(spec: ParamSpec): number {
  * Groups a section's visible keys into grid items. A number param with a visible `pair.y` takes it in; the colors
  * become one palette and the switches one row of switches, each at the place of the first. Between wide items, narrow
  * items are ordered by shape (stable), so rows rarely mix shapes and a switch never sits beside a tall control; one item
- * of an odd run takes both columns, so no cell stays empty.
+ * of an odd run takes both columns, so no cell stays empty. A param with a wire is a wide row.
  */
-export function sectionItems(schema: ParamSchema, keys: string[]): Item[] {
+export function sectionItems(
+    schema: ParamSchema,
+    keys: string[],
+    isWired: (key: string) => boolean = () => false
+): Item[] {
     const visible = new Set(keys)
     const taken = new Set<string>()
     for (const key of keys) {
@@ -151,7 +171,10 @@ export function sectionItems(schema: ParamSchema, keys: string[]): Item[] {
     for (const key of keys) {
         if (taken.has(key)) continue
         const spec = schema[key]
-        if (spec.kind === 'color' || spec.kind === 'toggle') {
+        if (isWired(key)) {
+            flush()
+            items.push({ type: 'wired', key, wide: true })
+        } else if (spec.kind === 'color' || spec.kind === 'toggle') {
             const type: 'palette' | 'switches' = spec.kind === 'color' ? 'palette' : 'switches'
             const group = groups.get(type)
             if (group) {
@@ -174,6 +197,19 @@ export function sectionItems(schema: ParamSchema, keys: string[]): Item[] {
     }
     flush()
     return items
+}
+
+/**
+ * The schema with each pair that has a wired half as two single params: one ball cannot show a half that does not turn,
+ * and the help of the other half is about that one only. With no such pair it is the schema itself.
+ */
+function splitPairs(schema: ParamSchema, isWired: (key: string) => boolean): ParamSchema {
+    const split: ParamSchema = {}
+    for (const [key, spec] of Object.entries(schema)) {
+        if (spec.kind === 'number' && spec.pair && (isWired(key) || isWired(spec.pair.y)))
+            split[key] = { ...spec, pair: undefined }
+    }
+    return Object.keys(split).length === 0 ? schema : { ...schema, ...split }
 }
 
 /** A palette label without the section's name: "Start" for "Fill Start" in the Fill section. */
@@ -200,10 +236,15 @@ export function ParamPanel({
     onReset,
     resetLabel = 'Reset parameters',
     pins,
+    sockets,
     decodeImage,
 }: ParamPanelProps) {
-    const schema = (shown ?? tool.params) as ParamSchema
-    const defaults = useMemo(() => defaultParams(schema), [schema])
+    const all = (shown ?? tool.params) as ParamSchema
+    const defaults = useMemo(() => defaultParams(all), [all])
+    const isWired = (key: string) => sockets?.source(key) !== undefined
+    const schema = splitPairs(all, isWired)
+    /** What the drawing gets: `values` with the numbers of the wires. A wire can also set an end of a slider. */
+    const resolved: Values = tool.resolve?.(values) ?? values
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
     const [hovered, setHovered] = useState<string | null>(null)
     const [focused, setFocused] = useState<string | null>(null)
@@ -216,13 +257,17 @@ export function ParamPanel({
     const options = (data === undefined ? undefined : tool.dynamicOptions?.(data)) ?? {}
     const keyAt = (target: EventTarget) => (target as Element).closest?.('[data-key]')?.getAttribute('data-key') ?? null
 
+    /** The params of a section that its reset changes: no file or image, and no wired one, whose own value is not shown. */
+    const changedKeys = (name: string) =>
+        Object.keys(schema).filter((key) => {
+            const spec = schema[key]
+            if ((spec.section ?? UNSECTIONED) !== name || spec.kind === 'file' || spec.kind === 'image') return false
+            return !isWired(key) && !same(values[key], defaults[key])
+        })
+
     function resetSection(name: string) {
         onEditStart?.()
-        for (const key of Object.keys(schema)) {
-            const spec = schema[key]
-            if ((spec.section ?? UNSECTIONED) !== name || spec.kind === 'file' || spec.kind === 'image') continue
-            if (!same(values[key], defaults[key])) onChange(key, defaults[key])
-        }
+        for (const key of changedKeys(name)) onChange(key, defaults[key])
         onEditEnd?.()
     }
 
@@ -241,13 +286,7 @@ export function ParamPanel({
                         key={name}
                         title={name}
                         open={!collapsed.has(name)}
-                        changed={Object.keys(schema).some(
-                            (k) =>
-                                (schema[k].section ?? UNSECTIONED) === name &&
-                                schema[k].kind !== 'file' &&
-                                schema[k].kind !== 'image' &&
-                                !same(values[k], defaults[k])
-                        )}
+                        changed={changedKeys(name).length > 0}
                         colors={colors}
                         onToggle={() =>
                             setCollapsed((s) => {
@@ -258,29 +297,36 @@ export function ParamPanel({
                         }
                         onReset={() => resetSection(name)}
                     >
-                        {sectionItems(schema, keys).map((item) => {
+                        {sectionItems(schema, keys, isWired).map((item) => {
                             const key = item.type === 'palette' || item.type === 'switches' ? item.keys[0] : item.key
-                            const control = (
-                                <ItemControl
-                                    item={item}
-                                    section={name}
-                                    schema={schema}
-                                    values={values}
-                                    defaults={defaults}
-                                    options={options}
-                                    onChange={onChange}
-                                    onEditStart={onEditStart}
-                                    onEditEnd={onEditEnd}
-                                    decodeImage={decodeImage}
-                                />
-                            )
+                            const control =
+                                item.type === 'wired' ? (
+                                    <WiredRow
+                                        spec={schema[key]}
+                                        value={resolved[key] as number}
+                                        source={sockets!.source(key)!}
+                                    />
+                                ) : (
+                                    <ItemControl
+                                        item={item}
+                                        section={name}
+                                        schema={schema}
+                                        values={resolved}
+                                        defaults={defaults}
+                                        options={options}
+                                        onChange={onChange}
+                                        onEditStart={onEditStart}
+                                        onEditEnd={onEditEnd}
+                                        decodeImage={decodeImage}
+                                    />
+                                )
                             return (
                                 <div
                                     key={key}
                                     data-key={key}
                                     className={cn(
                                         // A grid of one: the control fills the row, so labels and tracks line up.
-                                        'grid min-w-0',
+                                        'grid min-w-0 grid-cols-1',
                                         item.wide && 'col-span-2',
                                         // A dial is short: it sits in the middle of a row of sliders.
                                         item.type === 'param' &&
@@ -293,12 +339,27 @@ export function ParamPanel({
                                 >
                                     {pins ? (
                                         <div className="flex items-start gap-1">
-                                            <div className="grid min-w-0 flex-1">{control}</div>
-                                            <PinButton
-                                                label={itemLabel(item, schema, name)}
-                                                keys={itemKeys(item)}
-                                                pins={pins}
-                                            />
+                                            <div className="grid min-w-0 flex-1 grid-cols-1">{control}</div>
+                                            {/* One above the other, so that a control in half the panel keeps its width. */}
+                                            <div className={cn('flex shrink-0', item.type !== 'wired' && 'flex-col')}>
+                                                <PinButton
+                                                    label={itemLabel(item, schema, name)}
+                                                    keys={itemKeys(item)}
+                                                    pins={pins}
+                                                />
+                                                {sockets &&
+                                                    itemKeys(item)
+                                                        .filter((k) => ['number', 'seed'].includes(schema[k].kind))
+                                                        .map((k) => (
+                                                            <ConnectButton
+                                                                key={k}
+                                                                label={schema[k].label}
+                                                                wired={isWired(k)}
+                                                                shown={sockets.shown(k)}
+                                                                onToggle={(on) => sockets.toggle(k, on)}
+                                                            />
+                                                        ))}
+                                            </div>
                                         </div>
                                     ) : (
                                         control
@@ -333,7 +394,7 @@ function itemLabel(item: Item, schema: ParamSchema, section: string): string {
     return item.type === 'pair' ? (schema[item.key] as NumberSpec).pair!.label : schema[item.key].label
 }
 
-/** Pins or unpins all params of an item; pinned when all are. */
+/** Pins or unpins all params of an item; pinned when all are. Disabled when there is no room: its tooltip says why. */
 function PinButton({
     label,
     keys,
@@ -346,14 +407,60 @@ function PinButton({
 }) {
     const pinned = keys.every((k) => pins.pinned(k))
     const Icon = pinned ? Pin : PinOff
+    const refusal = pinned ? undefined : pins.refusal?.(keys)
     return (
         <IconButton
             label={`Pin ${label}`}
+            title={refusal ?? `Pin ${label}`}
+            disabled={refusal !== undefined}
             aria-pressed={pinned}
             icon={<Icon aria-hidden="true" className="size-3" />}
             onClick={() => pins.toggle(keys, !pinned)}
             className={cn('size-6 shrink-0', pinned && 'text-accent')}
         />
+    )
+}
+
+/** Shows or hides the socket of a param on its node; a wired one stays shown. */
+function ConnectButton({
+    label,
+    wired,
+    shown,
+    onToggle,
+}: {
+    label: string
+    wired: boolean
+    shown: boolean
+    onToggle(on: boolean): void
+}) {
+    const pressed = wired || shown
+    const Icon = pressed ? Plug : Unplug
+    return (
+        <IconButton
+            label={`Connect ${label}`}
+            aria-pressed={pressed}
+            disabled={wired}
+            icon={<Icon aria-hidden="true" className="size-3" />}
+            onClick={() => onToggle(!pressed)}
+            className={cn('size-6 shrink-0', pressed && 'text-accent')}
+        />
+    )
+}
+
+/** A param that a wire sets: the value that the drawing gets and the node that it comes from. */
+function WiredRow({ spec, value, source }: { spec: ParamSpec; value: number; source: string }) {
+    const { step, unit } = spec.kind === 'number' ? spec : { step: 0.000001, unit: undefined }
+    return (
+        <div className="flex min-h-6 min-w-0 items-center gap-2 text-xs text-muted">
+            <span className="min-w-0 truncate">{spec.label}</span>
+            <span className="ml-auto shrink-0 font-mono text-text tabular-nums">
+                {formatValue(value, step)}
+                {unit && <span className="text-muted">{unit === '°' ? unit : ` ${unit}`}</span>}
+            </span>
+            <span className="min-w-0 truncate" title={source}>
+                from {source}
+            </span>
+        </div>
     )
 }
 
@@ -448,7 +555,7 @@ function Section({
 }
 
 interface ItemProps {
-    item: Item
+    item: Exclude<Item, { type: 'wired' }>
     section: string
     schema: ParamSchema
     values: Values
@@ -528,11 +635,13 @@ function ItemControl({
         )
     }
     const key = item.key
+    const spec = schema[key]
     return (
         <Param
             name={key}
-            spec={schema[key]}
+            spec={spec}
             value={values[key]}
+            range={spec.kind === 'number' ? sliderRange(spec, values) : undefined}
             tint={(schema[key] as NumberSpec).tint?.map((k) => values[k] as string)}
             options={options[key] ?? []}
             pens={pens}
@@ -548,6 +657,8 @@ interface ParamProps {
     name: string
     spec: ParamSpec
     value: ParamValue
+    /** The slider ends of a number. */
+    range?: { min: number; max: number }
     /** Colors of the spec's `tint` keys. */
     tint?: string[]
     options: { value: string; label: string; defaultPen?: number }[]
@@ -559,7 +670,44 @@ interface ParamProps {
     decodeImage?(file: File): Promise<ImageValue>
 }
 
-function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, onEditEnd, decodeImage }: ParamProps) {
+/** A text field whose value changes on Enter or on leaving the field, so half-typed text goes nowhere. */
+function CommitText({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+    const [draft, setDraft] = useState(value)
+    const [seen, setSeen] = useState(value)
+    // a change from outside (undo, preset, template) replaces the draft
+    if (value !== seen) {
+        setSeen(value)
+        setDraft(value)
+    }
+    const commit = () => {
+        if (draft !== value) onChange(draft)
+    }
+    return (
+        <form
+            onSubmit={(e) => {
+                e.preventDefault()
+                commit()
+            }}
+            onBlur={commit}
+        >
+            <TextField label={label} value={draft} onChange={setDraft} />
+        </form>
+    )
+}
+
+function Param({
+    name,
+    spec,
+    value,
+    range,
+    tint,
+    options,
+    pens,
+    onChange,
+    onEditStart,
+    onEditEnd,
+    decodeImage,
+}: ParamProps) {
     switch (spec.kind) {
         case 'number': {
             const props = {
@@ -585,12 +733,18 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
                     />
                 )
             }
+            const { min, max } = range ?? spec
             const preview =
                 visual && visual !== 'hatch' ? (
-                    <ValueVisual kind={visual} value={value as number} min={spec.min} max={spec.max} />
+                    <ValueVisual
+                        kind={visual}
+                        value={Math.min(max, Math.max(min, value as number))}
+                        min={min}
+                        max={max}
+                    />
                 ) : undefined
             if (control === 'steps') return <Steps {...props} preview={preview} />
-            return <Slider {...props} tint={tint?.[0]} preview={preview} />
+            return <Slider {...props} range={range} tint={tint?.[0]} preview={preview} />
         }
         case 'color':
             // Colors are drawn as a section palette (sectionItems); this is never reached.
@@ -620,6 +774,8 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
         case 'text':
             return spec.multiline ? (
                 <TextArea label={spec.label} value={value as string} onChange={onChange} />
+            ) : spec.commit ? (
+                <CommitText label={spec.label} value={value as string} onChange={onChange} />
             ) : (
                 <TextField label={spec.label} value={value as string} onChange={onChange} />
             )
@@ -647,7 +803,8 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
             )
         case 'checklist': {
             if (options.length === 0) return null
-            const hidden = value as string[]
+            const list = value as string[]
+            const shown = spec.lists === 'shown'
             return (
                 <fieldset className="flex flex-col gap-2">
                     <legend className="mb-1.5 text-xs text-muted">{spec.label}</legend>
@@ -656,9 +813,9 @@ function Param({ name, spec, value, tint, options, pens, onChange, onEditStart, 
                             <Switch
                                 key={o.value}
                                 label={o.label}
-                                checked={!hidden.includes(o.value)}
+                                checked={list.includes(o.value) === shown}
                                 onChange={(visible) =>
-                                    onChange(visible ? hidden.filter((v) => v !== o.value) : [...hidden, o.value])
+                                    onChange(visible === shown ? [...list, o.value] : list.filter((v) => v !== o.value))
                                 }
                             />
                         ))}
@@ -824,6 +981,9 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
     )
 }
 
+/** About 1.3 s of parse time; agrees with the 2,000,000-point limit of the parser. */
+const MAX_FILE_BYTES = 10_000_000
+
 function FileField({
     label,
     accept,
@@ -861,6 +1021,10 @@ function FileField({
                     // Cleared so choosing the same file again still fires a change.
                     input.value = ''
                     if (!file) return
+                    if (file.size > MAX_FILE_BYTES) {
+                        setReadError(`${file.name} is too large (more than 10 MB).`)
+                        return
+                    }
                     try {
                         const text = await file.text()
                         setReadError(null)

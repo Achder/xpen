@@ -1,6 +1,6 @@
 import type { Tool } from './define'
 import { compileGraph } from './graph/compile'
-import { structureKey, structureOf } from './graph/graph'
+import { structureKey, structureOf, unorderedStructureKey } from './graph/graph'
 import { getNodeType } from './graph/nodes'
 import type { CompiledTool, GraphStructure, SpecOverride, Template } from './graph/types'
 import { templates } from './templates'
@@ -44,7 +44,8 @@ export function getTool(id: string): Tool<any, any> | undefined {
     return tools.find((t) => t.id === id)
 }
 
-const builtInByKey = new Map(builtIns.map((t) => [structureKey(t.structure), t]))
+/** By a key without the node order: a stored graph can have the nodes of the template in another one. */
+const builtInByKey = new Map(builtIns.map((t) => [unorderedStructureKey(t.structure), t]))
 /** Compiled graphs of other structures, by structure key: at most `MAX_COMPILED`, the oldest goes first. */
 const compiled = new Map<string, CompiledTool>()
 const MAX_COMPILED = 16
@@ -67,13 +68,13 @@ function sheetFor(s: GraphStructure): { specs?: Record<string, SpecOverride>; or
 }
 
 /**
- * The tool of a graph structure: the built-in tool of that structure, else the graph compiled (one time). A graph
- * with the core node of a built-in template (an edited built-in graph or a user template) keeps the sheet of that
- * template (`sheetFor`) and its own id: the id keys the prepared data.
+ * The tool of a graph structure: the built-in tool of that structure (in any node order), else the graph compiled (one
+ * time). A graph with the core node of a built-in template (an edited built-in graph or a user template) keeps the
+ * sheet of that template (`sheetFor`) and its own id: the id keys the prepared data.
  */
 export function toolFor(structure: GraphStructure): CompiledTool {
     const key = structureKey(structure)
-    const known = builtInByKey.get(key) ?? compiled.get(key)
+    const known = builtInByKey.get(unorderedStructureKey(structure)) ?? compiled.get(key)
     if (known) return known
     const tool = compileGraph(structure, getNodeType, sheetFor(structure))
     compiled.set(key, tool)

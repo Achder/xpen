@@ -46,11 +46,11 @@ test('transferList collects the packed lines of a node', () => {
 
 /** The grid's prepared data, as a worker reply carries it. */
 interface GridData {
-    core: { displacement: Float32Array }
+    'core-displace': { displacement: Float32Array }
     'core-hidden': { lines: { points: Float64Array; ends: Uint32Array; parts: Uint16Array } }
 }
 /** The buffers of the grid's data, in the order `transferList` finds them. */
-const gridBuffers = ({ core: { displacement }, 'core-hidden': { lines } }: GridData) => [
+const gridBuffers = ({ 'core-displace': { displacement }, 'core-hidden': { lines } }: GridData) => [
     displacement.buffer,
     lines.points.buffer,
     lines.ends.buffer,
@@ -68,7 +68,7 @@ test('the worker answers with the prepared data and its line art, and transfers 
     ]
     expect(msg.id).toBe(7)
     expect(msg.ok).toBe(true)
-    expect(msg.data.core.displacement).toHaveLength(8)
+    expect(msg.data['core-displace'].displacement).toHaveLength(8)
     expect(msg.geometry).toEqual(lineArtGeometry(gridTool as AnyTool, params, frame, msg.data))
     expect(msg.geometry.ends.length).toBeGreaterThan(0)
     expect(options.transfer).toEqual([...gridBuffers(msg.data), ...packedBuffers(msg.geometry)])
@@ -85,7 +85,7 @@ test('a line-art error keeps the prepared data and says what went wrong', async 
         { transfer: ArrayBuffer[] },
     ]
     expect(msg.ok).toBe(true)
-    expect(msg.data.core.displacement).toHaveLength(8)
+    expect(msg.data['core-displace'].displacement).toHaveLength(8)
     expect(msg.geometry).toBeUndefined()
     expect(msg.lineArtError).toBe('No lines.')
     expect(options.transfer).toEqual(gridBuffers(msg.data))

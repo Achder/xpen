@@ -1,4 +1,15 @@
-import { defaultParams, gridTool, tools, visibleParams, type ParamSpec, type Point } from '@xpen/tools'
+import {
+    addNode,
+    connect,
+    defaultParams,
+    getTemplate,
+    gridTool,
+    toolOf,
+    tools,
+    visibleParams,
+    type ParamSpec,
+    type Point,
+} from '@xpen/tools'
 import { describe, expect, it } from 'vitest'
 import { packGeometry } from '@xpen/vector/packed'
 import { canOffset, copyPenMap, defaultCopyPen, joinGeometry, offsetParams, remapPens } from './offset-copy'
@@ -47,6 +58,63 @@ describe('offsetParams', () => {
             for (const k of place) expect(copy[k], k).toBe(params[k])
         }
     })
+})
+
+it('an offset copy of Grid is unchanged', () => {
+    const params = defaultParams(gridTool.params)
+    // recorded on 7b7b71b, where these were params of one node
+    expect(offsetParams(gridTool, params, 0.42)).toEqual({
+        ...params,
+        noiseFreq: 0.78746,
+        gain: 0.334,
+        xShapes: 126,
+        yShapes: 389,
+        xAmp: 0.891,
+        yAmp: 0.693,
+        xStrokeWidth: 0.185,
+        yStrokeWidth: 0.026,
+    })
+})
+
+it('an offset copy moves the frequency of a node with no sheet as little as the one of Grid', () => {
+    const tool = toolOf(addNode(getTemplate('swirly')!.graph, 'frequency', { x: 0, y: 0 }))
+    const params = { ...defaultParams(tool.params), frequency: 0.78821 }
+    const spec = tool.params.frequency as { step: number }
+    // the largest move on 7b7b71b, where the range was 0.1 to 3
+    const most = Math.max(0.08 * params.frequency, 0.03 * 2.9) + spec.step
+    const moves = Array.from({ length: 200 }, (_, i) =>
+        Math.abs((offsetParams(tool, params, i / 200).frequency as number) - params.frequency)
+    )
+    expect(Math.max(...moves)).toBeLessThanOrEqual(most)
+    expect(moves.filter((m) => m > 0).length).toBeGreaterThan(50)
+})
+
+it('an offset copy skips a wired param and slider ends, and is unchanged for Frequency', () => {
+    const wire = { from: 'n1', to: 'core-points', input: 'columns' }
+    const tool = toolOf(connect(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }), wire))
+    const [columns, value, min, max] = [
+        tool.flatKey('core-points', 'columns'),
+        ...['value', 'min', 'max'].map((key) => tool.flatKey('n1', key)),
+    ]
+    const params = { ...defaultParams(tool.params), [value]: 100, [max]: 500 }
+    const copies = Array.from({ length: 200 }, (_, i) => offsetParams(tool, params, i / 200))
+    for (const key of [columns, min, max])
+        expect(new Set(copies.map((c) => c[key])), key).toEqual(new Set([params[key]]))
+    // by a part of the slider, not of the 200,000 numbers that the node takes
+    const moves = copies.map((c) => Math.abs((c[value] as number) - 100))
+    expect(Math.max(...moves)).toBeGreaterThan(8)
+    expect(Math.max(...moves)).toBeLessThanOrEqual(0.03 * 500 + 0.001)
+})
+
+it('an offset copy moves a Number with equal slider ends by a part of its value only', () => {
+    const tool = toolOf(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }))
+    const [value, min, max] = ['value', 'min', 'max'].map((key) => tool.flatKey('n1', key))
+    const params = { ...defaultParams(tool.params), [value]: 100, [min]: 5, [max]: 5 }
+    const moves = Array.from({ length: 200 }, (_, i) =>
+        Math.abs((offsetParams(tool, params, i / 200)[value] as number) - 100)
+    )
+    expect(Math.max(...moves)).toBeGreaterThan(1)
+    expect(Math.max(...moves)).toBeLessThanOrEqual(0.08 * 100 + 0.001)
 })
 
 describe('offset strength', () => {

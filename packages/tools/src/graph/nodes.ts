@@ -1,28 +1,45 @@
 import { borderNode, plotNode } from '../border'
 import { cityColoursNode, cityMapNode, cityPensNode } from '../city/city'
-import { displaceColoursNode, displacedRowsNode } from '../displace/displace'
-import { fabricColoursNode, fabricPensNode, fabricSheetNode } from '../fabric/fabric'
-import { gridColoursNode, warpedGridNode } from '../grid/grid'
+import { displaceColoursNode, liftedRowsNode } from '../displace/displace'
+import { clothNode, fabricColoursNode, fabricPensNode } from '../fabric/fabric'
+import { gridColoursNode } from '../grid/grid'
 import { importNode } from '../import/tool'
 import { knotColoursNode, knotPensNode, knotTubeNode } from '../knot/knot'
-import { orbColoursNode, orbSlicesNode } from '../orb/orb'
+import { ballSlicesNode, orbColoursNode } from '../orb/orb'
 import { backgroundNode } from '../nodes/background'
+import { bumpsNode } from '../nodes/bumps'
 import { connectRowsNode } from '../nodes/connect-rows'
+import { driftNode } from '../nodes/drift'
 import { fillBelowNode } from '../nodes/fill-below'
+import { bendNode, foldsNode, ripplesNode } from '../nodes/folds'
 import { hatchNode } from '../nodes/hatch'
 import { hiddenLinesNode } from '../nodes/hidden-lines'
+import { hillsNode, warpNode } from '../nodes/hills'
 import { joinEdgesNode } from '../nodes/join-edges'
 import { joinLinesNode } from '../nodes/join-lines'
+import { mathNode, numberNode } from '../nodes/numbers'
+import {
+    combineNode,
+    frequencyNode,
+    gradientNode,
+    noiseNode,
+    octavesNode,
+    remapNode,
+    rowNoiseNode,
+    shiftNode,
+    waveNode,
+} from '../nodes/patterns'
 import { plainBackgroundNode } from '../nodes/plain-background'
+import { displacePointsNode, gridLinesNode, gridPointsNode, scalePointsNode } from '../nodes/points'
 import { rampColoursNode } from '../nodes/ramp-colours'
 import { spreadPensNode } from '../nodes/spread-pens'
 import { positionNode } from '../placement'
-import { ribbonBandsNode, ribbonColoursNode } from '../ribbon/ribbon'
+import { ribbonColoursNode, ribbonLinesNode } from '../ribbon/ribbon'
 import { squaddleShapesNode } from '../squaddle/squaddle'
 import { swirlyRingsNode } from '../swirly/swirly'
 import { textBlocksNode, textColoursNode, textPensNode } from '../text/text'
 import { twistColoursNode, twistStackNode } from '../twist/twist'
-import { waveColoursNode, waveRowsNode } from '../waves/waves'
+import { waveColoursNode, waveLinesNode } from '../waves/waves'
 import { wordyCopiesNode } from '../wordy/wordy'
 import { defineNode, type AnyNodeType, type NodeLookup } from './types'
 
@@ -58,26 +75,47 @@ export const nodeTypes = new Map<string, AnyNodeType>(
         plainBackgroundNode,
         hatchNode,
         importNode,
+        noiseNode,
+        rowNoiseNode,
+        hillsNode,
+        foldsNode,
+        bumpsNode,
+        driftNode,
+        waveNode,
+        gradientNode,
+        octavesNode,
+        frequencyNode,
+        shiftNode,
+        warpNode,
+        bendNode,
+        ripplesNode,
+        combineNode,
+        remapNode,
+        gridPointsNode,
+        displacePointsNode,
+        scalePointsNode,
+        gridLinesNode,
+        numberNode,
+        mathNode,
         swirlyRingsNode,
         squaddleShapesNode,
         wordyCopiesNode,
-        waveRowsNode,
+        waveLinesNode,
         waveColoursNode,
-        displacedRowsNode,
+        liftedRowsNode,
         displaceColoursNode,
         twistStackNode,
         twistColoursNode,
-        orbSlicesNode,
+        ballSlicesNode,
         orbColoursNode,
         knotTubeNode,
         knotPensNode,
         knotColoursNode,
-        fabricSheetNode,
+        clothNode,
         fabricPensNode,
         fabricColoursNode,
-        warpedGridNode,
         gridColoursNode,
-        ribbonBandsNode,
+        ribbonLinesNode,
         ribbonColoursNode,
         textBlocksNode,
         textPensNode,

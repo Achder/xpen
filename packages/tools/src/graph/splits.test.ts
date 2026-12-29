@@ -10,19 +10,23 @@ import { squaddleSheet } from '../squaddle/squaddle'
 import { swirlySheet } from '../swirly/swirly'
 import { orbSheet } from '../orb/orb'
 import { ribbonSheet } from '../ribbon/ribbon'
+import { toolFor } from '../registry'
 import { getTemplate, splitTemplate } from '../templates'
-import { sharedSpecMismatches } from '../test-variants'
+import { hashOf, recordColor, sharedSpecMismatches } from '../test-variants'
 import { textSheet } from '../text/text'
 import { twistSheet } from '../twist/twist'
 import { wavesSheet } from '../waves/waves'
 import { wordySheet } from '../wordy/wordy'
 import { compileGraph } from './compile'
+import { addSubGraph } from './edit'
 import { MAX_NODES, sanitizeGraph, structureKey, structureOf } from './graph'
+import { groupPath, nodesIn } from './groups'
+import { MAX_SOCKETS } from './limits'
 import { getNodeType, nodeTypes } from './nodes'
-import { missingNodeTypes } from './panel'
-import { coreSplits, expandSplits, ringsChain, type SplitStep } from './splits'
+import { missingNodeTypes, panelSchema } from './panel'
+import { coreSplits, expandSplits, expandSubGraphs, gridChain, ringsChain, subGraphs, type SplitStep } from './splits'
 import { graphOf, testTypes } from './test-nodes'
-import { defineNode, type NodeLookup, type SpecOverride, type Template } from './types'
+import { defineNode, type Graph, type NodeLookup, type SpecOverride, type Template } from './types'
 import { toolOf, valuesOf } from './values'
 
 /** Shapes through, with one param: a chain node that owns a key of the old node. */
@@ -386,17 +390,6 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         ['text', textSheet, []],
         ['city', citySheet, []],
     ] as const
-    const chainIds = new Set([
-        'core',
-        'core-fill',
-        'core-hatch',
-        'core-hidden',
-        'core-pens',
-        'core-connect',
-        'core-join',
-        'core-colours',
-        'core-bg',
-    ])
     /** The tools whose old graph has no Position. */
     const unplaced = new Set(['text', 'city'])
     /**
@@ -424,7 +417,8 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
             // the old core node had every key the chain nodes of the template pin
             exposed: getTemplate(id)!.graph.exposed.map((ref) => {
                 const [node, key] = ref.split('.')
-                return chainIds.has(node) ? `core.${key}` : ref
+                const old = getTemplate(id)!.specs?.[ref]?.key ?? key
+                return node === 'core' || node.startsWith('core-') ? `core.${old}` : ref
             }),
         }
     }
@@ -438,6 +432,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(g.nodes).toEqual(template.graph.nodes)
         expect(g.wires).toEqual(template.graph.wires)
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed))
+        expect(g.groups).toEqual(template.graph.groups)
         expect(toolOf(g).id).toBe(id)
     })
 
@@ -470,7 +465,8 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         old.exposed = old.exposed.filter((ref) => ref !== 'core.flat' && ref !== 'core.background')
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
-        expect(params('core')).toMatchObject({ flat: false, rows: 33, style: 'billow' })
+        expect(params('core')).toMatchObject({ flat: false, rows: 33 })
+        expect(params('core-hills')).toMatchObject({ style: 'billow' })
         expect(params('core-fill')).toEqual({})
         expect(params('core-join')).toEqual({})
         expect(params('core-pens')).toEqual({ pens: [2, 3] })
@@ -518,7 +514,9 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         old.exposed = old.exposed.filter((ref) => ref !== 'core.tilt' && ref !== 'core.back')
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
-        expect(params('core')).toMatchObject({ slices: 160, tilt: 1, dents: 0.06, grain: 12, fill: true })
+        expect(params('core')).toMatchObject({ slices: 160, tilt: 1, dents: 0.06, fill: true })
+        expect(params('core-freq')).toEqual({ frequency: 12 })
+        expect(g.groups).toEqual(template.graph.groups)
         expect(params('core-hidden')).toEqual({})
         expect(params('core-pens')).toEqual({ pens: [2, 3] })
         expect(params('core-colours').front).toBe('#123456')
@@ -530,6 +528,56 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('orb')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 3], penMode: 'multi' })
+    })
+
+    it('a stored orb-slices graph loads as the graph of the template', () => {
+        const template = getTemplate('orb')!.graph
+        const changed = { slices: 40, tilt: 60, dents: 0.05, fill: true, seed: 0.21, twist: 90 }
+        const { seed, ...ball } = changed
+        const values: Record<string, Record<string, unknown>> = { core: ball, 'core-bumps': { seed } }
+        const moved = ['core-bumps', 'core-freq']
+        const unpinned = ['core.slices', 'core-bumps.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const number = { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 20 } }
+        const slices = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => !moved.includes(n.id))
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...defaultParams(orbSheet), ...changed }
+                        return { id: 'core', type: 'orb-slices', x: 0, y: 0, params }
+                    }),
+                number,
+            ],
+            wires: [...template.wires.filter((w) => !moved.includes(w.from)), wire('n1', 'core', 'grain')],
+            exposed: pins.map((ref) => ref.replace('core-freq.frequency', 'core.grain')),
+        }
+        const one = oldGraph('orb', { ...defaultParams(orbSheet), ...changed })
+        const old = {
+            ...one,
+            nodes: [...one.nodes, number],
+            wires: [...one.wires, wire('n1', 'core', 'grain')],
+            exposed: one.exposed.filter((ref) => ref !== 'core.slices' && ref !== 'core.seed'),
+        }
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        for (const stored of [slices, old]) {
+            const g = sanitizeGraph(stored, getNodeType, template)!
+            expect(g.nodes.slice(0, -1)).toEqual(
+                template.nodes.map((n) => {
+                    const next = { ...n, params: { ...n.params, ...values[n.id] } }
+                    return n.id === 'core-freq' ? { ...next, sockets: ['frequency'] } : next
+                })
+            )
+            const wires = [...template.wires, wire('n1', 'core-freq', 'frequency')]
+            expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+            expect(new Set(g.exposed)).toEqual(new Set(pins))
+            expect(g.groups).toEqual(template.groups)
+            // the range of Grain holds for the number too
+            expect(toolOf(g).resolve(valuesOf(g)).grain).toBe(12)
+        }
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Orb Slices', outputs: ['core'] }])
     })
 
     it('loads a Knot graph with grid lines, multi pens, changed values and two pins removed', () => {
@@ -576,6 +624,7 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(params('core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
         expect(params('core-join')).toEqual({})
         expect(params('core-colours')).toMatchObject({ mid: '#123456' })
+        expect(g.groups).toEqual(template.graph.groups)
         expect(params('core-bg')).toMatchObject({ bgStart: '#654321' })
         expect(params('plot').penMode).toBe('multi')
         expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
@@ -591,6 +640,61 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         })
     })
 
+    it('a stored fabric-sheet graph loads as the graph of the template', () => {
+        const template = getTemplate('fabric')!.graph
+        const changed = { rows: 33, tilt: -20, sheen: 0.2, folds: 5, seed: 0.21, slide: 0.1, noise: 0.7, warp: 0.9 }
+        const { rows, tilt, sheen, folds, seed, slide, noise, warp } = changed
+        const values: Record<string, Record<string, unknown>> = {
+            core: { rows, tilt, sheen },
+            'core-folds': { folds, seed, slide },
+            'core-ripples': { noise },
+            'core-bend': { warp },
+        }
+        const moved = Object.keys(values).slice(1)
+        const unpinned = ['core.rows', 'core-folds.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const number = { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 9 } }
+        const sheet = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => !moved.includes(n.id))
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...defaultParams(fabricSheet), ...changed }
+                        return { id: 'core', type: 'fabric-sheet', x: 0, y: 0, params }
+                    }),
+                number,
+            ],
+            wires: [...template.wires.filter((w) => !moved.includes(w.from)), wire('n1', 'core', 'foldScale')],
+            exposed: pins.map((ref) => ref.replace(/^core-(folds|ripples|bend)\./, 'core.')),
+        }
+        const one = oldGraph('fabric', { ...defaultParams(fabricSheet), ...changed })
+        const old = {
+            ...one,
+            nodes: [...one.nodes, number],
+            wires: [...one.wires, wire('n1', 'core', 'foldScale')],
+            exposed: one.exposed.filter((ref) => ref !== 'core.rows' && ref !== 'core.seed'),
+        }
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        for (const stored of [sheet, old]) {
+            const g = sanitizeGraph(stored, getNodeType, template)!
+            expect(g.nodes.slice(0, -1)).toEqual(
+                template.nodes.map((n) => {
+                    const next = { ...n, params: { ...n.params, ...values[n.id] } }
+                    return n.id === 'core-folds' ? { ...next, sockets: ['foldScale'] } : next
+                })
+            )
+            const wires = [...template.wires, wire('n1', 'core-folds', 'foldScale')]
+            expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+            expect(new Set(g.exposed)).toEqual(new Set(pins))
+            expect(g.groups).toEqual(template.groups)
+            // the range of Fold Size holds for the number too
+            expect(toolOf(g).resolve(valuesOf(g)).foldScale).toBe(1.5)
+        }
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Fabric Sheet', outputs: ['core'] }])
+    })
+
     it('loads a Grid graph with columns, multi pens, changed values and two pins removed', () => {
         const template = getTemplate('grid')!
         const changed = { yStrokeWidth: 0.2, fill: false, xShapes: 60, rowPen: 2, columnPen: 3, gridEnd: '#123456' }
@@ -601,7 +705,10 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         old.exposed = old.exposed.filter((ref) => ref !== 'core.octaves' && ref !== 'core.columnPen')
         const g = sanitizeGraph(old, getNodeType, template.graph)!
         const params = (id: string) => g.nodes.find((n) => n.id === id)!.params
-        expect(params('core')).toMatchObject({ yStrokeWidth: 0.2, fill: false, xShapes: 60 })
+        expect(params('core')).toEqual({ xStrokeWidth: 0.159, yStrokeWidth: 0.2, fill: false })
+        expect(params('core-points')).toEqual({ columns: 60, rows: 371, xOffset: 0, yOffset: 0 })
+        expect(params('core-freq')).toEqual({ frequency: 0.78821 })
+        expect(params('core-displace')).toEqual({ xAmount: 0.848, yAmount: 0.698 })
         expect(params('core-hidden')).toEqual({})
         expect(params('core-pens')).toEqual({ rowPen: 2, columnPen: 3 })
         expect(params('core-join')).toEqual({})
@@ -609,7 +716,8 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(params('plot').penMode).toBe('multi')
         expect(g.nodes.map((n) => [n.id, n.type])).toEqual(template.graph.nodes.map((n) => [n.id, n.type]))
         expect(g.wires).toEqual(template.graph.wires)
-        const unpinned = ['core.octaves', 'core-pens.columnPen']
+        expect(g.groups).toEqual(template.graph.groups)
+        const unpinned = ['core-octaves.octaves', 'core-pens.columnPen']
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('grid')
         expect(valuesOf(g)).toEqual({
@@ -640,6 +748,60 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('river')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, pens: [2, 5], penMode: 'multi' })
+    })
+
+    it('a stored ribbon-bands graph loads as the graph of the template', () => {
+        const template = getTemplate('river')!.graph
+        const changed = { width: 8, front: 'upper', generations: 33, seed: 0.21, wobble: 40 }
+        const { seed, ...lines } = changed
+        const values: Record<string, Record<string, unknown>> = { core: lines, 'core-drift': { seed } }
+        const unpinned = ['core.size', 'core-drift.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const numbers = [
+            { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 9 } },
+            { id: 'n2', type: 'number', x: 0, y: 300, params: { value: 0.25 } },
+        ]
+        const numberWires = [wire('n1', 'core', 'variation'), wire('n2', 'core', 'seed')]
+        const bands = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => n.id !== 'core-drift')
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...defaultParams(ribbonSheet), ...changed }
+                        return { id: 'core', type: 'ribbon-bands', x: 0, y: 0, params }
+                    }),
+                ...numbers,
+            ],
+            wires: [...template.wires.filter((w) => w.from !== 'core-drift'), ...numberWires],
+            exposed: pins,
+        }
+        const one = oldGraph('river', { ...defaultParams(ribbonSheet), ...changed })
+        const old = {
+            ...one,
+            nodes: [...one.nodes, ...numbers],
+            wires: [...one.wires, ...numberWires],
+            exposed: one.exposed.filter((ref) => ref !== 'core.size' && ref !== 'core.seed'),
+        }
+        const sockets: Record<string, string[]> = { core: ['variation'], 'core-drift': ['seed'] }
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        for (const stored of [bands, old]) {
+            const g = sanitizeGraph(stored, getNodeType, template)!
+            expect(g.nodes.slice(0, -2)).toEqual(
+                template.nodes.map((n) => {
+                    const next = { ...n, params: { ...n.params, ...values[n.id] } }
+                    return sockets[n.id] ? { ...next, sockets: sockets[n.id] } : next
+                })
+            )
+            const wires = [...template.wires, wire('n1', 'core', 'variation'), wire('n2', 'core-drift', 'seed')]
+            expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+            expect(new Set(g.exposed)).toEqual(new Set(pins))
+            expect(g.groups).toEqual(template.groups)
+            // the range of Variation holds for the number too
+            expect(toolOf(g).resolve(valuesOf(g))).toMatchObject({ variation: 2, seed: 0.25 })
+        }
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Ribbon Bands', outputs: ['core'] }])
     })
 
     it('Review Focus 1: loads a Text graph with cross hatch, a shadow, five pens and two pins removed', () => {
@@ -703,5 +865,375 @@ describe('a graph of a built-in tool as the plan-2 build stored it', () => {
         expect(new Set(g.exposed)).toEqual(new Set(template.graph.exposed.filter((ref) => !unpinned.includes(ref))))
         expect(toolOf(g).id).toBe('city')
         expect(valuesOf(g)).toEqual({ ...valuesOf(template.graph), ...changed, penMode: 'multi' })
+    })
+})
+
+describe('a graph with the Wave Rows node of an older build', () => {
+    it('a stored wave-rows graph loads as the graph of the template', () => {
+        const template = getTemplate('waves')!.graph
+        const changed = { rows: 33, noiseAmp: 2.5, noiseScale: 7, seed: 0.77 }
+        const noise = template.nodes.find((n) => n.id === 'core-noise')!
+        const unpinned = ['core.rows', 'core-noise.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const number = { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 4 } }
+        const old = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => n !== noise)
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...noise.params, ...n.params, ...changed }
+                        return { id: 'core', type: 'wave-rows', x: 0, y: 0, params, sockets: ['noiseScale'] }
+                    }),
+                number,
+            ],
+            wires: [...template.wires.filter((w) => w.from !== 'core-noise'), wire('n1', 'core', 'noiseScale')],
+            exposed: pins.map((ref) => ref.replace('core-noise.', 'core.')),
+        }
+        const g = sanitizeGraph(old, getNodeType, template)!
+        const { rows, noiseAmp, noiseScale, seed } = changed
+        const want = template.nodes.map((n) => {
+            if (n.id === 'core') return { ...n, params: { ...n.params, rows, noiseAmp } }
+            if (n !== noise) return n
+            return { ...n, params: { ...n.params, noiseScale, seed }, sockets: ['noiseScale'] }
+        })
+        expect(g.nodes.slice(0, -1)).toEqual(want)
+        const key = (w: { to: string; input: string }) => `${w.to}.${w.input}`
+        const wires = [...template.wires, wire('n1', 'core-noise', 'noiseScale')]
+        expect(new Map(g.wires.map((w) => [key(w), w.from]))).toEqual(new Map(wires.map((w) => [key(w), w.from])))
+        expect(new Set(g.exposed)).toEqual(new Set(pins))
+        const inputs = [{ node: 'core-noise', input: 'noiseScale' }]
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Wave Rows', outputs: ['core'] }])
+        expect(g.groups).toEqual([{ ...template.groups![0], inputs }])
+        const tool = toolOf(g)
+        expect(tool.resolve(valuesOf(g)).noiseScale).toBe(4)
+    })
+})
+
+describe('a graph with the Displaced Rows node of an older build', () => {
+    it('a stored displaced-rows graph loads as the graph of the template', () => {
+        const template = getTemplate('displace')!.graph
+        const changed = { rows: 33, scale: 7.25, style: 'billow', octaves: 3, seed: 0.21, warp: 1.5, softness: 0.4 }
+        const { rows, scale, style, octaves, seed, warp, softness } = changed
+        const values: Record<string, Record<string, unknown>> = {
+            core: { rows, softness },
+            'core-hills': { style, octaves, seed },
+            'core-warp': { warp },
+            'core-freq': { frequency: scale },
+        }
+        const moved = ['core-hills', 'core-warp', 'core-freq']
+        const unpinned = ['core.rows', 'core-hills.seed']
+        const pins = template.exposed.filter((ref) => !unpinned.includes(ref))
+        const old = {
+            version: 1,
+            nodes: [
+                ...template.nodes
+                    .filter((n) => !moved.includes(n.id))
+                    .map(({ group: _, ...n }) => {
+                        if (n.id !== 'core') return n
+                        const params = { ...n.params, ...changed }
+                        return { id: 'core', type: 'displaced-rows', x: 0, y: 0, params, sockets: ['scale'] }
+                    }),
+                { id: 'n1', type: 'number', x: 0, y: 200, params: { value: 45 } },
+            ],
+            wires: [...template.wires.filter((w) => !moved.includes(w.from)), wire('n1', 'core', 'scale')],
+            exposed: pins.map((ref) =>
+                ref.replace('core-freq.frequency', 'core.scale').replace(/^core-(hills|warp)\./, 'core.')
+            ),
+        }
+        const g = sanitizeGraph(old, getNodeType, template)!
+        const want = template.nodes.map((n) => {
+            const next = { ...n, params: { ...n.params, ...values[n.id] } }
+            return n.id === 'core-freq' ? { ...next, sockets: ['frequency'] } : next
+        })
+        expect(g.nodes.slice(0, -1)).toEqual(want)
+        const key = (w: { from: string; to: string; input: string }) => `${w.from} ${w.to}.${w.input}`
+        const wires = [...template.wires, wire('n1', 'core-freq', 'frequency')]
+        expect(g.wires.map(key).sort()).toEqual(wires.map(key).sort())
+        expect(new Set(g.exposed)).toEqual(new Set(pins))
+        const inputs = [{ node: 'core-freq', input: 'frequency' }]
+        expect(template.groups).toMatchObject([{ id: 'core-group', name: 'Displaced Rows', outputs: ['core'] }])
+        expect(g.groups).toEqual([{ ...template.groups![0], inputs }])
+        // the range of Scale holds for the number too
+        expect(toolOf(g).resolve(valuesOf(g)).scale).toBe(30)
+    })
+})
+
+describe('the node order of a sub graph', () => {
+    it.each([
+        ['wave-rows', 'Rows', 'Noise'],
+        ['displaced-rows', 'Lines', 'Noise'],
+        ['fabric-sheet', 'Flow', 'Light'],
+        ['orb-slices', 'Sphere', 'Texture'],
+    ])('a new %s group shows the section %s before %s', (type, first, second) => {
+        const g = addSubGraph(getTemplate('swirly')!.graph, type, { x: 0, y: 300 })
+        const sections = Object.values(panelSchema(g, null)).map((spec) => spec.section ?? '')
+        const at = (section: string) => sections.findIndex((s) => s.startsWith(`${section} · `))
+        expect(at(first)).toBeGreaterThanOrEqual(0)
+        expect(at(second)).toBeGreaterThan(at(first))
+    })
+
+    it.each(['waves', 'displace', 'fabric'])(
+        'a stored %s graph with the pattern nodes first opens as before',
+        async (id) => {
+            const template = getTemplate(id)!.graph
+            const core = template.nodes.find((n) => n.id === 'core')!
+            const inner = template.nodes.filter((n) => n.group === 'core-group' && n !== core)
+            const rest = template.nodes.filter((n) => n !== core && !inner.includes(n))
+            const merge = { id: 'n1', type: 'merge', x: 0, y: 300, params: {} }
+            const frame = { w: 100, h: 150 }
+            const result = async (g: Graph) => {
+                const tool = toolOf(g)
+                const values = { ...valuesOf(g), rows: 20, detail: 50 }
+                const data = await tool.prepare!(values, { frame })
+                return {
+                    specs: Object.entries(tool.params as ParamSchema).map(([key, { visibleWhen: _, ...spec }]) => [
+                        key,
+                        spec,
+                    ]),
+                    art: hashOf(tool.lineArt(values, { frame }, data)),
+                    color: recordColor(tool, values, { frame }, data),
+                }
+            }
+            const old = sanitizeGraph({ ...template, nodes: [...inner, core, ...rest] }, getNodeType, template)!
+            expect(toolOf(old)).toBe(toolOf(template))
+            expect(valuesOf(old)).toEqual(valuesOf(template))
+            expect(Object.entries(panelSchema(old, null))).toEqual(Object.entries(panelSchema(template, null)))
+            // also with one more node: the graph is then no built-in tool, but has the sheet of the template
+            for (const more of [[], [merge]]) {
+                const old = sanitizeGraph(
+                    { ...template, nodes: [...inner, core, ...rest, ...more] },
+                    getNodeType,
+                    template
+                )!
+                expect(old.nodes[0]).toEqual(inner[0])
+                expect(await result(old)).toEqual(await result({ ...template, nodes: [...template.nodes, ...more] }))
+            }
+        }
+    )
+})
+
+describe('the values of a node of an old type', () => {
+    const load = (type: string, params: unknown, id: string) =>
+        sanitizeGraph({
+            nodes: [
+                { id: 'n1', type, x: 0, y: 0, params },
+                { id: 'plot', type: 'plot', x: 0, y: 0, params: {} },
+            ],
+        })!.nodes.find((n) => n.id === id)!.params.frequency
+
+    it.each([
+        ['displaced-rows', 'scale', 0.2, 30, 4],
+        ['warped-grid', 'noiseFreq', 0.1, 3, 0.78821],
+    ])('%s: %s has the range and the default of the old node', (type, key, min, max, def) => {
+        const of = (params: unknown) => load(type, params, 'n1-freq')
+        expect([of({ [key]: 0 }), of({ [key]: 45 }), of({ [key]: 1.25 })]).toEqual([min, max, 1.25])
+        for (const bad of ['7', NaN, null]) expect(of({ [key]: bad })).toBe(def)
+        for (const none of [{}, undefined, [], Object.create({ [key]: 2 })]) expect(of(none)).toBe(def)
+    })
+})
+
+describe('a graph with the Warped Grid node of an older build', () => {
+    const WARPED = Object.keys(subGraphs.get('warped-grid')!.keys)
+    const sheet = defaultParams(gridSheet)
+    type Stored = Record<string, any>
+    /** The Grid template as the builds before the atoms had it; `over`: values of Warped Grid. */
+    function warpedGraph(over: Stored = {}): Stored {
+        const ids = ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'place', 'border', 'plot']
+        const warped = { ...Object.fromEntries(WARPED.map((k) => [k, sheet[k]])), ...over }
+        const nodes: Stored[] = [...gridChain.map((s) => s.type), 'position', 'border', 'plot'].map((type, i) => ({
+            id: ids[i],
+            type,
+            x: 220 * i,
+            y: 0,
+            params: i === 0 ? warped : defaultParams(getNodeType(type)!.params),
+        }))
+        // Plot comes before Border
+        nodes.push(...nodes.splice(6, 1))
+        return {
+            version: 1,
+            nodes,
+            wires: ids.slice(1).map((to, i) => wire(ids[i], to, i < 4 ? 'shapes' : 'art')),
+            exposed: nodes.flatMap((n) => Object.keys(n.params).map((key) => `${n.id}.${key}`)),
+        }
+    }
+    const template = () => getTemplate('grid')!.graph
+    const atomIds = ['core', 'core-noise', 'core-octaves', 'core-freq', 'core-points', 'core-displace', 'core-scale']
+
+    it('a stored warped-grid graph loads as the same graph as the template', () => {
+        const g = sanitizeGraph(warpedGraph())!
+        expect({ ...g, exposed: new Set(g.exposed) }).toEqual({ ...template(), exposed: new Set(template().exposed) })
+        expect(g.groups).toEqual([{ id: 'core-group', name: 'Warped Grid', x: 0, y: 0, inputs: [], outputs: ['core'] }])
+        expect(nodesIn(g, 'core-group').sort()).toEqual([...atomIds].sort())
+        expect(toolOf(g).id).toBe('grid')
+    })
+
+    it('Review Focus 3: loads edited old graphs', async () => {
+        const old = warpedGraph({ xShapes: 20, yShapes: 30, yStrokeWidth: 0.2 })
+        const second = { ...old.nodes[0].params, seed: 0.77, scale: 0.4, fill: false }
+        const node = (id: string, type: string, params = {}) => ({ id, type, x: 0, y: 300, params })
+        // Warped Grid also goes straight into n3, and the second one into n2; both are behind the art
+        old.nodes.push(node('n1', 'warped-grid', second), node('n2', 'grid-colours'), node('n3', 'grid-colours'))
+        old.nodes.push(node('n4', 'merge'), node('n5', 'merge'))
+        old.wires = [
+            ...old.wires.filter((w: { from: string }) => w.from !== 'core-colours'),
+            wire('n1', 'n2', 'shapes'),
+            wire('core', 'n3', 'shapes'),
+            wire('n2', 'n4', 'back'),
+            wire('n3', 'n4', 'front'),
+            wire('n4', 'n5', 'back'),
+            wire('core-colours', 'n5', 'front'),
+            wire('n5', 'place', 'art'),
+        ]
+        old.exposed = [...old.exposed.filter((e: string) => e !== 'core.octaves'), 'n1.xShapes']
+        const g = sanitizeGraph(old, getNodeType, template())!
+
+        expect(g.groups!.map((x) => [x.id, x.name])).toEqual([
+            ['core-group', 'Warped Grid'],
+            ['n1-group', 'Warped Grid 2'],
+        ])
+        expect(g.exposed).not.toContain('core-octaves.octaves')
+        const sections = new Set(Object.values(panelSchema(g, null)).map((spec) => spec.section))
+        expect([...sections].filter((x) => x?.includes('Warped'))).toEqual([
+            'Noise · Warped Grid',
+            'Grid · Warped Grid',
+            'Stroke · Warped Grid',
+            'Grid · Warped Grid 2',
+        ])
+        expect(g.exposed).toContain('n1-points.columns')
+        expect(g.wires.filter((w) => w.from === 'core').map((w) => w.to)).toEqual(['core-hidden', 'n3'])
+        const tool = toolOf(g)
+        const frame = { w: 100, h: 150 }
+        const data = await tool.prepare!(valuesOf(g), { frame })
+        // Recorded on 7b7b71b from the same stored graph, with these four lines in a test in packages/tools/src:
+        // `mise exec -- pnpm --filter @xpen/tools exec vitest run src/record.test.ts --silent=false`
+        expect(hashOf(tool.lineArt(valuesOf(g), { frame }, data))).toBe('697320da2316af91')
+        expect(recordColor(tool, valuesOf(g), { frame }, data)).toBe('6dbea0ca62f20a44')
+    })
+
+    it('takes the place, the name and the group of the old node, and moves no other node', () => {
+        const old = warpedGraph()
+        old.groups = [{ id: 'g1', name: 'Mine', x: 10, y: 20, inputs: [], outputs: ['core'] }]
+        for (const n of old.nodes.slice(0, 2)) n.group = 'g1'
+        Object.assign(old.nodes[0], { x: 40, y: 50, label: 'Hills' })
+        const g = sanitizeGraph(old)!
+        expect(g.groups).toEqual([
+            { id: 'g1', name: 'Mine', x: 10, y: 20, inputs: [], outputs: ['core'] },
+            { id: 'core-group', name: 'Hills', x: 40, y: 50, parent: 'g1', inputs: [], outputs: ['core'] },
+        ])
+        expect(groupPath(g, 'core-group').map((x) => x.id)).toEqual(['g1', 'core-group'])
+        const at = (id: string) => g.nodes.find((n) => n.id === id)!
+        expect(at('core').label).toBeUndefined()
+        expect(at('core-hidden').x).toBe(220)
+        expect(at('core-hidden').group).toBe('g1')
+        expect(at('core-pens').x).toBe(440)
+    })
+
+    it('takes an empty label as no label', () => {
+        const old = warpedGraph()
+        old.nodes[0].label = ''
+        old.nodes.push({ ...old.nodes[0], id: 'n1' })
+        expect(sanitizeGraph(old)!.groups!.map((x) => x.name)).toEqual(['Warped Grid', 'Warped Grid 2'])
+    })
+
+    it('makes a graph invalid when a new id is taken or too long', () => {
+        for (const id of ['core-group', 'core-displace']) {
+            const old = warpedGraph()
+            old.nodes.push({ id, type: 'merge', x: 0, y: 0, params: {} })
+            expect(sanitizeGraph(old), id).toBeNull()
+        }
+        const grouped = warpedGraph()
+        grouped.groups = [{ id: 'core-group', name: 'Mine', x: 0, y: 0, inputs: [], outputs: [] }]
+        expect(sanitizeGraph(grouped)).toBeNull()
+        const long = warpedGraph()
+        long.nodes[0].id = 'a'.repeat(32)
+        expect(sanitizeGraph(long)).toBeNull()
+    })
+
+    it('makes a graph invalid when the atoms make it too big', () => {
+        const old = warpedGraph()
+        const fill = (count: number) => ({
+            ...old,
+            nodes: [
+                ...old.nodes,
+                ...Array.from({ length: count }, (_, i) => ({ id: `m${i}`, type: 'merge', x: 0, y: 0, params: {} })),
+            ],
+        })
+        // 8 nodes, and 6 more from the atoms
+        expect(sanitizeGraph(fill(MAX_NODES - 14))!.nodes).toHaveLength(MAX_NODES)
+        expect(sanitizeGraph(fill(MAX_NODES - 13))).toBeNull()
+    })
+
+    it('reads own properties only, and returns other input as it is', () => {
+        const old = warpedGraph()
+        old.nodes[0].params = Object.create({ noiseFreq: 2 })
+        old.exposed = ['core.constructor', 'core.__proto__', 'core.noiseFreq', 'core.', 7]
+        const g = sanitizeGraph(old)!
+        expect(g.nodes.find((n) => n.id === 'core-freq')!.params.frequency).toBe(0.78821)
+        expect(g.exposed).toEqual(['core-freq.frequency'])
+        for (const raw of [null, 5, [old], { nodes: 3 }, template()]) expect(expandSubGraphs(raw)).toBe(raw)
+        for (const type of ['__proto__', 'constructor']) {
+            const raw = { ...old, nodes: old.nodes.map((n: Stored, i: number) => (i === 0 ? { ...n, type } : n)) }
+            expect(expandSubGraphs(raw)).toBe(raw)
+        }
+    })
+
+    it('moves a number wire, its socket and its place on a border', () => {
+        const old = warpedGraph()
+        old.groups = [
+            { id: 'g1', name: 'Mine', x: 0, y: 0, inputs: [{ node: 'core', input: 'xAmp' }], outputs: ['core'] },
+        ]
+        Object.assign(old.nodes[0], { group: 'g1', sockets: ['xAmp'] })
+        old.nodes.push({ id: 'n1', type: 'number', x: 0, y: 0, params: {} })
+        old.wires.push(wire('n1', 'core', 'xAmp'))
+        const g = sanitizeGraph(old)!
+        expect(g.wires.filter((w) => w.from === 'n1')).toEqual([wire('n1', 'core-displace', 'xAmount')])
+        expect(g.nodes.filter((n) => n.sockets).map((n) => [n.id, n.sockets])).toEqual([['core-displace', ['xAmount']]])
+        const border = [{ node: 'core-displace', input: 'xAmount' }]
+        expect(g.groups!.map((x) => [x.id, x.inputs])).toEqual([
+            ['g1', border],
+            ['core-group', border],
+        ])
+        const tool = toolFor(structureOf(g))
+        expect(Object.keys(tool.wired)).toEqual([tool.flatKey('core-displace', 'xAmount')])
+    })
+
+    it('keeps a shown socket with no wire', () => {
+        const old = warpedGraph()
+        old.nodes[0].sockets = ['noiseFreq']
+        const g = sanitizeGraph(old)!
+        expect(g.nodes.filter((n) => n.sockets).map((n) => [n.id, n.sockets])).toEqual([['core-freq', ['frequency']]])
+        expect(g.groups![0].inputs).toEqual([{ node: 'core-freq', input: 'frequency' }])
+    })
+
+    it('ignores bad sockets and wires of an old node', () => {
+        const plain = sanitizeGraph(warpedGraph())!
+        const load = (core: Stored) => {
+            const old = warpedGraph()
+            old.nodes[0] = core
+            old.nodes.push({ id: 'n1', type: 'number', x: 0, y: 0, params: {} })
+            old.wires.push(wire('n1', 'core', 'constructor'), wire('n1', 'core', '__proto__'), null)
+            old.groups = [{ id: 'g1', name: 'Mine', x: 0, y: 0, inputs: [{ node: 'core', input: '__proto__' }, 5] }, 7]
+            const g = sanitizeGraph(old)!
+            expect(g.wires).toEqual(plain.wires)
+            expect(g.groups!.map((x) => x.id)).toEqual(['g1', 'core-group'])
+            expect(g.groups![0].inputs).toEqual([])
+            const sockets = g.nodes.flatMap((n) => (n.sockets ?? []).map((input) => ({ node: n.id, input })))
+            expect(g.groups![1].inputs).toEqual(sockets)
+            return sockets
+        }
+        const core = warpedGraph().nodes[0]
+        const good = [{ node: 'core-displace', input: 'xAmount' }]
+        expect(load({ ...core, sockets: ['__proto__', 5, 'constructor', 'nope', 'fill', 'xAmp', 'xAmp'] })).toEqual(
+            good
+        )
+        expect(load({ ...core, sockets: [...Array(MAX_SOCKETS).fill('nope'), 'xAmp'] })).toEqual([])
+        expect(load({ ...core, sockets: 'xAmp' })).toEqual([])
+        expect(load(Object.assign(Object.create({ sockets: ['xAmp'] }), core))).toEqual([])
+    })
+
+    it('missingNodeTypes does not list it', () => {
+        expect(missingNodeTypes(warpedGraph())).toEqual([])
     })
 })

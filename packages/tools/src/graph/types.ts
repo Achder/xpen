@@ -9,13 +9,27 @@ import type {
     Tool,
     ToolContext,
     ToolMessage,
+    Visual,
 } from '../define'
+import type { SpendHiding } from '../occlude'
+import type { Field, Points, Spend } from './field'
 
-export type SocketType = 'art' | 'shapes'
+export type { Field, FieldContext, Places, Points } from './field'
+
+/**
+ * What a wire carries. `number`: only into a `number` or `seed` param (`Wire.input` is then the param key), so no node
+ * type declares an input of this type.
+ */
+export type SocketType = 'art' | 'shapes' | 'field' | 'points' | 'number'
 export interface NodeInput<T extends SocketType = SocketType> {
     key: string
     label: string
     type: T
+    /**
+     * When the node reads this input, by its own values; absent: always. The panel hides the params of the nodes that
+     * only feed inputs that are not read.
+     */
+    usedWhen?: (values: Record<string, ParamValue>) => boolean
 }
 /** Draws the art of an input on a target. */
 export type Draw = (target: VectorTarget) => void
@@ -44,6 +58,11 @@ export interface ShapeLines {
      * false they are only the areas of the shape, which Hatch fills.
      */
     fills?: number[][][]
+    /**
+     * True when each shape hides the area below it, down past the frame: its lines (or `fills`) are open rows. Hidden
+     * Lines and Fill Below close them. Only read with `hides` true.
+     */
+    below?: boolean
     /** True after Hidden Lines removed hidden lines: the lines are pieces. */
     cut?: boolean
     /**
@@ -56,6 +75,11 @@ export interface ShapeLines {
      * that changes the lines at a cost must drop the flag.
      */
     prepared?: boolean
+    /**
+     * How many points the lines of a draft, and the outlines that its shapes hide with, have less than those of the full
+     * result. Hidden Lines counts them, so that it refuses a draft when it refuses the full result.
+     */
+    leftOut?: { lines: number; fills: number }
 }
 export interface FillStyle {
     fill: string
@@ -82,28 +106,40 @@ export interface ShapePaints {
 export interface LineValues {
     art: Geometry
     shapes: ShapeLines
+    field: Field
+    points: Points
+    number: number
 }
 export interface ColorValues {
     art: Draw
     shapes: ShapePaints
+    /** Fields, points and numbers have no colour: the same values as in line art. */
+    field: Field
+    points: Points
+    number: number
+}
+/** The inputs of a node by key, each with the value (`V`) of its socket type. */
+export type InputValues<In extends readonly NodeInput[], V extends LineValues | ColorValues> = {
+    [K in In[number] as K['key']]: V[K['type']]
 }
 
-/** `I`: the socket type of all inputs of the node; `O`: the socket type of its output. */
+/** `In`: the inputs of the node; `O`: the socket type of its output. */
 export interface NodeType<
     S extends ParamSchema = ParamSchema,
     D = unknown,
-    I extends SocketType = 'art',
+    In extends readonly NodeInput[] = readonly NodeInput<'art'>[],
     O extends SocketType = 'art',
 > {
     /** Permanent: saved graphs name it. */
     type: string
     name: string
-    category: 'source' | 'modify' | 'output'
-    /** All inputs of a node have one socket type. */
-    inputs: readonly NodeInput<I>[]
+    category: 'source' | 'pattern' | 'points' | 'number' | 'modify' | 'output'
+    inputs: In
     /** null: the output node (Plot). A graph has exactly one. */
     output: O | null
     params: S
+    /** The params whose sockets show on a new node; absent: none. */
+    sockets?: readonly (keyof S & string)[]
     worker?: boolean
     prepareDeps?: readonly (keyof S & string)[]
     prepareUsesFrame?: boolean
@@ -113,52 +149,73 @@ export interface NodeType<
     fixedInCopies?: boolean
     /**
      * The heavy step (see `Tool.prepare`). `inputs`: the line art of the inputs, for the frame of this node; the nodes
-     * upstream get the frame only (no placement) and the data prepared before. Every param of a node upstream that is
-     * not `only: 'color'` is a prepare dep; `penMode` is not, so the line art of a node upstream of a heavy node must
-     * not depend on `penMode`.
+     * upstream get the frame and the point scale only (no placement) and the data prepared before. Every param of a
+     * node upstream that is not `only: 'color'` is a prepare dep, except one that only sets an end of a slider;
+     * `penMode` is not, so the line art of a node upstream of a heavy node must not depend on `penMode`.
+     * `run.keyOf(input)`: a cache key of an input. It is equal for two calls only when the nodes upstream of that input
+     * have the same types, wiring and values; `''` with no wire. It does not name the frame.
+     * `run.spend`: counts work on the one budget of the whole prepare. Call it before a cache is asked, so that the
+     * same graph is always refused or never.
+     * `run.spendHiding`: the same for the work of removing hidden lines (`occludeWork`), on a budget of its own.
      */
-    prepare?: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, LineValues[I]>) => D | Promise<D>
-    lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, LineValues[I]>, data: D) => LineValues[O]
+    prepare?: (
+        p: ParamValues<S>,
+        ctx: ToolContext,
+        inputs: InputValues<In, LineValues>,
+        run: { keyOf(input: string): string; spend: Spend; spendHiding: SpendHiding }
+    ) => D | Promise<D>
+    /**
+     * The value of the output. A node with output `number` reads its params only: it has no inputs and no `prepare`.
+     */
+    lineArt: (p: ParamValues<S>, ctx: ToolContext, inputs: InputValues<In, LineValues>, data: D) => LineValues[O]
     /** Output `art` (and Plot). Absent: the `art` inputs are drawn unchanged, in input order. */
     color?: (
         target: VectorTarget,
         p: ParamValues<S>,
         ctx: ToolContext,
-        inputs: Record<string, ColorValues[I]>,
+        inputs: InputValues<In, ColorValues>,
         data: D
     ) => void
-    /** Output `shapes`. Absent: the paints of the first input. */
-    paints?: (p: ParamValues<S>, ctx: ToolContext, inputs: Record<string, ColorValues[I]>, data: D) => ShapePaints
+    /** Output `shapes`. Absent: the paints of the first `shapes` input. */
+    paints?: (p: ParamValues<S>, ctx: ToolContext, inputs: InputValues<In, ColorValues>, data: D) => ShapePaints
     /** The frame the inputs are asked for; absent: this node's frame. */
     inputFrame?: (p: ParamValues<S>, frame: Size) => Size
     /** The params `inputFrame` reads. */
     inputFrameDeps?: readonly (keyof S & string)[]
     /** How this node scales and turns the art of its inputs: an input that draws in sheet units compensates it. */
     inputPlacement?: (p: ParamValues<S>) => Placement
+    /** How much this node scales the points of its inputs. Unlike a placement, `prepare` gets it: a draft reads it. */
+    inputPointScale?: (p: ParamValues<S>) => number
+    /** The params `inputPointScale` reads. */
+    inputPointScaleDeps?: readonly (keyof S & string)[]
     clipRect?: (p: ParamValues<S>, frame: Size) => Rect | null
     canvas?: (p: ParamValues<S>, frame: Size, data: D | undefined) => CanvasGesture[]
-    /** Changes the gestures of the nodes upstream (their centers), in this node's frame. */
+    /** The gestures of this node come after the ones of the nodes upstream; absent: before them. */
+    canvasAfter?: true
+    /** Changes the gestures of the nodes upstream (their centers and steps), in this node's frame. */
     mapGestures?: (p: ParamValues<S>, frame: Size, gestures: CanvasGesture[]) => CanvasGesture[]
     messages?: (p: ParamValues<S>, data: D) => ToolMessage[]
     dynamicOptions?: (data: D) => NodeOptions
 }
 
 /** A node type of any params, data and sockets: what a registry or lookup holds. `defineNode` keeps the exact types. */
-export type AnyNodeType = NodeType<any, any, any, any>
+export interface AnyNodeType extends NodeType<any, any, any, any> {
+    inputs: readonly NodeInput[]
+}
 
 /** The output type of a node from its `output` field: an output node (`null`) counts as `art`. */
 type OutputOf<O extends SocketType | null> = O extends SocketType ? O : 'art'
 
 /**
- * A node type with `I` and `O` taken from `inputs` and `output`; no inputs: `art`. `O` is inferred from `output` with
- * `null` allowed, as a `null` output against `O | null` would make `O` every socket type.
+ * A node type with `In` and `O` taken from `inputs` and `output`. `O` is inferred from `output` with `null` allowed, as
+ * a `null` output against `O | null` would make `O` every socket type.
  */
 export function defineNode<
     const S extends ParamSchema,
     D = unknown,
-    I extends SocketType = 'art',
+    const In extends readonly NodeInput[] = readonly NodeInput<'art'>[],
     O extends SocketType | null = 'art',
->(node: NodeType<S, D, I, OutputOf<O>> & { output: O }): NodeType<S, D, I, OutputOf<O>> {
+>(node: NodeType<S, D, In, OutputOf<O>> & { output: O }): NodeType<S, D, In, OutputOf<O>> {
     return node
 }
 
@@ -168,13 +225,30 @@ export interface GraphNode {
     x: number
     y: number
     label?: string
+    /** The group that the node is in; absent: the top level. */
+    group?: string
+    /** The `number` and `seed` params whose sockets show without a wire too; absent: none. */
+    sockets?: string[]
     params: Record<string, ParamValue>
 }
-/** The output of `from` goes to the input socket `input` of `to`. */
+/** The output of `from` goes to the socket `input` of `to`: an input key, or a param key for a number. */
 export interface Wire {
     from: string
     to: string
     input: string
+}
+/** Nodes and groups that the editor shows as one node. Ids share the name space of the nodes. */
+export interface GraphGroup {
+    id: string
+    name: string
+    x: number
+    y: number
+    /** The group that this one is in; absent: the top level. */
+    parent?: string
+    /** The sockets on the border, of nodes in the group; a wire that crosses the border shows its socket anyway. */
+    inputs: { node: string; input: string }[]
+    /** Node ids. */
+    outputs: string[]
 }
 export interface Graph {
     version: 1
@@ -182,6 +256,8 @@ export interface Graph {
     wires: Wire[]
     /** `<nodeId>.<paramKey>` */
     exposed: string[]
+    /** Absent when there is none. */
+    groups?: GraphGroup[]
 }
 /** What decides the compiled tool: no values, no positions. */
 export interface GraphStructure {
@@ -190,9 +266,18 @@ export interface GraphStructure {
 }
 /** What a built-in template changes in the spec of a param of its tool. */
 export interface SpecOverride {
+    /** The flat key of the param in the tool; absent: by the rule of `compileGraph`. */
+    key?: string
+    label?: string
+    section?: string
     default?: ParamValue
     reset?: number
     hint?: string
+    /** Of a number; loading a graph still uses the range of the node type. */
+    min?: number
+    max?: number
+    step?: number
+    visual?: Visual
     /** Reads the flat values of the tool (not the values of the node). */
     visibleWhen?: (values: Record<string, ParamValue>) => boolean
 }
@@ -208,8 +293,22 @@ export interface Template {
 export type NodeLookup = (type: string) => AnyNodeType | undefined
 export interface CompiledTool extends Tool<any, any> {
     structure: GraphStructure
+    /** `params` without the rule of `NodeInput.usedWhen`: what a node that is shown alone has. */
+    nodeParams: ParamSchema
     /** Flat param key -> the node and its param key. */
     owners: Record<string, { node: string; key: string }>
     flatKey(node: string, key: string): string
+    /**
+     * The params of a node that stays in place and of each number node that drives one of them or a seed; also each
+     * wired param (it has no value of its own) and each slider end (it changes no art).
+     */
     fixedInCopies: ReadonlySet<string>
+    /** Flat key of each param with a number wire → the node that the wire comes from. */
+    wired: Readonly<Record<string, string>>
+    /**
+     * The values with each wired param replaced; the same object when nothing is wired. Kept per values object. The
+     * functions of the tool take the values as they are stored and call this themselves. Because the result is kept,
+     * a caller must change neither `P` after its first use nor the result.
+     */
+    resolve(P: Record<string, ParamValue>): Record<string, ParamValue>
 }

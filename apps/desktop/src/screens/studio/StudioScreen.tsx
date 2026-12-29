@@ -1,10 +1,12 @@
 import { Button, ErrorNote } from '@xpen/ui'
 import {
     exposedKey,
+    groupPath,
     nodeName,
     panelSchema,
-    structureKey,
+    pinLimit,
     structureOf,
+    unorderedStructureKey,
     visibleParams,
     type CanvasGesture,
     type Handle,
@@ -17,7 +19,7 @@ import { reachablePolygon, type Matrix } from '@xpen/plot'
 import { EMPTY_GEOMETRY } from '@xpen/vector/packed'
 import type { PackedGeometry } from '@xpen/vector/packed'
 import type { Rect } from '@xpen/vector/geometry'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { calibrationFor, selectedPlotter, useServer } from '../../state/server'
 import { usePens } from '../../state/pens'
 import { designCalibration, useSettings } from '../../state/settings'
@@ -36,8 +38,10 @@ import { findTemplate, useTemplates } from '../../state/templates'
 import { artworkFrame } from './frame'
 import { ExportPanel } from './ExportPanel'
 import { canOffset, copyPenMap, joinGeometry, offsetParams, remapPens } from './offset-copy'
-import { layerPensForFile } from './match-pens'
+import { layerPensForFile, samePenMap } from './match-pens'
 import { OffsetCopyPanel } from './OffsetCopyPanel'
+import { GroupName, ShowOnGroup } from './nodes/GroupPanel'
+import { limitText } from './nodes/limit-text'
 import { SplitHandle } from './nodes/SplitHandle'
 import { ParamPanel } from './ParamPanel'
 import { PlotPanel } from './PlotPanel'
@@ -90,6 +94,8 @@ function useOffsetCopy(
         finished: seed === undefined ? null : output.geometry,
         computing: output.computing,
         error: output.error,
+        messages: output.messages,
+        retry: output.retry,
     }
 }
 
@@ -149,32 +155,66 @@ export function StudioScreen({
     useTemplates((s) => s.templates)
     const template = findTemplate(templateId)
     const toolName = template?.name ?? 'Template'
-    // The panel shows the pinned params, or all params of the selected node (while the graph has that node). A template
-    // change or closing the editor gives back the pinned params.
+    // The panel shows the pinned params (in an open group: the ones of its nodes), all params of the selected node or
+    // the pinned ones of the selected group. An item counts as selected only on the open level. A template change or
+    // closing the editor gives back the top level with nothing selected.
     const [selected, setSelected] = useState<string | null>(initialSelectedNode ?? null)
+    /** The ids of the open group and the groups around it, from the outermost; empty at the top level. */
+    const [openPath, setOpenPath] = useState<string[]>([])
     const [seen, setSeen] = useState({ templateId, editorOpen })
+    // An open group that the graph has no more (undo, a preset) gives its place to the nearest group around it.
+    const open = openPath.filter((id) => graph.groups?.some((g) => g.id === id)).at(-1) ?? null
+    const pathNow = groupPath(graph, open).map((g) => g.id)
     if (seen.templateId !== templateId || seen.editorOpen !== editorOpen) {
         setSeen({ templateId, editorOpen })
-        if (seen.templateId !== templateId || !editorOpen) setSelected(null)
+        if (seen.templateId !== templateId || !editorOpen) {
+            setSelected(null)
+            setOpenPath([])
+        }
+    } else if (pathNow.join() !== openPath.join()) {
+        setOpenPath(pathNow)
+        if (open !== openPath.at(-1)) setSelected(null)
     }
-    const selectedNode = selected !== null && graph.nodes.some((n) => n.id === selected) ? selected : null
-    const schema = useMemo(() => panelSchema(graph, selectedNode), [graph, selectedNode])
+    // It reads the graph when it is called: a new function for each graph would render every node of the editor again.
+    const openGroup = useCallback((id: string | null) => {
+        setOpenPath(groupPath(currentGraph(useStudio.getState()), id).map((g) => g.id))
+        setSelected(null)
+    }, [])
+    const level = open ?? undefined
+    const selectedNode = graph.nodes.some((n) => n.id === selected && n.group === level) ? selected : null
+    const selectedItem = graph.groups?.some((g) => g.id === selected && g.parent === level) ? selected : selectedNode
+    /** What the panel is about; null: the whole graph. */
+    const shownItem = selectedItem ?? open
+    const shownGroup = graph.groups?.find((g) => g.id === shownItem)
+    const schema = useMemo(() => panelSchema(graph, shownItem), [graph, shownItem])
+    const noParams = selectedNode === null ? 'This group has no pinned parameters' : 'This node has no parameters'
     const pins = useMemo(() => {
         const exposed = new Set(graph.exposed)
         const keyOf = (key: string) => exposedKey(graph, key)
+        const keysOf = (keys: string[]) => keys.flatMap((k) => keyOf(k) ?? [])
         return {
             pinned: (key: string) => exposed.has(keyOf(key) ?? ''),
-            toggle: (keys: string[], on: boolean) =>
-                useStudio.getState().setExposed(
-                    templateId,
-                    keys.flatMap((k) => keyOf(k) ?? []),
-                    on
-                ),
+            toggle: (keys: string[], on: boolean) => useStudio.getState().setExposed(templateId, keysOf(keys), on),
+            refusal: (keys: string[]) => {
+                const limit = pinLimit(graph, keysOf(keys))
+                return limit ? limitText[limit] : undefined
+            },
         }
     }, [graph, templateId])
+    const sockets = useMemo(() => {
+        const socketsOf = (id: string) => graph.nodes.find((n) => n.id === id)?.sockets
+        return {
+            source: (key: string) => (tool.wired[key] === undefined ? undefined : nodeName(graph, tool.wired[key])),
+            shown: (key: string) => socketsOf(tool.owners[key].node)?.includes(tool.owners[key].key) ?? false,
+            toggle: (key: string, on: boolean) => {
+                const owner = tool.owners[key]
+                useStudio.getState().showSocket(templateId, owner.node, owner.key, on)
+            },
+        }
+    }, [graph, tool, templateId])
     const resetLabel = useMemo(
         () =>
-            template && structureKey(tool.structure) !== structureKey(structureOf(template.graph))
+            template && unorderedStructureKey(tool.structure) !== unorderedStructureKey(structureOf(template.graph))
                 ? 'Reset to template'
                 : undefined,
         [tool, template]
@@ -218,11 +258,13 @@ export function StudioScreen({
 
     const output = useToolOutput(tool, params, frame.rect, runner)
 
-    // A newly chosen import file starts with each layer on the pen nearest its color (once, when its data arrives).
+    // A newly chosen import file starts with all layers shown, each on the pen nearest its color (once, when its data
+    // arrives).
     const pens = usePens()
     const importNode = tool.structure.nodes.find((n) => n.type === 'import')
     const fileKey = importNode && tool.flatKey(importNode.id, 'file')
     const layerPensKey = importNode && tool.flatKey(importNode.id, 'layerPens')
+    const hiddenLayersKey = importNode && tool.flatKey(importNode.id, 'hiddenLayers')
     const handledFile = useRef<unknown>(fileKey ? params[fileKey] : null)
     const lastTool = useRef(templateId)
     const importFile = fileKey ? params[fileKey] : undefined
@@ -238,12 +280,17 @@ export function StudioScreen({
             handledFile.current = importFile ?? null
             return
         }
-        if (importFile === undefined || !layerPensKey) return
+        if (importFile === undefined || !layerPensKey || !hiddenLayersKey) return
         const next = layerPensForFile(handledFile.current, importFile, importDataFile, importLayers, pens)
         if (!next) return
         handledFile.current = next.handled
-        useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
-    }, [templateId, layerPensKey, importFile, importDataFile, importLayers, pens])
+        // A value that stays the same is not set again: a new object or array would make line art run a second time.
+        const now = currentParams(useStudio.getState())
+        if (!samePenMap(now[layerPensKey], next.layerPens))
+            useStudio.getState().setParam(templateId, layerPensKey, next.layerPens)
+        const hidden = now[hiddenLayersKey]
+        if (!Array.isArray(hidden) || hidden.length > 0) useStudio.getState().setParam(templateId, hiddenLayersKey, [])
+    }, [templateId, layerPensKey, hiddenLayersKey, importFile, importDataFile, importLayers, pens])
 
     // The offset copies follow the params: the same nudges (seed) applied to the current values.
     const offsetCopies = useStudio((s) => s.offsetCopies[s.templateId]) ?? NO_COPIES
@@ -285,10 +332,30 @@ export function StudioScreen({
             ),
         [copy1.finished, copy2.finished, copy3.finished, copyMaps]
     )
-    const copyErrors = copies.flatMap(({ error: e }, i) =>
-        e ? [offsetCopies.length > 1 ? `Offset copy ${i + 1}: ${e}` : `Offset copy: ${e}`] : []
-    )
+    // A copy's thrown error and its error messages; its hints (plain strings) repeat the original's. A copy that
+    // computes has none: what it still holds is from its last run.
+    const copyProblems = copies.flatMap(({ computing, error, messages }, i): { text: string; retry?: true }[] => {
+        if (computing) return []
+        const label = offsetCopies.length > 1 ? `Offset copy ${i + 1}` : 'Offset copy'
+        return [...(error ? [{ text: error }] : []), ...messages.filter((m) => typeof m !== 'string')].map((m) => ({
+            ...m,
+            text: `${label}: ${m.text}`,
+        }))
+    })
     const copyComputing = copies.some((c) => c.computing)
+    // One "Try again" (it retries the original and the copies), in the first note that asks for it.
+    const retryNote = [...output.messages, ...copyProblems].find((m) => typeof m !== 'string' && m.retry)
+    const retryButton = (
+        <div className="mt-1.5">
+            <Button
+                size="sm"
+                disabled={output.computing || copyComputing}
+                onClick={() => [output, ...copies].forEach((o) => o.retry())}
+            >
+                Try again
+            </Button>
+        </div>
+    )
     const { w: frameW, h: frameH } = frame.rect
     const gestures = useMemo(
         () => canvasGestures(tool, params, mode, { w: frameW, h: frameH }, output.data),
@@ -368,8 +435,10 @@ export function StudioScreen({
                                     key={templateId}
                                     templateId={templateId}
                                     graph={graph}
-                                    selected={selectedNode}
+                                    selected={selectedItem}
                                     onSelect={setSelected}
+                                    open={open}
+                                    onOpen={openGroup}
                                 />
                             </Suspense>
                         </section>
@@ -380,39 +449,51 @@ export function StudioScreen({
                 aria-label="Controls"
                 className="flex min-h-0 flex-col gap-3 overflow-y-auto border-l border-line p-3"
             >
-                {(output.error || copyErrors.length > 0 || output.messages.length > 0) && (
+                {(output.error || copyProblems.length > 0 || output.messages.length > 0) && (
                     <div className="flex flex-col gap-1.5">
                         {output.error && <ErrorNote>{output.error}</ErrorNote>}
-                        {copyErrors.map((e) => (
-                            <ErrorNote key={e}>{e}</ErrorNote>
-                        ))}
                         {output.messages.map((m, i) =>
                             typeof m === 'string' ? (
                                 <p key={i} className="text-sm text-muted">
                                     {m}
                                 </p>
                             ) : (
-                                <ErrorNote key={i}>{m.text}</ErrorNote>
+                                <ErrorNote key={i}>
+                                    {m.text}
+                                    {m === retryNote && retryButton}
+                                </ErrorNote>
                             )
                         )}
+                        {copyProblems.map((p, i) => (
+                            <ErrorNote key={i}>
+                                {p.text}
+                                {p === retryNote && retryButton}
+                            </ErrorNote>
+                        ))}
                     </div>
                 )}
                 <PresetMenu key={templateId} templateId={templateId} graph={graph} />
-                {selectedNode !== null && (
+                {shownItem !== null && (
                     <div className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
                             <span className="min-w-0 truncate text-sm font-semibold text-text">
-                                {nodeName(graph, selectedNode)}
+                                {nodeName(graph, shownItem)}
                             </span>
-                            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
-                                Show pinned
-                            </Button>
+                            {selectedItem !== null && (
+                                <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                                    Show pinned
+                                </Button>
+                            )}
                         </div>
+                        {shownGroup && <GroupName templateId={templateId} group={shownGroup} />}
+                        {open !== null && selectedItem !== null && (
+                            <ShowOnGroup templateId={templateId} graph={graph} open={open} item={selectedItem} />
+                        )}
                         {Object.keys(schema).length === 0 ? (
-                            <p className="text-sm text-muted">This node has no parameters.</p>
+                            <p className="text-sm text-muted">{noParams}.</p>
                         ) : (
                             visibleParams(schema, params, mode).length === 0 && (
-                                <p className="text-sm text-muted">This node has no parameters in this mode.</p>
+                                <p className="text-sm text-muted">{noParams} in this mode.</p>
                             )
                         )}
                     </div>
@@ -421,6 +502,7 @@ export function StudioScreen({
                     tool={tool}
                     schema={schema}
                     pins={selectedNode === null ? undefined : pins}
+                    sockets={sockets}
                     resetLabel={resetLabel}
                     values={params}
                     mode={mode}
@@ -455,7 +537,7 @@ export function StudioScreen({
                     frame={frame.rect}
                     copies={plotCopies}
                     computing={output.computing || copyComputing}
-                    error={output.error ?? copyErrors[0] ?? null}
+                    error={output.error ?? copyProblems[0]?.text ?? null}
                 />
                 <ExportPanel
                     toolName={toolName}

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { fraction, snap, trackPointer } from './controls/math'
+import { format, fraction, snap, trackPointer } from './controls/math'
 import { ValueField } from './controls/value-field'
 
 export interface SliderProps {
@@ -8,6 +8,11 @@ export interface SliderProps {
     min: number
     max: number
     step: number
+    /**
+     * The ends of the track; default `min` and `max`, which stay the limits of the value field. A value outside them
+     * puts the thumb at the end.
+     */
+    range?: { min: number; max: number }
     /** Value restored on double-click; defaults to the value at mount. */
     reset?: number
     onChange(v: number): void
@@ -33,6 +38,7 @@ export function Slider({
     min,
     max,
     step,
+    range = { min, max },
     reset,
     onChange,
     onCommit,
@@ -50,8 +56,14 @@ export function Slider({
     const startRef = useRef(onEditStart)
     const endRef = useRef(onEditEnd)
     const endActive = useRef<(() => void) | null>(null)
+    /** Whether the value is outside the ends of the track, and whether the press now down moved the thumb. */
+    const outside = useRef(false)
+    const moved = useRef(false)
+    const changeRef = useRef(onChange)
 
     useEffect(() => {
+        changeRef.current = onChange
+        outside.current = value < range.min || value > range.max
         commitRef.current = onCommit
         startRef.current = onEditStart
         endRef.current = onEditEnd
@@ -62,10 +74,17 @@ export function Slider({
 
     function beginDrag(e: PointerEvent<HTMLInputElement>) {
         if (e.button !== 0 || endActive.current) return
-        const end = () => {
+        moved.current = false
+        const end = (ev?: Event) => {
             window.removeEventListener('pointerup', end)
             window.removeEventListener('pointercancel', end)
             endActive.current = null
+            // The thumb is at the end already, so the input reports no change for a press there.
+            if (ev?.type === 'pointerup' && outside.current && !moved.current && inputRef.current) {
+                const at = Number(inputRef.current.value)
+                changeRef.current(at)
+                commitRef.current?.(at)
+            }
             endRef.current?.()
         }
         endActive.current = end
@@ -84,8 +103,9 @@ export function Slider({
     }, [])
 
     // A range that spans zero fills from zero, so the sign of the value is visible.
-    const at = fraction({ min, max }, value) * 100
-    const zero = min < 0 && max > 0 ? fraction({ min, max }, 0) * 100 : 0
+    const at = fraction(range, value) * 100
+    const zero = range.min < 0 && range.max > 0 ? fraction(range, 0) * 100 : 0
+    const thumb = Math.min(range.max, Math.max(range.min, value))
     const track = tint
         ? `linear-gradient(to right, transparent, ${tint}), ${CHECKER}`
         : `linear-gradient(to right, var(--color-line) 0 ${Math.min(zero, at)}%, var(--color-accent) ${Math.min(zero, at)}% ${Math.max(zero, at)}%, var(--color-line) ${Math.max(zero, at)}% 100%)`
@@ -118,7 +138,10 @@ export function Slider({
                         const box = e.currentTarget.getBoundingClientRect()
                         const place = (ev: { clientX: number }) =>
                             onChange(
-                                snap({ min, max, step }, min + ((ev.clientX - box.left) / box.width) * (max - min))
+                                snap(
+                                    { ...range, step },
+                                    range.min + ((ev.clientX - box.left) / box.width) * (range.max - range.min)
+                                )
                             )
                         startRef.current?.()
                         place(e)
@@ -134,12 +157,17 @@ export function Slider({
                 ref={inputRef}
                 id={id}
                 type="range"
-                min={min}
-                max={max}
+                min={range.min}
+                max={range.max}
                 step={step}
-                value={value}
+                value={thumb}
+                // a screen reader would read the place of the thumb
+                aria-valuetext={thumb === value ? undefined : format(value, step)}
                 onPointerDown={beginDrag}
-                onChange={(e) => onChange(Number(e.target.value))}
+                onChange={(e) => {
+                    moved.current = true
+                    onChange(Number(e.target.value))
+                }}
                 onDoubleClick={() => {
                     const next = reset ?? mountValue.current
                     onChange(next)

@@ -3,9 +3,18 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { NumberSpec, ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
+import {
+    FULL_TOLERANCE,
+    sheetSize,
+    toleranceFor,
+    ZERO_FIELD,
+    type Field,
+    type Places,
+    type Spend,
+} from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
-import { packLines, unpackLines, type PackedLines } from '../occlude'
+import { packLines, pointsOf, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { areaBelow } from '../rows'
 
@@ -140,7 +149,7 @@ export const displaceSheet = {
     pens: penListParam('The pens, spread evenly from the first row to the last.'),
 } as const
 
-/** The params of the rows: the line, noise and area keys of the sheet, with the same specs. */
+/** The params of the rows: the line and area keys of the sheet, with the same specs. */
 const rowParams = {
     rows: displaceSheet.rows,
     detail: displaceSheet.detail,
@@ -149,11 +158,6 @@ const rowParams = {
     amplitude: displaceSheet.amplitude,
     fill: displaceSheet.fill,
     flat: displaceSheet.flat,
-    style: displaceSheet.style,
-    scale: displaceSheet.scale,
-    octaves: displaceSheet.octaves,
-    warp: displaceSheet.warp,
-    seed: displaceSheet.seed,
     coverage: displaceSheet.coverage,
     areaScale: displaceSheet.areaScale,
     softness: displaceSheet.softness,
@@ -177,11 +181,6 @@ const GEOMETRY = [
     'marginY',
     'amplitude',
     'flat',
-    'style',
-    'scale',
-    'octaves',
-    'warp',
-    'seed',
     'coverage',
     'areaScale',
     'softness',
@@ -192,57 +191,29 @@ const DRAFT_SAMPLE_MM = 0.5
 /** With Flat Lines off, a point counts as flat when it moved less than this (mm), and a piece is left out when no point moved more than `MIN_LIFT`. */
 const FLAT = 0.05
 const MIN_LIFT = 0.5
+/** The farthest that a pattern moves a point (mm): a very large value stays finite. */
+const MAX_LIFT = 1e6
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 const smooth = (x: number) => x * x * (3 - 2 * x)
 
-/** The displacement field 0..1 and the area weight 0..1 at (u, v), in units of the frame's short side. */
-export function field(p: P): (u: number, v: number) => [number, number] {
-    const octaves = Math.max(1, Math.round(p.octaves))
-    const s = (Math.abs(p.seed) % 1000) * 1.731
-    const octave = (x: number, y: number, i: number) => simplex3(x, y, s + i * 17.1)
-    const shape = (x: number, y: number): number => {
-        let sum = 0
-        let norm = 0
-        let amp = 1
-        let f = 1
-        for (let i = 0; i < octaves; i++) {
-            const n = octave(x * f, y * f, i)
-            if (p.style === 'ridged') sum += amp * (1 - Math.abs(n)) ** 2
-            else if (p.style === 'billow') sum += amp * Math.abs(n)
-            else sum += amp * (0.5 + 0.5 * n)
-            norm += amp
-            amp *= 0.5
-            f *= 2.03
-        }
-        const v = sum / norm
-        if (p.style === 'ridged') return clamp01((v - 0.25) / 0.6) ** 1.5
-        if (p.style === 'billow') return clamp01(v * 1.8)
-        const h = clamp01((v - 0.5) * 1.6 + 0.5)
-        if (p.style !== 'stepped') return h
-        // soft steps: flat shelves joined by short slopes
-        const k = h * 6
-        const step = Math.floor(k)
-        return (step + smooth(clamp01((k - step - 0.5) * 3 + 0.5))) / 6
-    }
-    const area = (u: number, v: number): number => {
+/** The noise of Displace: layer `i` is a pattern of its own; variant 1 reads far away from all layers of variant 0. */
+export function layerNoise(seed: number, variant: 0 | 1 = 0): (x: number, y: number, i: number) => number {
+    const z = (Math.abs(seed) % 1000) * 1.731
+    const far = variant * 1000
+    // the order of the operations decides the last bits
+    return (x, y, i) => simplex3(x, y, z + i * 17.1 + far)
+}
+
+/** How much of the lift is left at (u, v), 0 to 1, in short sides of the sheet: 0 in the flat areas. */
+function areaOf(p: P, seed: number): (u: number, v: number) => number {
+    const layer = layerNoise(seed)
+    return (u, v) => {
         if (p.coverage >= 1) return 1
         if (p.coverage <= 0) return 0
         const a = p.areaScale
-        const m = 0.5 + 0.7 * (0.7 * octave(u * a + 31, v * a, 50) + 0.3 * octave(u * a * 2.1, v * a * 2.1 + 7, 51))
+        const m = 0.5 + 0.7 * (0.7 * layer(u * a + 31, v * a, 50) + 0.3 * layer(u * a * 2.1, v * a * 2.1 + 7, 51))
         return smooth(clamp01((m - (1 - p.coverage)) / p.softness + 0.5))
-    }
-    return (u, v) => {
-        let x = u * p.scale
-        let y = v * p.scale
-        if (p.warp > 0) {
-            // domain warp: the noise is read at a place pushed by two slower noises, so the forms swirl
-            const wx = octave(x * 0.5 + 5.2, y * 0.5 + 1.3, 60)
-            const wy = octave(x * 0.5 + 9.7, y * 0.5 + 2.8, 61)
-            x += p.warp * wx
-            y += p.warp * wy
-        }
-        return [shape(x, y), area(u, v)]
     }
 }
 
@@ -252,8 +223,8 @@ export interface Row {
     base: number
 }
 
-/** The rows, top to bottom; y grows down the page, a positive Amplitude lifts the lines. */
-export function displaceRows(p: P, frame: Size): Row[] {
+/** The rows, top to bottom; y grows down the page. With a positive Amplitude, `pattern` lifts the lines where it is over 0. */
+export function displaceRows(p: P, frame: Size, pattern: Field, spend: Spend): Row[] {
     const left = p.marginX * frame.w
     const top = p.marginY * frame.h
     const width = frame.w - 2 * left
@@ -263,16 +234,46 @@ export function displaceRows(p: P, frame: Size): Row[] {
     const spacing = (frame.h - 2 * top) / (n - 1)
     const samples = coarser(detail, 0.25, Math.min(detail, Math.ceil(width / DRAFT_SAMPLE_MM)))
     const unit = Math.min(frame.w, frame.h)
-    const at = field(p)
+    const area = areaOf(p, pattern.seed ?? 0)
+
+    // one unit of the pattern moves a point by `reach` mm; at 0 neither the pattern nor the area noise is read
+    const reach = pattern === ZERO_FIELD ? 0 : Math.abs(p.amplitude) * spacing
+    const values = new Float64Array(samples + 1)
+    const xs = Float64Array.from(values, (_, k) => left + (k / samples) * width)
+    const shortX = xs.map((x) => x / unit)
+    const shortY = new Float64Array(samples + 1)
+    const at: Places = {
+        x: xs.map((x) => x / frame.w),
+        y: new Float64Array(samples + 1),
+        z: new Float64Array(samples + 1),
+        rows: n,
+        ...sheetSize(frame),
+        frame,
+        shortX,
+        shortY,
+    }
+    const tolerance = reach > 0 ? toleranceFor(reach) : 0
+    // the work of the full result, in a draft too: the same graph is always refused or never
+    if (reach > 0) spend(pattern.cost(FULL_TOLERANCE), n * (detail + 1))
+
     const out: Row[] = []
     for (let i = 0; i < n; i++) {
         const base = top + i * spacing
+        const v = base / unit
+        if (reach > 0) {
+            at.y.fill(base / frame.h)
+            shortY.fill(v)
+            pattern.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance }, values)
+        }
         const points = new Array<number>((samples + 1) * 2)
         for (let k = 0; k <= samples; k++) {
-            const x = left + (k / samples) * width
-            const [h, w] = at(x / unit, base / unit)
-            points[2 * k] = x
-            points[2 * k + 1] = base - p.amplitude * spacing * h * w
+            points[2 * k] = xs[k]
+            let lift = 0
+            if (reach > 0 && Number.isFinite(values[k])) {
+                // the order of the operations decides the last bits
+                lift = Math.max(-MAX_LIFT, Math.min(MAX_LIFT, p.amplitude * spacing * values[k])) * area(shortX[k], v)
+            }
+            points[2 * k + 1] = base - lift
         }
         out.push({ points, base })
     }
@@ -298,21 +299,21 @@ function displacedPieces({ points, base }: Row): number[][] {
     return out
 }
 
-/** The displaced rows as shapes, top (back) to bottom (front); with Fill on, each full row hides the area below it. */
-export const displacedRowsNode = defineNode({
-    type: 'displaced-rows',
-    name: 'Displaced Rows',
+/** Rows that a pattern lifts, as shapes, top (back) to bottom (front); with Fill on, each full row hides the area below it. */
+export const liftedRowsNode = defineNode({
+    type: 'lifted-rows',
+    name: 'Lifted Rows',
     category: 'source',
-    inputs: [],
+    inputs: [{ key: 'pattern', label: 'Pattern', type: 'field' }],
     output: 'shapes',
     params: rowParams,
-    // The noise of many rows takes a moment, so it runs off the main thread.
+    // The pattern of many rows takes a moment, so it runs off the main thread.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare(p, { frame }): Data {
-        const rows = displaceRows(p, frame)
+    prepare(p, { frame }, { pattern }, { spend }): Data {
+        const rows = displaceRows(p, frame, pattern, spend)
         const drawn = rows.map((r) => (p.flat ? [r.points] : displacedPieces(r)))
         return {
             rows: packLines(rows.map((r) => r.points)),
@@ -327,6 +328,8 @@ export const displacedRowsNode = defineNode({
     lineArt(p, _ctx, _inputs, data) {
         let lines: ShapeLines['lines'] | undefined
         const fills = p.fill ? unpackLines(data.rows).map((r) => [r.points]) : undefined
+        const points = pointsOf(data.rows)
+        const leftOut = data.rows.ends.length * (Math.max(2, Math.round(p.detail)) + 1) - points
         return {
             count: data.rows.ends.length,
             get lines() {
@@ -336,8 +339,11 @@ export const displacedRowsNode = defineNode({
                 })))
             },
             hides: p.fill,
+            below: p.fill,
             fills,
             prepared: true,
+            // the pieces are about the same part of the rows in a draft
+            leftOut: { lines: (leftOut * pointsOf(data.pieces)) / points, fills: leftOut },
         }
     },
 

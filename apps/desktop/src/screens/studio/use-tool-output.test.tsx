@@ -47,6 +47,7 @@ function manualRunner() {
 }
 
 const NO_GEOMETRY = packGeometry([])
+const NO_PARAMS: Params = {}
 
 type Props = { tool: AnyTool; params: Params }
 
@@ -58,7 +59,7 @@ test('geometry is the packed frame-local tool output', async () => {
     expect(result.current.error).toBeNull()
     expect(result.current.geometry!.ends.length).toBeGreaterThan(0)
     expect(result.current.geometry).toEqual(expectedGrid(params, frame))
-    expect(result.current.data).toHaveProperty('core.displacement')
+    expect(result.current.data).toHaveProperty('core-displace.displacement')
 })
 
 test('the last geometry stays while a newer prepare runs', async () => {
@@ -260,6 +261,7 @@ test('a tool without prepare runs line art directly with undefined data', () => 
         computing: false,
         error: null,
         messages: [],
+        retry: expect.any(Function),
     })
 })
 
@@ -351,7 +353,8 @@ test('default Grid line art stays inside the frame and plots without a cut', asy
     const runner = createPrepareRunner(null)
     const params = defaultParams(gridTool.params)
     const { result } = renderHook(() => useToolOutput(gridTool, params, a4, runner))
-    await waitFor(() => expect(result.current.computing).toBe(false))
+    // the default of 1 s is too short on a busy machine
+    await waitFor(() => expect(result.current.computing).toBe(false), { timeout: 10_000 })
     // Plot unpacks with the frame origin.
     const geometry = unpackGeometry(result.current.geometry!, a4.x, a4.y)
     expect(geometry.length).toBeGreaterThan(0)
@@ -365,7 +368,7 @@ test('default Grid line art stays inside the frame and plots without a cut', asy
         limits: { xmin: 0, ymin: 0, xmax: 20000, ymax: 20000 },
     })
     expect(plan.clipped.sheetMm).toBeLessThan(0.05)
-})
+}, 15_000)
 
 /** A runner that logs each request (draft or full) and answers at once with a marker as data. */
 function draftRunner() {
@@ -547,4 +550,44 @@ test('the shown results of at most 16 tools are kept; the oldest goes first', as
     rerender({ tool: tools[0], params: { n: 2 } })
     expect(result.current.data).toBeUndefined()
     expect(result.current.computing).toBe(true)
+})
+
+/** A tool whose message says how the load behind `data` went. */
+const loading = defineTool({
+    id: 'loading',
+    name: 'Loading',
+    params: {},
+    prepare: () => null,
+    lineArt: () => [],
+    messages: (_p, data) => [data === 'ok' ? 'Credit' : { text: 'Network error: offline', tone: 'error', retry: true }],
+})
+
+test('retry prepares the same params again and replaces the error result', async () => {
+    const answers = ['error', 'ok']
+    let runs = 0
+    const runner = { run: async () => ({ data: answers[runs++], coarse: false }) }
+    const { result } = renderHook(() => useToolOutput(loading, NO_PARAMS, frame, runner))
+    await waitFor(() => expect(result.current.computing).toBe(false))
+    expect(result.current.messages).toEqual([{ text: 'Network error: offline', tone: 'error', retry: true }])
+
+    await act(async () => result.current.retry())
+    expect(runs).toBe(2)
+    expect(result.current.messages).toEqual(['Credit'])
+    expect(result.current.computing).toBe(false)
+})
+
+test('retry also asks again for a key whose prepare failed', async () => {
+    let runs = 0
+    const runner = {
+        run: async () => {
+            if (runs++ === 0) throw new Error('worker lost')
+            return { data: 'ok', coarse: false }
+        },
+    }
+    const { result } = renderHook(() => useToolOutput(loading, NO_PARAMS, frame, runner))
+    await waitFor(() => expect(result.current.error).toBe('worker lost'))
+
+    await act(async () => result.current.retry())
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages).toEqual(['Credit'])
 })

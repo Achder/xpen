@@ -5,9 +5,12 @@ import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
 import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
 import { seesaw } from '../form'
-import type { ParamValue } from '../define'
+import type { ParamSpec, ParamValue } from '../define'
+import { draftPrepare } from '../draft'
+import { noRun } from '../graph/test-nodes'
 import { defaultParams } from '../params'
 import { occludeGeometry, packParts, unpackParts, unpackPieces, type PackedParts } from '../occlude'
+import { getTool } from '../registry'
 import { backgroundNode } from './background'
 import { hiddenLinesNode } from './hidden-lines'
 import { rampColoursNode } from './ramp-colours'
@@ -60,7 +63,8 @@ const lookup: NodeLookup = (t) => [squares, line].find((n) => n.type === t) ?? g
 
 type Chain = [string, string][]
 /** `nodes` wired in a line, in order, ending in the plot node `plot`. */
-function chain(...nodes: Chain) {
+const chain = (...nodes: Chain) => chainWith(lookup, nodes)
+function chainWith(types: NodeLookup, nodes: Chain) {
     const all = [...nodes, ['plot', 'plot']]
     return compileGraph(
         {
@@ -71,7 +75,7 @@ function chain(...nodes: Chain) {
                 input: getNodeType(all[i + 1][1])!.inputs[0].key,
             })),
         },
-        lookup
+        types
     )
 }
 const FULL: Chain = [
@@ -107,6 +111,37 @@ describe('unpackPieces', () => {
 })
 
 describe('hidden lines', () => {
+    /** The work that Hidden Lines counts for a chain with it, for the full result and for a draft. */
+    function countsOf(nodes: Chain, over: Record<string, ParamValue>, size: { w: number; h: number }) {
+        let work = 0
+        let leftOut: ShapeLines['leftOut']
+        // counts, and gives no lines: the settings near the limit would take seconds
+        const counting: typeof hiddenLinesNode = {
+            ...hiddenLinesNode,
+            prepare: (p, ctx, inputs, run) => {
+                leftOut = (inputs.shapes as ShapeLines).leftOut
+                const spendHiding = (w: number) => {
+                    work = w
+                    throw COUNTED
+                }
+                try {
+                    return hiddenLinesNode.prepare!(p, ctx, inputs, { ...run, spendHiding })
+                } catch (e) {
+                    if (e !== COUNTED) throw e
+                    return null
+                }
+            },
+        }
+        const tool = chainWith((t) => (t === 'hidden-lines' ? counting : getNodeType(t)), nodes)
+        const p = params(tool, over)
+        const run = () => void tool.prepare!(p, { frame: size })
+        run()
+        const full = work
+        expect(draftPrepare(run).coarse).toBe(true)
+        return { full, draft: work, leftOut }
+    }
+    const COUNTED = new Error('counted')
+
     it('prepares the packed visible lines of the shapes, one pen index each', () => {
         const tool = chain(...FULL)
         const p = params(tool)
@@ -116,6 +151,64 @@ describe('hidden lines', () => {
             return { lines: [[x, 10, x + 20, 10, x + 20, 30, x, 30, x, 10]], pen: i }
         })
         expect(data.h).toEqual({ lines: packParts(occludeGeometry(shapes, frame)), count: 3, cut: true })
+    })
+
+    it.each([
+        ['the full result', (fn: () => unknown) => fn()],
+        ['a draft', draftPrepare],
+    ])('refuses Grid at all its slider limits before the loop: %s', (_name, mode) => {
+        const grid = getTool('grid')!
+        const p = defaultParams(grid.params)
+        for (const [key, spec] of Object.entries<ParamSpec>(grid.params)) if (spec.kind === 'number') p[key] = spec.max
+        const run = (over: object) =>
+            mode(() => grid.prepare!({ ...p, fill: true, ...over }, { frame: { w: 180, h: 267 } }))
+        expect(() => run({})).toThrow('Hidden Lines needs too much calculation')
+        // the same lines draw with Fill off, as the message says
+        expect(() => run({ fill: false })).not.toThrow()
+    })
+
+    it('refuses fast waves in a draft too, as the full result', () => {
+        const waves = getTool('waves')!
+        const over = { rows: 400, detail: 2000, shape: 'square', amplitude: 20, ampMorph: 3, marginX: 0, marginY: 0 }
+        const p = { ...defaultParams(waves.params), ...over, frequency: 40, harmonicAmp: 1, harmonicRatio: 12, tilt: 1 }
+        const run = () => waves.prepare!(p, { frame: { w: 100, h: 1189 } })
+        expect(run).toThrow('Hidden Lines needs too much calculation')
+        expect(() => draftPrepare(run)).toThrow('Hidden Lines needs too much calculation')
+    })
+
+    it.each<[string, string, Record<string, ParamValue>, hatched?: boolean]>([
+        ['slow waves of many points', 'wave-lines', { detail: 2000, rows: 10 }],
+        ['fast waves', 'wave-lines', { detail: 2000, rows: 10, amplitude: 20, frequency: 40 }],
+        ['flat rows', 'lifted-rows', { detail: 2000, rows: 10, flat: true }],
+        ['a cloth of rows', 'cloth', { detail: 600, rows: 20 }],
+        ['a cloth of rows and columns', 'cloth', { detail: 600, rows: 20, lines: 'both' }],
+        ['rings', 'squaddle-shapes', { shapes: 20 }],
+        ['rings with a hatch', 'squaddle-shapes', { shapes: 20, hatchSpacing: 5 }, true],
+    ])('counts a draft as the full result to 1 %%: %s', (_name, type, over, hatched) => {
+        const nodes: Chain = [['s', type], ...(hatched ? ([['x', 'hatch']] as Chain) : []), ...FULL.slice(1)]
+        const { full, draft } = countsOf(nodes, over, { w: 180, h: 267 })
+        expect(Math.abs(draft / full - 1)).toBeLessThan(0.01)
+    })
+
+    it('counts no lines that a draft leaves out for rings of a hatch only: their outlines only hide', () => {
+        const nodes: Chain = [['s', 'squaddle-shapes'], ['x', 'hatch'], ...FULL.slice(1)]
+        const over = { shapes: 20, hatchSpacing: 5, headingStyle: 'hatchOnly' }
+        const { full, draft, leftOut } = countsOf(nodes, over, { w: 180, h: 267 })
+        expect(leftOut!.lines).toBe(0)
+        expect(leftOut!.fills).toBeGreaterThan(0)
+        expect(Math.abs(draft / full - 1)).toBeLessThan(0.01)
+    })
+
+    it.each<[string, Record<string, ParamValue>, least: number]>([
+        ['points that the full rows do not have', { frequency: 40, detail: 720, ampMorph: 3 }, 0.99],
+        // the draft misses some of the sharp tops: this gap stays
+        ['fewer points for each wave', { frequency: 40, detail: 2000, phase: 11 }, 0.95],
+    ])('does not count a draft of fast triangle waves above the full result: %s', (_name, over, least) => {
+        const waves = { rows: 400, shape: 'triangle', amplitude: 20, marginX: 0, marginY: 0, swell: 0, freqMorph: 0 }
+        const p = { ...waves, phaseStep: 0, harmonicAmp: 0, ...over }
+        const { full, draft } = countsOf([['s', 'wave-lines'], ...FULL.slice(1)], p, { w: 100, h: 1189 })
+        expect(draft / full).toBeLessThanOrEqual(1.01)
+        expect(draft / full).toBeGreaterThan(least)
     })
 
     it('keeps a shape with no lines in the count', () => {
@@ -218,7 +311,7 @@ describe('hidden lines', () => {
         ...over,
     })
     const run = (v: ShapeLines) => {
-        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v })
+        const data = hiddenLinesNode.prepare!({} as never, { frame }, { shapes: v }, noRun)
         return { data, out: hiddenLinesNode.lineArt({} as never, { frame }, { shapes: v }, data as never) }
     }
 

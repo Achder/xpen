@@ -3,9 +3,9 @@ import { colorParams, colorRamp } from '../color/mix'
 import { penListParam } from '../border'
 import type { ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
+import { FULL_TOLERANCE, sheetSize, toleranceFor, type Field, type Places, type Spend } from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
-import { simplex3 } from '../noise'
-import { packLines, unpackLines, type PackedLines } from '../occlude'
+import { packLines, pointsOf, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { areaBelow } from '../rows'
 
@@ -436,7 +436,7 @@ export const wavesSheet = {
     pens: penListParam('The pens, spread evenly from the first row to the last.'),
 } as const
 
-/** The params of the rows: the row keys of the sheet but Connect Rows, with the same specs. */
+/** The params of the rows: the row keys of the sheet but Connect Rows and those of Row Noise, with the same specs. */
 const rowParams = {
     rows: wavesSheet.rows,
     detail: wavesSheet.detail,
@@ -457,9 +457,6 @@ const rowParams = {
     tilt: wavesSheet.tilt,
     fan: wavesSheet.fan,
     noiseAmp: wavesSheet.noiseAmp,
-    noiseScale: wavesSheet.noiseScale,
-    noiseMorph: wavesSheet.noiseMorph,
-    seed: wavesSheet.seed,
     taper: wavesSheet.taper,
     focus: wavesSheet.focus,
     focusCenter: wavesSheet.focusCenter,
@@ -493,9 +490,6 @@ const GEOMETRY = [
     'tilt',
     'fan',
     'noiseAmp',
-    'noiseScale',
-    'noiseMorph',
-    'seed',
     'taper',
     'focus',
     'focusCenter',
@@ -503,6 +497,17 @@ const GEOMETRY = [
 
 /** A draft samples each row at a quarter of the points, but keeps one point per this many mm (never more than Detail). */
 const DRAFT_SAMPLE_MM = 0.5
+
+/**
+ * Where these points are fewer than this for each wave, a draft takes every f-th point of the full row and the last one:
+ * fewer would cut off the tops of fast waves. This is so with Fill off too, as a draft must stay close to the full
+ * result (rule 2 of `draft.ts`). A line through some of the full points is never longer than the full row, so Hidden
+ * Lines does not refuse a draft of an allowed drawing. The even points of slow waves can count up to 1.5 % too much.
+ */
+const DRAFT_WAVE_SAMPLES = 16
+
+/** The farthest that a pattern moves a point (mm): a very large value stays finite. */
+const MAX_MOVE = 1e6
 
 const TAU = Math.PI * 2
 const frac = (x: number) => x - Math.floor(x)
@@ -542,8 +547,8 @@ export interface WaveRow {
     points: number[]
 }
 
-/** The wave rows, top (back) to bottom (front); y grows down the page. */
-export function waveRows(p: P, frame: Size): WaveRow[] {
+/** The wave rows, top (back) to bottom (front); y grows down the page. `pattern` moves the points up and down. */
+export function waveRows(p: P, frame: Size, pattern: Field, spend: Spend): WaveRow[] {
     const left = p.marginX * frame.w
     const right = frame.w - left
     const top = p.marginY * frame.h
@@ -552,11 +557,35 @@ export function waveRows(p: P, frame: Size): WaveRow[] {
     const n = p.rows
     // amplitudes are in row spacings, so overlap does not depend on the row count
     const spacing = n > 1 ? (bottom - top) / (n - 1) : (bottom - top) / 10
-    const samples = coarser(p.detail, 0.25, Math.min(p.detail, Math.ceil(width / DRAFT_SAMPLE_MM)))
-    const z = p.seed * 1000
+    const waves =
+        p.amplitude > 0
+            ? p.frequency * Math.max(1, 1 + p.freqMorph) * (p.harmonicAmp > 0 ? Math.max(1, p.harmonicRatio) : 1)
+            : 0
+    const even = coarser(p.detail, 0.25, Math.min(p.detail, Math.ceil(width / DRAFT_SAMPLE_MM)))
+    const fast = waves * DRAFT_WAVE_SAMPLES > even
+    // 1 in a full result: every point
+    const f = fast ? Math.max(1, Math.floor(p.detail / (waves * DRAFT_WAVE_SAMPLES))) : 1
+    const samples = fast ? Math.ceil(p.detail / f) : even
+    /** Where point `k` is across the row, 0 to 1. */
+    const across = (k: number) => (fast ? Math.min(k * f, p.detail) / p.detail : k / samples)
 
     // the envelope does not depend on the row
-    const env = Float64Array.from({ length: samples + 1 }, (_, k) => envelopeAt(p, k / samples))
+    const env = Float64Array.from({ length: samples + 1 }, (_, k) => envelopeAt(p, across(k)))
+
+    // one unit of the pattern moves a point by `reach` mm; at 0 the pattern is not read
+    const reach = p.noiseAmp * spacing
+    const values = new Float64Array(samples + 1)
+    const at: Places = {
+        x: Float64Array.from(values, (_, k) => across(k)),
+        y: new Float64Array(samples + 1),
+        z: new Float64Array(samples + 1),
+        rows: n,
+        ...sheetSize(frame),
+        frame,
+    }
+    const tolerance = reach > 0 ? toleranceFor(reach) : 0
+    // the work of the full result, in a draft too: the same graph is always refused or never
+    if (reach > 0) spend(pattern.cost(FULL_TOLERANCE), n * (p.detail + 1))
 
     const out: WaveRow[] = []
     for (let i = 0; i < n; i++) {
@@ -568,15 +597,20 @@ export function waveRows(p: P, frame: Size): WaveRow[] {
         const phase = (p.phase + p.phaseStep * i) / 360
         const phase2 = (p.harmonicPhaseStep * i) / 360
         const slope = p.tilt + p.fan * (2 * t - 1)
-        const noiseAmp = p.noiseAmp * spacing
+        if (reach > 0) {
+            at.y.fill(i / n)
+            pattern.sample(at, { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance }, values)
+        }
 
         const points = new Array<number>((samples + 1) * 2)
         for (let k = 0; k <= samples; k++) {
-            const u = k / samples
+            const u = across(k)
             let v = waveform(p.shape, freq * u + phase)
             if (p.harmonicAmp > 0) v += p.harmonicAmp * waveform(p.shape, freq * p.harmonicRatio * u + phase2)
             let d = amp * v
-            if (noiseAmp > 0) d += noiseAmp * simplex3(u * p.noiseScale + z, i * p.noiseMorph, z * 0.37)
+            if (reach > 0 && Number.isFinite(values[k])) {
+                d += Math.max(-MAX_MOVE, Math.min(MAX_MOVE, reach * values[k]))
+            }
             points[2 * k] = left + u * width
             points[2 * k + 1] = base + slope * (u - 0.5) * width - d * env[k]
         }
@@ -586,11 +620,11 @@ export function waveRows(p: P, frame: Size): WaveRow[] {
 }
 
 /** The wave rows as shapes, top (back) to bottom (front); with Fill on, each row hides the area below it. */
-export const waveRowsNode = defineNode({
-    type: 'wave-rows',
-    name: 'Wave Rows',
+export const waveLinesNode = defineNode({
+    type: 'wave-lines',
+    name: 'Wave Lines',
     category: 'source',
-    inputs: [],
+    inputs: [{ key: 'pattern', label: 'Pattern', type: 'field' }],
     output: 'shapes',
     params: rowParams,
     // A larger phase moves the waves left: dragging right lowers it by one turn per wave length.
@@ -606,26 +640,29 @@ export const waveRowsNode = defineNode({
               ]
             : []
     },
-    // Many rows with noise take a moment, so they run off the main thread.
+    // Many rows with a pattern take a moment, so they run off the main thread.
     worker: true,
     prepareDeps: GEOMETRY,
     prepareUsesFrame: true,
 
-    prepare(p, { frame }): Data {
-        const rows = waveRows(p, frame)
+    prepare(p, { frame }, { pattern }, { spend }): Data {
+        const rows = waveRows(p, frame, pattern, spend)
         return { rows: packLines(rows.map((r) => r.points)), t: Float64Array.from(rows, (r) => r.t) }
     },
 
     // the rows are unpacked at the first read: when nothing hides, Hidden Lines' prepare reads no lines
     lineArt(p, _ctx, _inputs, data) {
         let lines: ShapeLines['lines'] | undefined
+        const leftOut = data.rows.ends.length * (p.detail + 1) - pointsOf(data.rows)
         return {
             count: data.rows.ends.length,
             get lines() {
                 return (lines ??= unpackLines(data.rows).map(({ points }, part) => ({ part, points })))
             },
             hides: p.fill,
+            below: p.fill,
             prepared: true,
+            leftOut: { lines: leftOut, fills: leftOut },
         }
     },
 

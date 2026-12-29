@@ -177,6 +177,7 @@ test('a stored preset of the old Waves core applies to the working graph with it
     expect(g.nodes.map((n) => n.id).sort()).toEqual(
         [
             'core',
+            'core-noise',
             'core-fill',
             'core-hidden',
             'core-pens',
@@ -188,7 +189,7 @@ test('a stored preset of the old Waves core applies to the working graph with it
             'border',
         ].sort()
     )
-    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wave-rows')
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('wave-lines')
     expect(valuesOf(g)).toMatchObject({ amplitude: 5, connect: true, fillEnd: '#123456', pens: [2, 5], taper: 0.6 })
     expect(g.exposed).toContain('core-connect.connect')
     expect(g.exposed).not.toContain('core.taper')
@@ -221,9 +222,9 @@ test('a stored preset of the old Ribbon core applies to the working graph with i
     expect(useStudio.getState().applyPreset('river', stored.graph)).toEqual({ applied: true })
     const g = useStudio.getState().graphs.river
     expect(g.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
+        ['core', 'core-drift', 'core-pens', 'core-colours', 'place', 'border', 'plot'].sort()
     )
-    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('ribbon-bands')
+    expect(g.nodes.find((n) => n.id === 'core')!.type).toBe('ribbon-lines')
     expect(valuesOf(g)).toMatchObject(core)
     expect(g.exposed).toContain('core-pens.pens')
     expect(g.exposed).toContain('core-colours.lineColor')

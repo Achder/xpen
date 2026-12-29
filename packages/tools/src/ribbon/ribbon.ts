@@ -1,9 +1,10 @@
 import { penListParam } from '../border'
 import { polylineLength } from '@xpen/vector/geometry'
+import type { Size } from '@xpen/vector/types'
 import type { ParamValues } from '../define'
+import { FULL_TOLERANCE, limited, MAX_PEAK, ZERO_FIELD, type Field, type Spend } from '../graph/field'
 import { defineNode, type ShapeLines, type ShapePaints } from '../graph/types'
 import { shapeGeometry } from '../nodes/ramp-colours'
-import { simplex3 } from '../noise'
 import {
     DRAFT_RES,
     joinByPen,
@@ -230,11 +231,10 @@ export const ribbonSheet = {
     pens: penListParam('The pens, spread evenly from the oldest course to the newest.'),
 } as const
 
-/** The params of the ribbon bands: the keys of the sheet that shape the lines, with the same specs. */
-const bandsParams = {
+/** The params of the ribbon lines: the keys of the sheet that shape the lines, but not the seed, with the same specs. */
+const linesParams = {
     width: ribbonSheet.width,
     ribbons: ribbonSheet.ribbons,
-    seed: ribbonSheet.seed,
     size: ribbonSheet.size,
     curl: ribbonSheet.curl,
     lean: ribbonSheet.lean,
@@ -251,7 +251,7 @@ const bandsParams = {
     wobbleBends: ribbonSheet.wobbleBends,
 }
 
-type P = ParamValues<typeof bandsParams>
+type P = ParamValues<typeof linesParams>
 
 interface Data {
     /** The visible lines; the part index is the course (0 is the oldest, `count - 1` the newest). */
@@ -617,17 +617,74 @@ function besselJ0(x: number): number {
     return sum
 }
 
-/** The noise along the ribbon is taken at the points of a grid this far apart, and blended between them. */
-const NOISE_GRID = 1 / 32
+/** One line through a pattern: a signal of one ribbon at one course. */
+interface Track {
+    field: Field
+    /** The signal: its place across the pattern. */
+    lane: number
+    ribbon: number
+    z: number
+}
+
+/** Whether a pattern can change the lines: an input with no wire is 0 everywhere. */
+const isRead = (strength: number, field: Field) => strength > 0 && field !== ZERO_FIELD
+
+/** What each further ribbon adds to the seed. */
+const RIBBON_SEED = 0.1234567
+
+const plainCtx = { scale: 1, shiftX: 0, shiftY: 0, variant: 0, tolerance: FULL_TOLERANCE } as const
+
+/** The values of the pattern at the places `x` of a track, limited to ±`MAX_PEAK`. */
+function readTrack({ field, lane, ribbon, z }: Track, frame: Size, x: Float64Array): Float64Array {
+    const side = Math.min(frame.w, frame.h)
+    const values = new Float64Array(x.length)
+    const filled = (v: number) => new Float64Array(x.length).fill(v)
+    field.sample(
+        {
+            x,
+            y: filled(lane + ribbon * 7.3),
+            z: filled(z),
+            rows: 1,
+            sizeX: 1,
+            sizeY: 1,
+            frame: { w: side, h: side },
+            strand: { lane: filled(lane), seed: ribbon * RIBBON_SEED },
+        },
+        plainCtx,
+        values
+    )
+    for (let i = 0; i < values.length; i++) values[i] = limited(values[i], MAX_PEAK)
+    return values
+}
+
+/** The pattern along the ribbon is taken at the points of a grid with this many for each unit, and blended between. */
+const GRID_PER_UNIT = 32
+const NOISE_GRID = 1 / GRID_PER_UNIT
+/** The grid points that one `sample` call reads. */
+const BLOCK = 64
+/** The places of block `n` of the grid. */
+const blockPlaces = (n: number) => Float64Array.from({ length: BLOCK }, (_, k) => (n * BLOCK + k) * NOISE_GRID)
 
 /**
- * Smooth noise along `x` at a fixed place (`y`, `z`), for an `x` that only grows: `simplex3` at the points of a grid,
- * blended smoothly between them (Catmull-Rom). The noise changes slowly along the ribbon, so this takes far fewer noise
- * values than one for each point of the ribbon.
+ * The pattern along `x` on a track, for an `x` that only grows: its values at the points of a grid, blended smoothly
+ * between them (Catmull-Rom). The pattern changes slowly along the ribbon, so this takes far fewer values than one for
+ * each point of the ribbon. `kept` holds the blocks of grid points read so far, for the next track with the same
+ * arguments.
  */
-export function noiseTrack(y: number, z: number): (x: number) => number {
-    const value = (i: number) => simplex3(i * NOISE_GRID, y, z)
-    // the noise at the grid points at - 1 .. at + 2
+export function noiseTrack(track: Track, frame: Size, kept: Map<number, Float64Array>): (x: number) => number {
+    // the last block, so that the map is asked only when the block changes
+    let block = NaN
+    let values: Float64Array = new Float64Array(0)
+    const value = (i: number) => {
+        const n = Math.floor(i / BLOCK)
+        if (n !== block) {
+            values = kept.get(n) ?? readTrack(track, frame, blockPlaces(n))
+            kept.set(n, values)
+            block = n
+        }
+        return values[i - n * BLOCK]
+    }
+    // the pattern at the grid points at - 1 .. at + 2
     let at = NaN
     let [a, b, c, d] = [0, 0, 0, 0]
     return (x) => {
@@ -700,52 +757,85 @@ function sideFactor(phi: number, amount: number, seed: number): number {
     return Math.pow(SIDE_RANGE, amount * (2 * h - 1))
 }
 
-/** Simplex noise turns about four times per unit; this makes one unit about one bend. */
+/** The noise of Drift turns about four times per unit; this makes one unit about one bend. */
 const NOISE_BENDS = 0.3
 
 /**
- * The offset of a course (`t` 0 is the oldest, 1 the newest) from where it would lie: a straight shift in one direction
- * plus a wobble along a smooth noise path, so the copies drift apart irregularly but gradually. The newest course
- * stays in place.
+ * The offset of each course of a ribbon from where it would lie (`times`: 0 is the oldest course, 1 the newest): a
+ * straight shift in one direction plus a wobble along a path through the pattern `field`, so the copies drift apart
+ * irregularly but gradually. The newest course stays in place.
  */
-export function offsetPath(p: P, seed: number, t: number): [number, number] {
-    // 0 at the newest course, 1 at the oldest
-    const s = 1 - t
-    const along = p.shift * s ** (3 ** p.shiftEase)
+export function offsetPaths(
+    p: P,
+    field: Field,
+    ribbon: number,
+    frame: Size,
+    times: readonly number[]
+): [number, number][] {
     const angle = (p.shiftAngle * Math.PI) / 180
-    const nz = seed * 1000
     const f = p.wobbleBends * NOISE_BENDS
-    const wobble = (z: number) => 0.5 * p.wobble * (simplex3(s * f, nz + z, 0) - simplex3(0, nz + z, 0))
-    // y runs down the page, so up is -y
-    return [along * Math.cos(angle) + wobble(211.7), -along * Math.sin(angle) + wobble(337.3)]
+    // the last place is the newest course; one call for all: a call costs more than a place in a long chain of nodes
+    const places = Float64Array.from([...times, 1], (t) => (1 - t) * f)
+    const wobble = (lane: number) => {
+        if (!isRead(p.wobble, field)) return () => 0
+        const values = readTrack({ field, lane, ribbon, z: 0 }, frame, places)
+        return (i: number) => 0.5 * p.wobble * (values[i] - values[times.length])
+    }
+    const wobbleX = wobble(211.7)
+    const wobbleY = wobble(337.3)
+    return times.map((t, i) => {
+        const along = p.shift * (1 - t) ** (3 ** p.shiftEase)
+        // y runs down the page, so up is -y
+        return [along * Math.cos(angle) + wobbleX(i), -along * Math.sin(angle) + wobbleY(i)]
+    })
+}
+
+/** How far the ribbon reaches past both side edges, so that its ends are never in the frame. */
+const reachOf = (p: P) => p.size + p.width
+/** Ribbon length each way from the middle of the frame: enough to reach past the edges however much it bends. */
+const halfLength = (p: P, frame: Size) => (frame.w / 2 + reachOf(p)) * 5
+
+/** The speeds along the ribbon at which the length and the lean of the bends read the pattern; the angle has 1. */
+const LENGTH_SPEED = 0.6
+const LEAN_SPEED = 0.8
+
+/**
+ * Counts the largest number of places that the ribbons can read, and one more calculation for each for their courses; in
+ * a draft too: the same graph is always refused or never.
+ */
+function countWork(p: P, frame: Size, swirl: Field, wobble: Field, spend: Spend) {
+    // One unit is two swirls. Each of the three tracks can read up to 131 places beyond its length: 5 at its ends, and
+    // 126 to fill its first and last block. That is 393 together, so less than 6 blocks and 12.
+    const grid = (halfLength(p, frame) / p.size) * GRID_PER_UNIT * (1 + LENGTH_SPEED + LEAN_SPEED)
+    const places = (Math.ceil(grid) + 6 * BLOCK + 12) * p.generations * p.ribbons
+    spend((isRead(p.variation, swirl) ? swirl.cost(FULL_TOLERANCE) : 0) + 1, places)
+    // a place for each course and one more, in each of the two directions
+    if (isRead(p.wobble, wobble)) spend(wobble.cost(FULL_TOLERANCE), 2 * (p.generations + 1) * p.ribbons)
 }
 
 /**
  * The centerline of one ribbon at each course, oldest first. The ribbon is a meander curve built from its direction:
  * along the ribbon the direction swings as `θ = A·sin φ + A³·(J_s·cos 3φ − J_f·sin 3φ)` (Kinoshita), so the bends
- * stand up, lean over and fill out like the bends of a ribbon in the air. Smooth noise along the ribbon changes the
- * bend angle `A`, the bend length and the lean, so no two swirls are alike. With Swing Variation each half-bend gets
- * its own length (`sideFactor`): a longer half-bend swings further out to its side. The ribbon steers back to its middle
- * line `y`, slowly, so it stays in its strip.
+ * stand up, lean over and fill out like the bends of a ribbon in the air. The pattern `swirl` changes the bend angle
+ * `A`, the bend length and the lean along the ribbon, so no two swirls are alike. With Swing Variation each half-bend
+ * gets its own length (`sideFactor`): a longer half-bend swings further out to its side. The ribbon steers back to its
+ * middle line `y`, slowly, so it stays in its strip.
  *
  * From one course to the next the bends move on by `step` along the ribbon and grow: the courses are close copies
- * of each other, and stacked they read as one ribbon folding through space. The noise changes only slowly from the
- * oldest course to the newest, so the courses always stay in order.
+ * of each other, and stacked they read as one ribbon folding through space. The courses read the pattern at places that
+ * lie close together, so with a smooth one they stay in order.
  *
  * No course crosses itself: where a bend would close into a loop, its bend angle is lowered until it does not, in
  * every course alike.
  */
-export function centerlines(p: P, frame: { w: number; h: number }, y: number, seed: number): Course[] {
+export function centerlines(p: P, frame: Size, y: number, ribbon: number, swirl: Field, wobble: Field): Course[] {
+    const seed = (swirl.seed ?? 0) + ribbon * RIBBON_SEED
     const lambda = p.size
     const k = (Math.PI * 2) / lambda
     const ds = spacing(p)
     const v = p.variation
-    // the ribbon reaches well past both side edges, so its ends are never in the frame
-    const reach = lambda + p.width
-    // ribbon length each way from the middle of the frame: enough to reach past the edges however much it bends
-    const half = (frame.w / 2 + reach) * 5
-    // the noise of each ribbon comes from its own place in noise space
-    const nz = seed * 1000
+    const reach = reachOf(p)
+    const half = halfLength(p, frame)
     const phase = seed * 977 * Math.PI
     const count = p.generations
     // where loops were found: [from, to] in bend phase; the bend angle is lowered there, in every course alike
@@ -763,8 +853,15 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
     // A ribbon that swings by the bend angle reaches only J0 of its length across (see `besselJ0`): each course moves
     // its bends on by `step` / J0 along the ribbon, so the courses lie about `step` apart across the frame.
     const courseStep = p.step / besselJ0(Math.min(MAX_ANGLE, CURL_ANGLE * p.curl))
+    // 0 at the oldest course, 1 at the newest
+    const timeOf = (g: number) => (count > 1 ? g / (count - 1) : 1)
+    // The rounds below make the courses again, but read no pattern twice: the offset of each course, and the blocks of
+    // the pattern that it has read for its angle, length and lean.
+    const every = Array.from({ length: count }, (_, g) => g)
+    const offsets = offsetPaths(p, wobble, ribbon, frame, every.map(timeOf))
+    const kept = Array.from({ length: count }, () => [0, 1, 2].map(() => new Map<number, Float64Array>()))
     const course = (g: number): number[][] => {
-        const t = count > 1 ? g / (count - 1) : 1
+        const t = timeOf(g)
         const grow = 1 - p.grow * (1 - t)
         const xs = [0]
         const ys = [y]
@@ -777,12 +874,14 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
         // is the same bend in every course (moved on by the course's step), so the bends of all courses line up.
         const start = bend
         let center = -1
-        // The noise varies over about two swirls, and a little from the oldest course to the newest. It goes with
-        // the bend phase, so each bend keeps its shape from course to course.
-        const angleNoise = noiseTrack(nz, t * 0.15)
-        const phaseNoise = noiseTrack(nz + 31.7, t * 0.1)
-        const leanNoise = noiseTrack(nz + 63.1, t * 0.1)
-        const [ox, oy] = offsetPath(p, seed, t)
+        // One unit of the pattern is about two swirls, and it moves on a little from the oldest course to the newest.
+        // It goes with the bend phase, so each bend keeps its shape from course to course.
+        const track = (signal: number, lane: number, z: number) =>
+            isRead(v, swirl) ? noiseTrack({ field: swirl, lane, ribbon, z }, frame, kept[g][signal]) : () => 0
+        const angleNoise = track(0, 0, t * 0.15)
+        const phaseNoise = track(1, 31.7, t * 0.1)
+        const leanNoise = track(2, 63.1, t * 0.1)
+        const [ox, oy] = offsets[g]
         // moves the middle point near the middle of the frame (known once the middle point is made; see `swirlMeanX`
         // for where it goes in the end)
         let dx = 0
@@ -800,8 +899,8 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
             // courses keep even gaps.
             const step = grow === 1 ? ds : (ds * besselJ0(Math.min(MAX_ANGLE, full) * flatten)) / besselJ0(a)
             bend += (k * step) / sideFactor(bend, p.sides, seed)
-            const phi = bend + 1.5 * v * phaseNoise(u * 0.6)
-            const skew = SKEW * (p.lean + 1.2 * v * leanNoise(u * 0.8))
+            const phi = bend + 1.5 * v * phaseNoise(u * LENGTH_SPEED)
+            const skew = SKEW * (p.lean + 1.2 * v * leanNoise(u * LEAN_SPEED))
             let theta = a * Math.sin(phi) + a ** 3 * (skew * Math.cos(3 * phi) - FLAT * Math.sin(3 * phi))
             // steer back to the middle line: by the drift of the average course over about one swirl
             mid += ((ys[ys.length - 1] - mid) * step) / lambda
@@ -830,7 +929,6 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
     // courses are close copies, so most loops show in a sample of them, which takes far less time to make; all the
     // courses are made and checked only when the sample has no loop left.
     const gap = loopGap(p.width, ds)
-    const every = Array.from({ length: count }, (_, g) => g)
     const sample = every.filter((g) => g % FLATTEN_SAMPLE === 0 || g === count - 1)
     let picked = sample
     let courses: number[][][] = []
@@ -855,9 +953,10 @@ export function centerlines(p: P, frame: { w: number; h: number }, y: number, se
     return courses.map(([xs, ys]) => [xs, ys])
 }
 
-function prepareRibbon(p: P, frame: { w: number; h: number }): Data {
+function prepareRibbon(p: P, frame: Size, swirl: Field, wobble: Field, spend: Spend): Data {
+    countWork(p, frame, swirl, wobble, spend)
     const runs = Array.from({ length: p.ribbons }, (_, r) =>
-        centerlines(p, frame, (frame.h * (r + 0.5)) / p.ribbons, p.seed + r * 0.1234567)
+        centerlines(p, frame, (frame.h * (r + 0.5)) / p.ribbons, r, swirl, wobble)
     )
     const count = p.generations
     // an edge loop at a tight turn is about as long as the ribbon is wide, plus the points of one half-turn arc
@@ -882,20 +981,26 @@ function prepareRibbon(p: P, frame: { w: number; h: number }): Data {
     return { lines: packParts(visible.filter((l) => polylineLength(l.points) >= MIN_PIECE_MM)), count }
 }
 
-/** Stacked courses of swirling ribbons as their visible lines; the part of a line is its course, oldest first. */
-export const ribbonBandsNode = defineNode({
-    type: 'ribbon-bands',
-    name: 'Ribbon Bands',
+/**
+ * Stacked courses of ribbons that a pattern swirls, as their visible lines; the part of a line is its course, oldest
+ * first.
+ */
+export const ribbonLinesNode = defineNode({
+    type: 'ribbon-lines',
+    name: 'Ribbon Lines',
     category: 'source',
-    inputs: [],
+    inputs: [
+        { key: 'swirl', label: 'Swirl', type: 'field' },
+        // With no wire: the swirl pattern. The key is not `wobble`, which is a param.
+        { key: 'wobblePattern', label: 'Wobble', type: 'field' },
+    ],
     output: 'shapes',
-    params: bandsParams,
+    params: linesParams,
     // many stacked courses, then hidden-line removal: off the main thread
     worker: true,
     prepareDeps: [
         'width',
         'ribbons',
-        'seed',
         'size',
         'curl',
         'lean',
@@ -913,7 +1018,8 @@ export const ribbonBandsNode = defineNode({
     ],
     prepareUsesFrame: true,
 
-    prepare: (p, { frame }) => prepareRibbon(p, frame),
+    prepare: (p, { frame }, { swirl, wobblePattern }, { spend }) =>
+        prepareRibbon(p, frame, swirl, wobblePattern === ZERO_FIELD ? swirl : wobblePattern, spend),
 
     // the lines are unpacked at the first read
     lineArt(_p, _ctx, _inputs, data): ShapeLines {
@@ -953,7 +1059,7 @@ export const ribbonBandsNode = defineNode({
 
 /**
  * Draws a plain background, then the lines of the shapes in one color, with no fill. A source that ignores
- * `fillOpacity` (Fabric Sheet) gets the background color, so its faces hide and the lines show.
+ * `fillOpacity` (Cloth) gets the background color, so its faces hide and the lines show.
  */
 export const ribbonColoursNode = defineNode({
     type: 'ribbon-colours',

@@ -57,8 +57,10 @@ interface Pending {
     request: PrepareRequest
     /** The request's `prepareKey`: requests with the same key give the same result. */
     key: string
-    /** A warm-up run of the refine worker: nobody waits for it and no newer request stops it. */
+    /** A warm-up run of the refine worker: nobody waits for it; only a request for another structure stops it. */
     warmUp?: true
+    /** Drafts: warms up the refine worker; called when the answer is coarse, so that a full prepare will follow. */
+    warm?(): void
     resolve(result: Prepared): void
     reject(e: unknown): void
 }
@@ -79,9 +81,12 @@ export type PrepareRunner = ReturnType<typeof createPrepareRunner>
  * prepares (`run`) in the refine lane, so a draft never waits behind a slow full prepare. Each lane runs one request
  * at a time; while a request is in flight only the newest waiting request is kept (newest request wins). A full
  * prepare for other inputs than the one in flight does not wait: the refine worker is stopped and a new one starts.
- * Each worker has its own JIT, so the first draft of a tool also runs, unseen, in an idle refine worker: the full
- * prepare that follows the drag then runs warm code. A worker also runs the line-art step for a result that is not
- * coarse and returns its geometry.
+ * The same holds for a draft of another graph structure than the draft in flight, in the interactive lane.
+ * Each worker has its own JIT, so after the first coarse draft of a tool the same draft also runs, unseen, in an idle
+ * refine worker: the full prepare that follows the drag then runs warm code. A draft that is not coarse is the final
+ * result, so it starts no warm-up. A full prepare of the same structure waits for the warm-up; a request for another
+ * structure, in either lane, stops it. A worker also runs the line-art step for a result that is not coarse and
+ * returns its geometry.
  * Other tools, or all tools when `createWorker` is null, run inline (prepare only).
  */
 export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
@@ -95,14 +100,16 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         if (!lane.inFlight || res.id !== lane.inFlight.request.id) return
         const done = lane.inFlight
         lane.inFlight = null
-        if (res.ok)
+        if (res.ok) {
+            // Before the caller gets the draft, so the warm-up is posted before the full request that follows.
+            if (res.coarse) done.warm?.()
             done.resolve({
                 data: res.data,
                 coarse: res.coarse === true,
                 geometry: res.geometry,
                 lineArtError: res.lineArtError,
             })
-        else done.reject(new Error(res.error))
+        } else done.reject(new Error(res.error))
         pump(lane)
     }
 
@@ -161,6 +168,31 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         }
     }
 
+    /** Stops the lane's in-flight request, which a newer one made stale. */
+    function supersedeInFlight(lane: Lane) {
+        const stale = lane.inFlight
+        lane.inFlight = null
+        stopWorker(lane)
+        stale?.reject(new SupersededError())
+    }
+
+    /** Runs a tool's draft, unseen, in the refine worker, once per tool and worker. */
+    function warmUp(toolId: string, key: string, draft: Omit<PrepareRequest, 'id'>) {
+        // Only an idle refine worker is warmed: one that is busy cannot be. So after a stale full prepare was stopped,
+        // the new refine worker runs its full prepare cold.
+        if (refine.warmed.has(toolId) || refine.inFlight || refine.waiting) return
+        refine.waiting = {
+            request: { id: nextId++, ...draft },
+            key,
+            warmUp: true,
+            // Its result and any failure are dropped.
+            resolve: () => {},
+            reject: () => {},
+        }
+        pump(refine)
+        if (refine.worker) refine.warmed.add(toolId)
+    }
+
     async function request(
         tool: AnyTool,
         params: Record<string, ParamValue>,
@@ -179,34 +211,30 @@ export function createPrepareRunner(createWorker: (() => WorkerLike) | null) {
         }
         const lane = draft ? interactive : refine
         const key = prepareKey(tool, params, frame)
-        const result = new Promise<Prepared>((resolve, reject) => {
+        const input = { structure, params, frame, draft }
+        return new Promise<Prepared>((resolve, reject) => {
             lane.waiting?.reject(new SupersededError())
-            lane.waiting = { request: { id: nextId++, structure, params, frame, draft }, key, resolve, reject }
-            // A full prepare for other inputs is stale: stop it rather than wait for it. A warm-up in flight is not
-            // stopped: the full request waits for it.
-            if (lane === refine && lane.inFlight && !lane.inFlight.warmUp && lane.inFlight.key !== key) {
-                const stale = lane.inFlight
-                lane.inFlight = null
-                stopWorker(lane)
-                stale.reject(new SupersededError())
+            lane.waiting = {
+                request: { id: nextId++, ...input },
+                key,
+                warm: draft ? () => warmUp(tool.id, key, input) : undefined,
+                resolve,
+                reject,
+            }
+            // A warm-up of another tool is stale, whichever lane this request is for.
+            const warming = refine.inFlight
+            if (warming?.warmUp && warming.request.structure !== structure) {
+                supersedeInFlight(refine)
+                pump(refine)
+            }
+            // A full prepare for other inputs, or a draft of another tool, is stale: stop it rather than wait for it. A
+            // warm-up of the same tool is not stopped: the full request waits for it.
+            const stale = lane.inFlight
+            if (stale && !stale.warmUp && (draft ? stale.request.structure !== structure : stale.key !== key)) {
+                supersedeInFlight(lane)
             }
             pump(lane)
         })
-        // Only an idle refine worker is warmed: one that is busy cannot be. So after a stale full prepare was stopped,
-        // the new refine worker runs its full prepare cold.
-        if (draft && !refine.warmed.has(tool.id) && !refine.inFlight && !refine.waiting) {
-            refine.waiting = {
-                request: { id: nextId++, structure, params, frame, draft },
-                key,
-                warmUp: true,
-                // Its result and any failure are dropped.
-                resolve: () => {},
-                reject: () => {},
-            }
-            pump(refine)
-            if (refine.worker) refine.warmed.add(tool.id)
-        }
-        return result
     }
 
     return {

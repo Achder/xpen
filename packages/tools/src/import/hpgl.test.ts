@@ -94,4 +94,28 @@ describe('parseHpgl', () => {
             expect(() => parseHpgl(text)).toThrow('This file is not readable HPGL.')
         }
     })
+
+    // Two of these in one direction add up to Infinity.
+    const huge = '9'.repeat(308)
+    const overflow = `PR;PD${huge},${huge},${huge},${huge};`
+
+    it.each([
+        ['a coordinate over the bound', 'PD50000000000,0;'],
+        ['a relative move that overflows', overflow],
+        ['a number too long to be finite', `PD${'9'.repeat(400)},0;`],
+    ])('skips a stroke with a coordinate out of range: %s', (_, bad) => {
+        const d = parseHpgl(`IN;SP1;PU0,0;PD400,0;PU;${bad}PU;PA800,800;PD1200,800;`)
+        expect(d.layers[0].geometry).toEqual([
+            { pen: 1, points: [0, 0, 10, 0] },
+            { pen: 1, points: [20, -20, 30, -20] },
+        ])
+        expect(d.warnings).toEqual(['1 HPGL stroke(s) with coordinates out of range skipped.'])
+    })
+
+    it('draws again after PA', () => {
+        // The dot after the overflow is still relative, so its position is unknown.
+        const d = parseHpgl(`IN;SP1;${overflow}PU;PD;PU;PA40,40;PD80,40;`)
+        expect(d.layers[0].geometry).toEqual([{ pen: 1, points: [1, -1, 2, -1] }])
+        expect(d.warnings).toEqual(['2 HPGL stroke(s) with coordinates out of range skipped.'])
+    })
 })

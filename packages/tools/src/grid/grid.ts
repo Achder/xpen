@@ -1,11 +1,9 @@
 import type { LinearGradient, Size } from '@xpen/vector/types'
-import type { ParamValue, ParamValues } from '../define'
+import type { ParamValue } from '../define'
 import { isMulti } from '../border'
-import { defineNode, type ShapeLines, type StrokeStyle } from '../graph/types'
+import { defineNode, type StrokeStyle } from '../graph/types'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { gradientLine } from '../paint'
-import { isDraft } from '../draft'
-import { computeDisplacement, usefulOctaves } from './field'
 
 const noise = 'Noise'
 const grid = 'Grid'
@@ -272,135 +270,6 @@ export const gridSheet = {
     },
 } as const
 
-/** The params of the warped grid: the noise, grid and stroke keys of the sheet, with the same specs. */
-const warpedParams = {
-    noiseFreq: gridSheet.noiseFreq,
-    time: gridSheet.time,
-    octaves: gridSheet.octaves,
-    lacunarity: gridSheet.lacunarity,
-    gain: gridSheet.gain,
-    seed: gridSheet.seed,
-    xShapes: gridSheet.xShapes,
-    yShapes: gridSheet.yShapes,
-    xAmp: gridSheet.xAmp,
-    yAmp: gridSheet.yAmp,
-    xOffset: gridSheet.xOffset,
-    yOffset: gridSheet.yOffset,
-    scale: gridSheet.scale,
-    fill: gridSheet.fill,
-    xStrokeWidth: gridSheet.xStrokeWidth,
-    yStrokeWidth: gridSheet.yStrokeWidth,
-}
-
-type P = ParamValues<typeof warpedParams>
-type Lines = ShapeLines['lines']
-/** The noise: (dx, dy) of each point, row by row. */
-type Data = { displacement: Float32Array }
-
-const NOISE_DEPS = ['xShapes', 'yShapes', 'noiseFreq', 'lacunarity', 'gain', 'time', 'seed', 'octaves'] as const
-
-/** A draft leaves out the noise octaves that together move a point by less than this (mm). */
-const DRAFT_NOISE_MM = 0.5
-
-// The last noise field of a draft and of a full prepare: Hidden Lines makes every grid param a prepare dep, and
-// most of them do not change the noise. A drag runs a draft and then a full prepare for each step, so each keeps its own.
-const lastNoise: Record<'draft' | 'full', { key: string; displacement: Float32Array } | null> = {
-    draft: null,
-    full: null,
-}
-
-function noiseField(p: P, size: Size): Float32Array {
-    // one unit of displacement moves a point by up to `reach` mm (see `warp`)
-    const reach = Math.max(Math.abs(p.xAmp) * size.w, Math.abs(p.yAmp) * size.h) * p.scale
-    const slot = isDraft() ? 'draft' : 'full'
-    const octaves = slot === 'draft' ? usefulOctaves(p, DRAFT_NOISE_MM / reach) : usefulOctaves(p)
-    const key = JSON.stringify([...NOISE_DEPS.map((k) => p[k]), octaves])
-    let last = lastNoise[slot]
-    if (last?.key !== key) {
-        last = { key, displacement: computeDisplacement(p, 0, p.yShapes, octaves) }
-        lastNoise[slot] = last
-    }
-    // a copy: the result's buffers are transferred out of the worker
-    return last.displacement.slice()
-}
-
-/**
- * The grid as a surface: each band of cells between two rows is a shape that hides what lies behind it, and lower rows
- * are in front. A band draws its top row (part 0) and its column pieces (part 1); the bottom row belongs to the next
- * band. The pieces stay unjoined: Join Edges joins them after the hidden lines are gone.
- */
-function surfaceLines(p: P, rows: Float32Array): { lines: Lines; fills: number[][][] } {
-    const { xShapes, yShapes } = p
-    const drawRows = p.xStrokeWidth > 0 && xShapes > 1
-    const drawColumns = p.yStrokeWidth > 0 && yShapes > 1
-
-    const lines: Lines = []
-    const fills: number[][][] = []
-    for (let y = 0; y < yShapes; y++) {
-        const fill: number[][] = []
-        // where rows y and y + 1 start in `rows`
-        const top = y * xShapes * 2
-        const bottom = top + xShapes * 2
-        if (drawRows) lines.push({ part: 0, shape: y, points: Array.from(rows.subarray(top, bottom)) })
-        if (y + 1 < yShapes) {
-            if (drawColumns) {
-                for (let x = 0; x < xShapes; x++) {
-                    lines.push({
-                        part: 1,
-                        shape: y,
-                        points: [
-                            rows[top + 2 * x],
-                            rows[top + 2 * x + 1],
-                            rows[bottom + 2 * x],
-                            rows[bottom + 2 * x + 1],
-                        ],
-                    })
-                }
-            }
-            for (let x = 0; x + 1 < xShapes; x++) {
-                // the cell's corners a b (row y) and d c (row y + 1), read straight from `rows` (no arrays per
-                // corner: a grid has many cells)
-                const ax = rows[top + 2 * x]
-                const ay = rows[top + 2 * x + 1]
-                const bx = rows[top + 2 * x + 2]
-                const by = rows[top + 2 * x + 3]
-                const cx = rows[bottom + 2 * x + 2]
-                const cy = rows[bottom + 2 * x + 3]
-                const dx = rows[bottom + 2 * x]
-                const dy = rows[bottom + 2 * x + 1]
-                // one winding direction, so neighbors in a band never cancel out (nonzero rule)
-                let area = ax * by - bx * ay
-                area += bx * cy - cx * by
-                area += cx * dy - dx * cy
-                area += dx * ay - ax * dy
-                fill.push(
-                    area < 0 ? [dx, dy, cx, cy, bx, by, ax, ay, dx, dy] : [ax, ay, bx, by, cx, cy, dx, dy, ax, ay]
-                )
-            }
-        }
-        fills.push(fill)
-    }
-    return { lines, fills }
-}
-
-/** The whole rows (part 0), then the whole columns (part 1). */
-function wholeLines(p: P, rows: Float32Array, columns: Float32Array): Lines {
-    const { xShapes, yShapes } = p
-    const out: Lines = []
-    // With one shape in a direction its lines are single points (dots); they are not drawn.
-    if (p.xStrokeWidth > 0 && xShapes > 1) {
-        for (let y = 0; y < yShapes; y++) {
-            out.push({ part: 0, points: Array.from(rows.subarray(y * xShapes * 2, (y + 1) * xShapes * 2)) })
-        }
-    }
-    if (p.yStrokeWidth > 0 && yShapes > 1) {
-        for (let x = 0; x < xShapes; x++) {
-            out.push({ part: 1, points: Array.from(columns.subarray(x * yShapes * 2, (x + 1) * yShapes * 2)) })
-        }
-    }
-    return out
-}
-
 // two-color gradient across the frame, mixed in srgb
 function gradient(size: Size, angle: number, start: string, end: string): LinearGradient {
     return {
@@ -412,141 +281,9 @@ function gradient(size: Size, angle: number, start: string, end: string): Linear
     }
 }
 
-// warp the grid and scale it around the center; rows are xShapes points, columns yShapes points
-function warp(p: P, size: Size, displacement: Float32Array) {
-    const { xShapes, yShapes, scale } = p
-    const xOffset = p.xOffset * size.w
-    const yOffset = p.yOffset * size.h
-    const xAmp = p.xAmp * size.w
-    const yAmp = p.yAmp * size.h
-    const rows = new Float32Array(xShapes * yShapes * 2)
-    const columns = new Float32Array(xShapes * yShapes * 2)
-
-    const cx = size.w / 2
-    const cy = size.h / 2
-    for (let y = 0; y < yShapes; y++) {
-        for (let x = 0; x < xShapes; x++) {
-            const k = (y * xShapes + x) * 2
-            const px = (xOffset + (x / xShapes) * size.w + displacement[k] * xAmp - cx) * scale + cx
-            const py = (yOffset + (y / yShapes) * size.h + displacement[k + 1] * yAmp - cy) * scale + cy
-
-            rows[k] = px
-            rows[k + 1] = py
-
-            const c = (x * yShapes + y) * 2
-            columns[c] = px
-            columns[c + 1] = py
-        }
-    }
-    return { rows, columns }
-}
-
-/** A grid of rows (part 0) and columns (part 1), bent by noise; with Fill on its bands of cells hide each other. */
-export const warpedGridNode = defineNode({
-    type: 'warped-grid',
-    name: 'Warped Grid',
-    category: 'source',
-    inputs: [],
-    output: 'shapes',
-    params: warpedParams,
-    // Offsets are parts of the frame size, and the grid is scaled about the center after the offset.
-    canvas: (p, frame) => [
-        {
-            kind: 'drag',
-            label: 'Move the grid',
-            x: { key: 'xOffset', per: 1 / (frame.w * p.scale) },
-            y: { key: 'yOffset', per: 1 / (frame.h * p.scale) },
-        },
-        { kind: 'scale', label: 'Grid scale', key: 'scale' },
-    ],
-    worker: true,
-    // a draft reads the amplitudes and the scale too: they decide which octaves show
-    prepareDeps: [...NOISE_DEPS, 'xAmp', 'yAmp', 'scale'],
-    prepareUsesFrame: true,
-
-    prepare: (p, { frame }): Data => ({ displacement: noiseField(p, frame) }),
-
-    // Built at the first read, one time: with Fill off Hidden Lines' prepare reads no lines, and with Fill on the line
-    // art after it reads none.
-    lineArt(p, { frame }, _inputs, { displacement }): ShapeLines {
-        if (!p.fill) {
-            let lines: Lines | undefined
-            const build = () => {
-                const { rows, columns } = warp(p, frame, displacement)
-                return wholeLines(p, rows, columns)
-            }
-            return {
-                count: 2,
-                get lines() {
-                    return (lines ??= build())
-                },
-                hides: false,
-                prepared: true,
-                whole: true,
-            }
-        }
-        let built: ReturnType<typeof surfaceLines> | undefined
-        const surface = () => (built ??= surfaceLines(p, warp(p, frame, displacement).rows))
-        return {
-            count: 2,
-            shapeCount: p.yShapes,
-            get lines() {
-                return surface().lines
-            },
-            get fills() {
-                return surface().fills
-            },
-            hides: true,
-            prepared: true,
-        }
-    },
-
-    // The rows and the columns, one path each, in the stroke paint of the colour node; the widths are the grid's own,
-    // as they also decide which lines plot. The surface has no fill in colour.
-    paints(p, { frame }, _inputs, { displacement }) {
-        const { xShapes, yShapes } = p
-        const { rows, columns } = warp(p, frame, displacement)
-        const unit = frame.w / 100
-        const styleOf = ({ stroke, strokeOpacity }: StrokeStyle, strokeWidth: number) =>
-            strokeOpacity < 1 ? { stroke, strokeWidth, strokeOpacity } : { stroke, strokeWidth }
-        return {
-            strokeUnit: unit,
-            shapes: [
-                {
-                    t: 0,
-                    paint(target, _fill, stroke) {
-                        target.path(
-                            Array.from({ length: yShapes }, (_, y) =>
-                                rows.subarray(y * xShapes * 2, (y + 1) * xShapes * 2)
-                            ),
-                            false,
-                            styleOf(stroke, p.xStrokeWidth * unit)
-                        )
-                    },
-                },
-                {
-                    t: 1,
-                    paint(target, _fill, stroke) {
-                        target.path(
-                            Array.from({ length: xShapes }, (_, x) =>
-                                columns.subarray(x * yShapes * 2, (x + 1) * yShapes * 2)
-                            ),
-                            false,
-                            styleOf(stroke, p.yStrokeWidth * unit)
-                        )
-                    },
-                },
-            ],
-        }
-    },
-
-    messages: (p) =>
-        p.xStrokeWidth === 0 && p.yStrokeWidth === 0 ? ['Both stroke widths are 0 — nothing to draw.'] : [],
-})
-
 /**
  * Draws a gradient background, then the lines of the shapes in one gradient across the frame, with no fill. A source
- * that ignores `fillOpacity` (Fabric Sheet) gets the background colour, so its faces hide and the lines show.
+ * that ignores `fillOpacity` (Cloth) gets the background colour, so its faces hide and the lines show.
  */
 export const gridColoursNode = defineNode({
     type: 'grid-colours',
@@ -570,7 +307,7 @@ export const gridColoursNode = defineNode({
         const grid = gradient(frame, p.gridAngle, p.gridStart, p.gridEnd)
         const background = gradient(frame, p.bgAngle, p.bgStart, p.bgEnd)
         target.rect(0, 0, frame.w, frame.h, { fill: background })
-        // Warped Grid has its own stroke widths; the shapes of another source get a thin line
+        // Grid Lines has its own stroke widths; the shapes of another source get a thin line
         const stroke: StrokeStyle = { stroke: grid, strokeOpacity: 1, strokeWidth: 0.2 * v.strokeUnit }
         for (const s of v.shapes) s.paint(target, { fill: p.bgStart, fillOpacity: 0 }, stroke)
     },

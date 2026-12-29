@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from 'vitest'
-import { defineTool, modesOf, type ParamSchema, type ParamSpec } from './define'
-import { defaultParams, prepareKey, sanitizeParams, visibleParams } from './params'
+import { defineTool, modesOf, type NumberSpec, type ParamSchema, type ParamSpec } from './define'
+import { defaultParams, prepareKey, sanitizeParams, sliderRange, visibleParams } from './params'
 import { tools } from './registry'
 
 const schema = {
@@ -21,6 +21,18 @@ const schema = {
     f: { kind: 'file', label: 'F', accept: ['.svg'] },
     l: { kind: 'checklist', label: 'L', default: ['x'] },
 } as const satisfies ParamSchema
+
+it('an exact number keeps all its digits in its range; the step is only for the controls', () => {
+    const exact = { n: { ...schema.n, exact: true } } as const
+    for (const [raw, want] of [
+        [2.123456789, 2.123456789],
+        [99, 10],
+        [-1, 1],
+        [NaN, 5],
+    ])
+        expect(sanitizeParams(exact, { n: raw }).n).toBe(want)
+    expect(sanitizeParams(schema, { n: 2.123456789 }).n).toBe(2)
+})
 
 describe('defaultParams', () => {
     it('returns each default, null for file', () => {
@@ -265,5 +277,23 @@ describe('sanitize pen kinds', () => {
     it('penMap keeps valid slots only', () => {
         expect(sanitizeParams(pens, { m: { a: 3, b: 0, c: 'x' } }).m).toEqual({ a: 3 })
         for (const raw of [null, 5, 'x', [1]]) expect(sanitizeParams(pens, { m: raw }).m).toEqual({})
+    })
+})
+
+describe('sliderRange', () => {
+    it('Review Focus 5: slider ends', () => {
+        const ends = (slider?: NumberSpec['slider'], values = {}) =>
+            sliderRange({ kind: 'number', label: 'N', min: -10, max: 10, step: 1, default: 0, slider }, values)
+        const own = { min: -10, max: 10 }
+        expect(ends()).toEqual(own)
+        expect(ends({ min: 0, max: 3 })).toEqual({ min: 0, max: 3 })
+        const keys = { min: 'lo', max: 'hi' }
+        expect(ends(keys, { lo: 1, hi: 4 })).toEqual({ min: 1, max: 4 })
+        expect(ends({ min: 0, max: 'hi' }, { hi: 4 })).toEqual({ min: 0, max: 4 })
+        expect(ends(keys, { lo: 4, hi: 1 })).toEqual({ min: 1, max: 4 })
+        expect(ends(keys, { lo: 2, hi: 2 })).toEqual(own)
+        expect(ends(keys, { lo: -50, hi: 5 })).toEqual({ min: -10, max: 5 })
+        // both on one side of the range: nothing is left between them
+        expect(ends(keys, { lo: 20, hi: 50 })).toEqual(own)
     })
 })

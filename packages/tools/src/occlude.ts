@@ -4,6 +4,8 @@ import { isDraft } from './draft'
 
 /** Mask pixels at most; larger frames get coarser pixels. */
 const MAX_PIXELS = 16_000_000
+/** Mask pixel size (mm) of a full result. */
+const FULL_RES = 0.1
 /** Visible pieces shorter than this are dropped: on paper they are only dots of the pen tip. */
 export const MIN_PIECE_MM = 0.5
 /**
@@ -11,6 +13,13 @@ export const MIN_PIECE_MM = 0.5
  * mm) a hidden line ends within a few pixels of where the full result ends it.
  */
 export const DRAFT_RES = 0.5
+
+/** Segments of more steps than this are clipped to the mask first; the segments of usual art have fewer. */
+const MANY_STEPS = 1000
+/** The most steps for one segment. Longer segments get longer steps: a 64-bit number can count no further in halves. */
+const MAX_STEPS = 2 ** 52
+/** A segment longer than this (mm) has no steps that a 64-bit number can place. */
+const MAX_LENGTH = 1e200
 
 /** A shape for `occlude`: the lines it draws and the closed contours it covers (nonzero rule); `fill` defaults to `lines`. */
 export interface OccludeShape {
@@ -28,10 +37,15 @@ export interface OccludeShape {
  *
  * Works on a mask of `res`-mm pixels in `frame` (frame-local mm): shapes are walked front to back, each contour is
  * sampled in half-pixel steps against the mask of the shapes in front of it, then the shape is filled into the mask.
- * The mask reaches half the longer frame side past each side; lines further out are never hidden (they are clipped later anyway). A draft uses `draftRes`-mm pixels when
- * they are coarser.
+ * The mask reaches half the longer frame side past each side; lines further out are never hidden (they are clipped
+ * later anyway). A draft uses `draftRes`-mm pixels when they are coarser.
  */
-export function occlude(shapes: readonly OccludeShape[], frame: Size, res = 0.1, draftRes = DRAFT_RES): number[][] {
+export function occlude(
+    shapes: readonly OccludeShape[],
+    frame: Size,
+    res = FULL_RES,
+    draftRes = DRAFT_RES
+): number[][] {
     return occludePieces(shapes, frame, res, draftRes, MIN_PIECE_MM).out
 }
 
@@ -42,7 +56,7 @@ export function occlude(shapes: readonly OccludeShape[], frame: Size, res = 0.1,
 export function occludeGeometry(
     shapes: readonly OccludeShape[],
     frame: Size,
-    res = 0.1,
+    res = FULL_RES,
     draftRes = DRAFT_RES,
     minPiece = MIN_PIECE_MM
 ): Geometry {
@@ -50,15 +64,19 @@ export function occludeGeometry(
     return out.map((points, i) => ({ pen: pens[i], points }))
 }
 
-/** The shared loop: the visible pieces, and the pen of the shape of each. */
-function occludePieces(
-    shapes: readonly OccludeShape[],
-    frame: Size,
-    res: number,
-    draftRes: number,
-    minPiece: number
-): { out: number[][]; pens: number[] } {
-    if (res < draftRes && isDraft()) res = draftRes
+/**
+ * The pixels of a mask: `W` × `H` pixels of `res` mm from (i0, j0) on. The pixel grid stays on the frame origin: pixel
+ * (i, j) has its center at ((i + 0.5)·res, (j + 0.5)·res).
+ */
+interface Mask {
+    res: number
+    i0: number
+    j0: number
+    W: number
+    H: number
+}
+
+function maskOf(shapes: readonly OccludeShape[], frame: Size, res: number): Mask {
     // The mask covers the frame and the lines past it, up to half its longer side further each way: the Position params can
     // turn, shrink or move those lines into the frame after this, and they must be hidden too.
     let [x0, y0, x1, y1] = [0, 0, frame.w, frame.h]
@@ -80,26 +98,188 @@ function occludePieces(
     x1 = Math.min(x1, frame.w + reach)
     y1 = Math.min(y1, frame.h + reach)
     res = Math.max(res, Math.sqrt((frame.w * frame.h) / MAX_PIXELS))
-    // the pixel grid stays on the frame origin: pixel (i, j) has its center at ((i + 0.5)·res, (j + 0.5)·res), and the
-    // mask holds pixels i0.. and j0..
     const i0 = Math.floor(x0 / res)
     const j0 = Math.floor(y0 / res)
     const W = Math.max(1, Math.ceil(x1 / res) - i0)
     const H = Math.max(1, Math.ceil(y1 / res) - j0)
+    return { res, i0, j0, W, H }
+}
+
+/**
+ * The part of the segment a + d·t, 0 <= t <= 1, on one axis that can be in the mask, as [from, to] in t. Wider than
+ * the mask by a few pixels and by far more than the rounding of a point, so no covered step is outside it.
+ */
+function inMask(a: number, d: number, first: number, count: number, res: number): [number, number] {
+    const margin = 4 * res + (Math.abs(a) + Math.abs(d)) * 4e-15
+    const lo = first * res - margin - a
+    const hi = (first + count) * res + margin - a
+    if (d === 0) return lo <= 0 && hi >= 0 ? [0, 1] : [1, 0]
+    return d > 0 ? [lo / d, hi / d] : [hi / d, lo / d]
+}
+
+/** The steps [from, to) of a segment of `n` steps that can be in the mask; [n, n]: none. */
+function stepsInMask(m: Mask, ax: number, ay: number, dx: number, dy: number, n: number): [number, number] {
+    const [xa, xb] = inMask(ax, dx, m.i0, m.W, m.res)
+    const [ya, yb] = inMask(ay, dy, m.j0, m.H, m.res)
+    const from = Math.max(0, Math.floor(Math.max(xa, ya) * n) - 4)
+    const to = Math.min(n, Math.ceil(Math.min(xb, yb) * n) + 4)
+    return from < to ? [from, to] : [n, n]
+}
+
+/** The work of parts of `occlude`, where one step along a line is 1 (measured in V8 and in JavaScriptCore). */
+const SEGMENT_WORK = 4
+const EDGE_WORK = 1
+/** Of one more doubling of the crossings in a row: they are sorted, and more of them cut the lines into more pieces. */
+const SORT_WORK = 0.25
+/** Of one word of 32 mask pixels. */
+const WORD_WORK = 0.07
+
+/**
+ * The most crossings of the outlines of one shape with the pixel rows. `fill` keeps all of them at the same time, 8 bytes
+ * each and an eighth more: 360 MB. The work limit alone would let a shape have gigabytes.
+ */
+const MAX_CROSSINGS = 40_000_000
+
+/** The part of the mask that the outlines of a shape reach, in mm, as far as they cross pixel rows. */
+interface Reach {
+    x0: number
+    y0: number
+    x1: number
+    y1: number
+}
+
+/**
+ * About how much work `occludeGeometry` has with these shapes, without doing it; one unit takes about 8 ns. Infinity:
+ * a shape has more than `MAX_CROSSINGS`. It always counts the pixels of the full result, so a draft gets the same answer
+ * as the full result as far as its lines are the same. `leftOut`: the points that the lines and the outlines of a draft
+ * have less than those of the full result; its lines can still be a little shorter. The two loops over points are
+ * functions of their own: as one function they took about 15 times as long for Waves and Fabric in JavaScriptCore.
+ */
+export function occludeWork(
+    shapes: readonly OccludeShape[],
+    frame: Size,
+    leftOut: { lines: number; fills: number } = { lines: 0, fills: 0 }
+): number {
+    const mask = maskOf(shapes, frame, FULL_RES)
+    const { res, i0, j0, W, H } = mask
+    const [left, right, top, bottom] = [i0 * res, (i0 + W) * res, j0 * res, (j0 + H) * res]
+    let work = ((W * H) / 32) * WORD_WORK + leftOut.lines * SEGMENT_WORK + leftOut.fills * EDGE_WORK
+    for (const { lines, fill = lines } of shapes) {
+        for (const p of lines) work += (p.length / 2) * SEGMENT_WORK + stepsOf(p, mask)
+        const reach: Reach = { x0: right, y0: bottom, x1: left, y1: top }
+        let crossings = 0
+        for (const p of fill) {
+            work += (p.length / 2) * EDGE_WORK
+            crossings += heightOf(p, top, bottom, reach) / res
+        }
+        if (crossings === 0) continue
+        if (crossings > MAX_CROSSINGS) return Infinity
+        const rows = (reach.y1 - reach.y0) / res
+        const width = Math.max(0, Math.min(right, reach.x1) - Math.max(left, reach.x0)) / res
+        // a closed outline has two crossings in a row at least
+        work += crossings * (1 + SORT_WORK * Math.log2(Math.max(1, crossings / rows / 2)))
+        work += ((rows * width) / 32) * WORD_WORK
+    }
+    return work
+}
+
+/** The steps along a line that can be in the mask, also a few outside it. */
+function stepsOf(p: readonly number[], mask: Mask): number {
+    const stepsPerMm = 2 / mask.res
+    let steps = 0
+    for (let i = 0; i + 3 < p.length; i += 2) {
+        const dx = p[i + 2] - p[i]
+        const dy = p[i + 3] - p[i + 1]
+        // not Math.hypot, a slow call: a length that overflows here has steps longer than the mask
+        const length = Math.sqrt(dx * dx + dy * dy)
+        // false for NaN too: such a segment has no steps
+        if (!(length <= MAX_LENGTH)) continue
+        const n = Math.min(MAX_STEPS, length * stepsPerMm)
+        if (n > MANY_STEPS) {
+            const [from, to] = stepsInMask(mask, p[i], p[i + 1], dx, dy, n)
+            steps += to - from
+        } else steps += n
+    }
+    return steps
+}
+
+/** The height (mm) of all edges of a contour between `top` and `bottom`; `reach` grows to hold these edges. */
+function heightOf(p: readonly number[], top: number, bottom: number, reach: Reach): number {
+    let { x0, y0, x1, y1 } = reach
+    let height = 0
+    for (let i = 0; i + 3 < p.length; i += 2) {
+        const a = Math.min(bottom, Math.max(top, p[i + 1]))
+        const b = Math.min(bottom, Math.max(top, p[i + 3]))
+        const h = Math.abs(b - a)
+        // false for NaN too
+        if (!(h > 0)) continue
+        height += h
+        if (a < y0) y0 = a
+        if (b < y0) y0 = b
+        if (a > y1) y1 = a
+        if (b > y1) y1 = b
+        // comparisons skip NaN
+        if (p[i] < x0) x0 = p[i]
+        if (p[i] > x1) x1 = p[i]
+        if (p[i + 2] < x0) x0 = p[i + 2]
+        if (p[i + 2] > x1) x1 = p[i + 2]
+    }
+    reach.x0 = x0
+    reach.y0 = y0
+    reach.x1 = x1
+    reach.y1 = y1
+    return height
+}
+
+/** The work that all Hidden Lines nodes of one `prepare` may need: about 20 s. */
+const MAX_WORK = 2_500_000_000
+
+/** Counts work from `occludeWork`; throws when the sum of all calls is over the limit. */
+export type SpendHiding = (work: number) => void
+
+/** The hidden lines of one `prepare`: one budget for all its nodes, as a graph can hold many. */
+export function hidingBudget(): SpendHiding {
+    let sum = 0
+    return (work) => {
+        sum += work
+        // written so that NaN and Infinity are refused too
+        if (!(sum <= MAX_WORK)) {
+            throw new Error('Hidden Lines needs too much calculation. Use fewer lines or points, or switch Fill off.')
+        }
+    }
+}
+
+/** The shared loop: the visible pieces, and the pen of the shape of each. */
+function occludePieces(
+    shapes: readonly OccludeShape[],
+    frame: Size,
+    fullRes: number,
+    draftRes: number,
+    minPiece: number
+): { out: number[][]; pens: number[] } {
+    const wanted = fullRes < draftRes && isDraft() ? draftRes : fullRes
+    const mask = maskOf(shapes, frame, wanted)
+    const { res } = mask
+    // as integers: read as they are, JavaScriptCore keeps them as floats, and the loop took up to 18 % longer
+    const i0 = mask.i0 | 0
+    const j0 = mask.j0 | 0
+    const W = mask.W | 0
+    const H = mask.H | 0
     // one bit per pixel, rows of WW 32-bit words: an eighth of the memory a byte per pixel takes, so filling the large
     // areas of most tools writes far less and sampling stays in the cache
     const WW = (W + 31) >>> 5
-    const mask = new Int32Array(WW * H)
+    const bits = new Int32Array(WW * H)
     const scratch = scratchFor(H)
     const covered = (x: number, y: number) => {
         const i = Math.floor(x / res) - i0
         const j = Math.floor(y / res) - j0
-        return i >= 0 && j >= 0 && i < W && j < H && ((mask[j * WW + (i >>> 5)] >>> (i & 31)) & 1) === 1
+        return i >= 0 && j >= 0 && i < W && j < H && ((bits[j * WW + (i >>> 5)] >>> (i & 31)) & 1) === 1
     }
 
     // Where a line runs along the edge of a front shape, the mask pixels flicker between covered and visible. That
     // gives many tiny pieces, and each one plots as a dot. So short hidden gaps are bridged and short pieces dropped.
     const maxGap = 2 * res
+
     const out: number[][] = []
     const pens: number[] = []
     let pen = 1
@@ -125,11 +305,28 @@ function occludePieces(
                 const dy = p[i + 3] - ay
                 // once: Math.hypot is a slow call in JavaScriptCore
                 const length = Math.hypot(dx, dy)
-                const n = Math.max(1, Math.ceil(length / (res / 2)))
+                if (length > MAX_LENGTH) {
+                    // it can not be drawn: the line goes on after it as a new piece
+                    flush(cur ?? last)
+                    cur = last = null
+                    continue
+                }
+                const n = Math.min(MAX_STEPS, Math.max(1, Math.ceil(length / (res / 2))))
                 const step = length / n
+                // The steps before `ka` and from `kb` on are outside the mask, so never covered: each of the two runs is
+                // taken in one go. Without this a segment far longer than the frame takes steps without a limit.
+                let ka = 0
+                let kb = n
+                const clipped = n > MANY_STEPS
+                if (clipped) {
+                    ;[ka, kb] = stepsInMask(mask, ax, ay, dx, dy, n)
+                }
                 for (let k = 0; k < n; k++) {
                     const tm = (k + 0.5) / n
-                    if (covered(ax + dx * tm, ay + dy * tm)) {
+                    // where the run of steps from k ends
+                    let end = k + 1
+                    if (clipped && (k < ka || k >= kb)) end = k < ka ? ka : n
+                    else if (covered(ax + dx * tm, ay + dy * tm)) {
                         if (cur) {
                             last = cur
                             cur = null
@@ -140,8 +337,8 @@ function occludePieces(
                     }
                     const x0 = ax + (dx * k) / n
                     const y0 = ay + (dy * k) / n
-                    const x1 = ax + (dx * (k + 1)) / n
-                    const y1 = ay + (dy * (k + 1)) / n
+                    const x1 = ax + (dx * end) / n
+                    const y1 = ay + (dy * end) / n
                     if (!cur) {
                         if (last && hidden <= maxGap) {
                             last.push(x0, y0, x1, y1)
@@ -156,11 +353,12 @@ function occludePieces(
                         cur[cur.length - 2] = x1
                         cur[cur.length - 1] = y1
                     } else cur.push(x1, y1)
+                    k = end - 1
                 }
             }
             flush(cur ?? last)
         }
-        fill(mask, WW, W, H, i0, j0, res, shapes[s].fill ?? shapes[s].lines, scratch)
+        fill(bits, WW, W, H, i0, j0, res, shapes[s].fill ?? shapes[s].lines, scratch)
     }
     return { out, pens }
 }
@@ -246,8 +444,9 @@ function fill(
         upAt[j + 1] += upAt[j]
         downAt[j + 1] += downAt[j]
     }
-    if (sc.ups.length < upAt[jhi + 1]) sc.ups = new Float64Array(upAt[jhi + 1] * 2)
-    if (sc.downs.length < downAt[jhi + 1]) sc.downs = new Float64Array(downAt[jhi + 1] * 2)
+    // an eighth more than now, so that shapes that grow a little each time do not need new arrays each time
+    if (sc.ups.length < upAt[jhi + 1]) sc.ups = new Float64Array(Math.ceil(upAt[jhi + 1] * 1.125))
+    if (sc.downs.length < downAt[jhi + 1]) sc.downs = new Float64Array(Math.ceil(downAt[jhi + 1] * 1.125))
     const { ups, downs } = sc
     // pass 2: write the crossings; afterwards at[j] is where row j ends (it was moved on as a write cursor)
     for (const p of contours) {
@@ -309,6 +508,11 @@ export function packLines(lines: readonly number[][]): PackedLines {
     return { points, ends }
 }
 
+/** The number of points of all lines. */
+export function pointsOf({ ends }: PackedLines): number {
+    return ends.length > 0 ? ends[ends.length - 1] / 2 : 0
+}
+
 /** Lines packed with the part each belongs to (`parts[i]` indexes the pen list given to `unpackParts`). */
 export interface PackedParts extends PackedLines {
     parts: Uint16Array
@@ -342,6 +546,9 @@ export function unpackLines({ points, ends }: PackedLines, pen = 1): Geometry {
     return out
 }
 
+/** The last grid cell of `joinLines` that has a next one: a 64-bit number counts in ones up to 2^53. */
+const MAX_CELL = 2 ** 52
+
 /**
  * Joins lines whose end lies within `tol` of another line's start into one polyline (the joining point is kept
  * once), so pieces cut apart by `occlude` plot without a pen lift.
@@ -365,6 +572,8 @@ export function joinLines(lines: readonly number[][], tol: number): number[][] {
         const ey = lines[i][lines[i].length - 1]
         const cx = Math.round(ex / tol)
         const cy = Math.round(ey / tol)
+        // further out the next cell has the same number, and the loops below would never end
+        if (Math.abs(cx) > MAX_CELL || Math.abs(cy) > MAX_CELL) continue
         search: for (let gx = cx - 1; gx <= cx + 1; gx++) {
             for (let gy = cy - 1; gy <= cy + 1; gy++) {
                 for (const j of starts.get(cell(gx, gy)) ?? []) {

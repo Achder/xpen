@@ -1,11 +1,9 @@
 import { defineNode, type ShapeLines } from '../graph/types'
 import { packLines, unpackLines, type PackedLines } from '../occlude'
-import { hatch, TOO_LARGE } from '../text/hatch'
+import { hatch, MAX_LINES, TOO_LARGE } from '../text/hatch'
 import { linesByShape } from './shape-lines'
 
 const section = 'Style'
-/** The most hatch lines of all shapes together; `hatch` itself bounds one shape only. */
-const MAX_LINES = 1_000_000
 
 /**
  * The hatch lines of all shapes, in shape order. `counts`: how many of them each shape has, -1 for a shape with no
@@ -137,6 +135,7 @@ export const hatchNode = defineNode({
                 return (lines ??= build())
             },
             hides: v.hides,
+            below: v.below,
             // a shape that hides with its lines still hides with those alone, not with its hatch
             get fills() {
                 return v.fills ?? (v.hides ? (fills ??= linesByShape(v)) : undefined)
@@ -145,6 +144,8 @@ export const hatchNode = defineNode({
             // next pen of its list
             pens: v.pens && [...v.pens, 1],
             cut: v.cut,
+            // "Hatch Only" draws no lines of the hatched shapes, so a draft leaves out none of their points
+            leftOut: v.leftOut && { ...v.leftOut, lines: p.headingStyle === 'hatchOnly' ? 0 : v.leftOut.lines },
         }
     },
 })

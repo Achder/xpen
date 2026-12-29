@@ -1,10 +1,16 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
+    addNode,
+    cityTool,
+    connect,
     defaultParams,
     defineTool,
+    getTemplate,
     gridTool,
     importTool,
+    textTool,
+    toolOf,
     type ImageValue,
     type Mode,
     type ParamValue,
@@ -90,6 +96,17 @@ test('uploading a file reads it into name and text', async () => {
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith('file', { name: 'a.svg', text: '<svg/>' }))
 })
 
+test('a file above the size limit is not read', async () => {
+    const { container, onChange } = renderPanel(imp, defaultParams(imp.params), 'lineArt')
+    const file = new File(['<svg/>'], 'big.svg')
+    Object.defineProperty(file, 'size', { value: 10_000_001 })
+    const text = vi.spyOn(file, 'text')
+    await userEvent.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, file)
+    expect(await screen.findByText('big.svg is too large (more than 10 MB).')).toBeInTheDocument()
+    expect(text).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalled()
+})
+
 test('the current file name is shown', () => {
     renderPanel(imp, { ...defaultParams(imp.params), file: { name: 'drawing.svg', text: '<svg/>' } }, 'lineArt')
     expect(screen.getByText('drawing.svg')).toBeInTheDocument()
@@ -126,6 +143,75 @@ test('checklist with no options renders nothing', () => {
     expect(screen.queryByText('Layers')).toBeNull()
     // Only the shared Border toggle: no layer checkboxes.
     expect(screen.getAllByRole('checkbox')).toEqual([screen.getByRole('checkbox', { name: 'Draw Border' })])
+})
+
+const city = cityTool as AnyTool
+
+const renderCity = (values: Values = {}) =>
+    renderPanel(city, { ...defaultParams(city.params), ...values }, 'lineArt', {})
+
+test('city street classes: checked means drawn, clicking adds or removes the class', async () => {
+    const { onChange } = renderCity()
+    const shown = defaultParams(city.params).streetClasses as string[]
+    const motorway = screen.getByRole('checkbox', { name: 'Motorway' })
+    const rail = screen.getByRole('checkbox', { name: 'Rail' })
+    expect(motorway).toBeChecked()
+    expect(rail).not.toBeChecked()
+    await userEvent.click(rail)
+    expect(onChange).toHaveBeenLastCalledWith('streetClasses', [...shown, 'rail'])
+    await userEvent.click(motorway)
+    expect(onChange).toHaveBeenLastCalledWith(
+        'streetClasses',
+        shown.filter((c) => c !== 'motorway')
+    )
+})
+
+test('city address is sent on Enter, not per key', async () => {
+    const { onChange } = renderCity()
+    const field = screen.getByLabelText('Address')
+    await userEvent.type(field, 'Main Street 1')
+    expect(field).toHaveValue('Main Street 1')
+    expect(onChange).not.toHaveBeenCalled()
+    await userEvent.keyboard('{Enter}')
+    expect(onChange.mock.calls).toEqual([['address', 'Main Street 1']])
+})
+
+test('city address is sent when the field loses focus, and only when it differs', async () => {
+    const { onChange } = renderCity({ address: 'Old Town' })
+    const field = screen.getByLabelText('Address')
+    await userEvent.click(field)
+    await userEvent.tab()
+    expect(onChange).not.toHaveBeenCalled()
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Main Street 1')
+    await userEvent.tab()
+    expect(onChange.mock.calls).toEqual([['address', 'Main Street 1']])
+})
+
+test('city address shows a value changed from outside, such as by undo', async () => {
+    const onChange = vi.fn()
+    const panel = (address: string) => (
+        <ParamPanel
+            tool={city}
+            values={{ ...defaultParams(city.params), address }}
+            mode="lineArt"
+            data={undefined}
+            onChange={onChange}
+        />
+    )
+    const { rerender } = render(panel('Old Town'))
+    await userEvent.type(screen.getByLabelText('Address'), ' half')
+    rerender(panel('New Town'))
+    expect(screen.getByLabelText('Address')).toHaveValue('New Town')
+    await userEvent.tab()
+    expect(onChange).not.toHaveBeenCalled()
+})
+
+test('text heading still changes per key', async () => {
+    const text = textTool as AnyTool
+    const { onChange } = renderPanel(text, { ...defaultParams(text.params), heading: '' }, 'lineArt')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Heading' }), 'a')
+    expect(onChange.mock.calls).toEqual([['heading', 'a']])
 })
 
 test('pointerdown on a slider calls onEditStart', () => {
@@ -480,4 +566,138 @@ test('resetLabel names the reset button', () => {
         />
     )
     expect(screen.getByRole('button', { name: 'Reset to template' })).toBeInTheDocument()
+})
+
+test('a wired param shows its value and source and no control', () => {
+    const wire = { from: 'n1', to: 'core-points', input: 'columns' }
+    const tool = toolOf(connect(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }), wire))
+    const columns = tool.flatKey('core-points', 'columns')
+    const { label } = tool.params[columns]
+    render(
+        <ParamPanel
+            tool={tool}
+            schema={{ [columns]: tool.params[columns] }}
+            values={{ ...defaultParams(tool.params), [tool.flatKey('n1', 'value')]: 41.6 }}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+            sockets={{ source: (key) => (key === columns ? 'Speed' : undefined), shown: () => true, toggle: vi.fn() }}
+        />
+    )
+    const row = screen.getByText(label).closest('[data-key]')!
+    expect(row).toHaveTextContent('42')
+    expect(row).toHaveTextContent('from Speed')
+    expect(within(row as HTMLElement).queryByRole('slider')).toBeNull()
+    expect(within(row as HTMLElement).queryByRole('button')).toBeNull()
+})
+
+test('a pair with a wired half gives a row and a control, each with its own help', async () => {
+    const values = defaultParams(pinTool.params)
+    const sockets = {
+        source: (key: string) => (key === 'y' ? 'Speed' : undefined),
+        shown: () => false,
+        toggle: vi.fn(),
+    }
+    const tool = {
+        ...pinTool,
+        params: {
+            ...pinTool.params,
+            x: { ...pinTool.params.x, hint: 'Turns it.' },
+            y: { ...pinTool.params.y, hint: 'Tilts it.' },
+        },
+    } as AnyTool
+    render(
+        <ParamPanel tool={tool} values={values} mode="lineArt" data={undefined} onChange={vi.fn()} sockets={sockets} />
+    )
+    await userEvent.hover(screen.getByRole('slider', { name: 'Pad X' }))
+    expect(screen.getByText('Turns it.')).toBeInTheDocument()
+    expect(screen.queryByText(/Tilts it/)).toBeNull()
+    await userEvent.hover(screen.getByText('from Speed'))
+    expect(screen.getByText('Tilts it.')).toBeInTheDocument()
+})
+
+test('a connect button shows and hides the socket of a number; a wire keeps it shown', async () => {
+    const toggle = vi.fn()
+    render(
+        <ParamPanel
+            tool={pinTool}
+            values={defaultParams(pinTool.params)}
+            mode="lineArt"
+            data={undefined}
+            onChange={vi.fn()}
+            pins={{ pinned: () => false, toggle: vi.fn() }}
+            sockets={{ source: (key) => (key === 'b' ? 'Speed' : undefined), shown: (key) => key === 'a', toggle }}
+        />
+    )
+    const button = (name: string) => screen.getByRole('button', { name: `Connect ${name}` })
+    expect(button('Alpha')).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(button('Alpha'))
+    expect(toggle).toHaveBeenLastCalledWith('a', false)
+    // both halves of a pair have a socket
+    await userEvent.click(button('Pad Y'))
+    expect(toggle).toHaveBeenLastCalledWith('y', true)
+    expect(button('Beta')).toHaveAttribute('aria-pressed', 'true')
+    expect(button('Beta')).toBeDisabled()
+    // colours and switches take no number
+    expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(4)
+})
+
+test('typing a value outside the slider ends keeps the value', async () => {
+    const tool = toolOf(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }))
+    const value = tool.flatKey('n1', 'value')
+    const onChange = vi.fn()
+    const panel = (values: Values) => (
+        <ParamPanel
+            tool={tool}
+            schema={{ [value]: tool.params[value] }}
+            values={{ ...defaultParams(tool.params), ...values }}
+            mode="lineArt"
+            data={undefined}
+            onChange={onChange}
+        />
+    )
+    const { rerender } = render(panel({}))
+    const slider = screen.getByRole('slider', { name: 'Value' })
+    expect([slider.getAttribute('min'), slider.getAttribute('max')]).toEqual(['0', '1'])
+    await userEvent.click(screen.getByRole('button', { name: 'Type Value' }))
+    await userEvent.keyboard('250{Enter}')
+    expect(onChange.mock.calls).toEqual([[value, 250]])
+
+    rerender(panel({ [value]: 250 }))
+    expect(screen.getByRole('button', { name: 'Type Value' })).toHaveTextContent('250.000')
+    expect(slider).toHaveValue('1')
+    rerender(panel({ [value]: 250, [tool.flatKey('n1', 'max')]: 500 }))
+    expect(slider).toHaveValue('250')
+    expect(onChange).toHaveBeenCalledTimes(1)
+})
+
+test('a wired slider end counts with the number of its wire', () => {
+    const two = addNode(addNode(getTemplate('grid')!.graph, 'number', { x: 0, y: 0 }), 'number', { x: 0, y: 0 })
+    const tool = toolOf(connect(two, { from: 'n2', to: 'n1', input: 'max' }))
+    const value = tool.flatKey('n1', 'value')
+    renderPanel(
+        { ...tool, params: { [value]: tool.params[value] } },
+        { ...defaultParams(tool.params), [tool.flatKey('n2', 'value')]: 40 },
+        'lineArt'
+    )
+    expect(screen.getByRole('slider', { name: 'Value' })).toHaveAttribute('max', '40')
+})
+
+test('the reset of a section leaves a wired param alone, and it does not count as changed', async () => {
+    const onChange = vi.fn()
+    const panel = (values: Values) => (
+        <ParamPanel
+            tool={pinTool}
+            values={{ ...defaultParams(pinTool.params), ...values }}
+            mode="lineArt"
+            data={undefined}
+            onChange={onChange}
+            sockets={{ source: (key) => (key === 'b' ? 'Speed' : undefined), shown: () => false, toggle: vi.fn() }}
+        />
+    )
+    const { rerender } = render(panel({ b: 9 }))
+    expect(screen.queryByRole('button', { name: 'Reset Parameters' })).toBeNull()
+    rerender(panel({ a: 5, b: 9 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reset Parameters' }))
+    expect(onChange.mock.calls).toEqual([['a', 1]])
 })

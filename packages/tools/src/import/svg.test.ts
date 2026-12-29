@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { geometryBounds, type Geometry } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
+import { hatch } from '../text/hatch'
 import { ImportError, type ImportedDrawing } from './drawing'
 import { parseSvg } from './svg'
 import { parseTransform } from './transform'
@@ -355,4 +356,155 @@ describe('SVG fill contours', () => {
             )
         ).toEqual([])
     })
+})
+
+describe('parseSvg limits', () => {
+    const TOO_MANY_POINTS = 'This SVG is too large or detailed: more than 2,000,000 points.'
+    const hex = (i: number) => `#0000${i.toString(16).padStart(2, '0')}`
+    const elapsed = (run: () => unknown) => {
+        const start = performance.now()
+        run()
+        return performance.now() - start
+    }
+
+    it('refuses a file whose curves flatten into too many points', () => {
+        const curve = '<path d="M0 0 C 0 100 100 100 100 0" stroke="#000"/>'
+        const bomb = mmDoc(`<g transform="scale(1e6)">${curve.repeat(100)}</g>`)
+        let error: unknown
+        try {
+            parseSvg(bomb)
+        } catch (e) {
+            error = e
+        }
+        expect(error).toBeInstanceOf(ImportError)
+        expect(error).toHaveProperty('message', TOO_MANY_POINTS)
+    }, 60_000)
+
+    it('skips a path that leaves the finite range and draws the rest', () => {
+        const d = parseSvg(
+            mmDoc(
+                '<path d="M0 0 L 1e999 0" stroke="#000"/><path d="M0 0 C 1e999 0 1 1 2 2" stroke="#000"/><path d="M0 0 L 1 0" stroke="#000"/>'
+            )
+        )
+        expect(allGeometry(d).map((p) => p.points)).toEqual([[0, 0, 1, 0]])
+        expect(d.warnings).toEqual(['2 <path> element(s) with unreadable data skipped.'])
+    })
+
+    it('reads a very long broken number quickly', () => {
+        const svg = mmDoc(`<rect x="${'1'.repeat(100_000)}q" width="1" height="1"/>`)
+        expect(elapsed(() => parseSvg(svg))).toBeLessThan(3000)
+    })
+
+    it('reads a very long broken transform quickly', () => {
+        const attr = 'scale('.repeat(80_000)
+        expect(elapsed(() => expect(parseTransform(attr)).toEqual([1, 0, 0, 1, 0, 0]))).toBeLessThan(3000)
+    })
+
+    it('refuses nested and external XML entities', () => {
+        for (const entities of [
+            '<!ENTITY b "x"><!ENTITY a "&b;&b;">',
+            '<!ENTITY a SYSTEM "file:///etc/hosts">',
+            `<!ENTITY a "x"><!-- ${'&a;'.repeat(1001)} -->`,
+        ]) {
+            const text = `<!DOCTYPE svg [${entities}]>${mmDoc('<line x2="1" stroke="#000"/>')}`
+            expect(() => parseSvg(text)).toThrow(ImportError)
+            expect(() => parseSvg(text)).toThrow('This file is not a readable SVG.')
+        }
+    })
+
+    it('reads a file with a plain entity, as Illustrator writes it', () => {
+        const d = parseSvg(
+            '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [<!ENTITY ns_svg "http://www.w3.org/2000/svg">]>' +
+                '<svg xmlns="&ns_svg;" width="10mm" height="10mm" viewBox="0 0 10 10"><line x2="5" stroke="#000"/></svg>'
+        )
+        expect(allGeometry(d).map((p) => p.points)).toEqual([[0, 0, 5, 0]])
+    })
+
+    it('does not fill a shape with 0% opacity', () => {
+        for (const attr of ['opacity="0%"', 'fill-opacity="0%"']) {
+            const d = parseSvg(mmDoc(`<rect width="10" height="10" ${attr}/>`), true)
+            expect(d.layers.filter((l) => l.fills)).toEqual([])
+        }
+        const root = mmDoc('<rect width="10" height="10"/>').replace('<svg ', '<svg opacity="0%" ')
+        expect(parseSvg(root, true).layers.filter((l) => l.fills)).toEqual([])
+    })
+
+    it('warns about stylesheets, but not gradients, when Fill is off', () => {
+        const line = '<line x2="1" stroke="#000"/>'
+        expect(parseSvg(mmDoc(`<style>line{stroke:red}</style>${line}`)).warnings).toEqual([
+            'This SVG contains clipping, masks or CSS stylesheets that the import does not apply.',
+        ])
+        expect(parseSvg(mmDoc(`<linearGradient id="g"/>${line}`)).warnings).toEqual([])
+    })
+
+    it('puts the colours after the 63rd into one layer "Other"', () => {
+        const lines = Array.from({ length: 70 }, (_, i) => `<line y1="${i}" x2="1" y2="${i}" stroke="${hex(i)}"/>`)
+        const d = parseSvg(mmDoc(lines.join('')))
+        expect(d.layers).toHaveLength(64)
+        expect(d.layers[63]).toMatchObject({ id: 'layer-64', key: 'other', name: 'Other' })
+        expect(d.layers[63].geometry).toHaveLength(7)
+        expect(allGeometry(d)).toHaveLength(70)
+    })
+
+    it('keeps each hatch of the layer "Other" inside its own shape', () => {
+        const rects = Array.from({ length: 70 }, (_, i) => `<rect x="${i * 2}" width="1" height="1" fill="${hex(i)}"/>`)
+        const other = parseSvg(mmDoc(rects.join('')), true).layers.find(
+            (l) => l.id.startsWith('fill-') && l.key === 'other'
+        )!
+        expect(other.fills).toHaveLength(7)
+        other.fills!.forEach((fill, k) => {
+            const contours = other.geometry.slice(fill.start, fill.start + fill.count).map((g) => g.points)
+            const b = geometryBounds(hatch(contours, 0.2, 45, fill.rule).map((points) => ({ pen: 1, points })))!
+            expect(b.x).toBeGreaterThanOrEqual((63 + k) * 2 - 1e-9)
+            expect(b.x + b.w).toBeLessThanOrEqual((63 + k) * 2 + 1 + 1e-9)
+        })
+    })
+})
+
+describe('parseSvg curves of a small drawing', () => {
+    // The largest distance of the circle's polyline (points and segment middles) from the true circle, in mm.
+    function circleError(points: number[], cx: number, cy: number, r: number): number {
+        let worst = 0
+        for (let i = 0; i + 3 < points.length; i += 2) {
+            const mx = (points[i] + points[i + 2]) / 2
+            const my = (points[i + 1] + points[i + 3]) / 2
+            worst = Math.max(
+                worst,
+                Math.abs(Math.hypot(points[i] - cx, points[i + 1] - cy) - r),
+                Math.abs(Math.hypot(mx - cx, my - cy) - r)
+            )
+        }
+        return worst
+    }
+
+    it('keeps an icon circle within 0.05 mm when it is scaled up', () => {
+        const d = parseSvg(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" stroke="#000"/></svg>'
+        )
+        const r = (12 * 25.4) / 96
+        const error = circleError(d.layers[0].geometry[0].points, r, r, r)
+        // Fitted to 180 mm, and at Scale 1000 % (about 63.5 mm).
+        for (const scale of [180 / bounds(d).w, 10]) expect(error * scale).toBeLessThanOrEqual(0.05)
+    })
+
+    it('flattens a drawing larger than A3 at 0.05 mm, not coarser', () => {
+        const d = parseSvg(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1000mm" height="1000mm" viewBox="0 0 1000 1000"><circle cx="500" cy="500" r="500" stroke="#000"/></svg>'
+        )
+        const { points } = d.layers[0].geometry[0]
+        expect(points).toHaveLength(2 * 378)
+    })
+
+    it('refines a tiny circle to at most 8 times the points', () => {
+        // At the plain tolerance each of the four curves of this circle is one line: 5 points.
+        const d = parseSvg(mmDoc('<circle cx="1" cy="1" r="0.0005" stroke="#000"/>'))
+        expect(d.layers[0].geometry[0].points.length / 2).toBeLessThanOrEqual(8 * 5)
+    })
+
+    it('keeps the first result when the finer curves would pass the point budget', () => {
+        // 20,000 loops in a drawing under 6 mm: 16 points each at the plain tolerance, 128 at the finer one.
+        const d = parseSvg(mmDoc(`<path d="M0 0${' C 4 6 -4 6 0 0'.repeat(20_000)}" stroke="#000"/>`))
+        expect(d.layers[0].geometry[0].points).toHaveLength(2 * (20_000 * 16 + 1))
+        expect(d.warnings).toEqual([])
+    }, 60_000)
 })

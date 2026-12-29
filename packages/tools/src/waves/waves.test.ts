@@ -3,15 +3,19 @@ import { polylineLength } from '@xpen/vector/geometry'
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { ParamValue, Tool } from '../define'
+import { draftPrepare } from '../draft'
 import { compileGraph } from '../graph/compile'
+import { workBudget, ZERO_FIELD, type Field } from '../graph/field'
 import { structureOf } from '../graph/graph'
-import { wavesChain } from '../graph/splits'
+import { subGraphs, wavesChain } from '../graph/splits'
+import { expectRefusedTogether } from '../graph/test-nodes'
 import type { GraphStructure, Wire } from '../graph/types'
+import { gradientNode, octavesNode, rowNoiseNode } from '../nodes/patterns'
 import { defaultParams, visibleParams } from '../params'
 import { toolFor, tools, wavesTool } from '../registry'
 import { getTemplate } from '../templates'
 import { sharedSpecMismatches, variantsOf } from '../test-variants'
-import { waveColoursNode, waveRows, waveRowsNode, wavesSheet } from './waves'
+import { waveColoursNode, waveLinesNode, waveRows, wavesSheet } from './waves'
 
 type Params = Parameters<typeof wavesTool.lineArt>[0]
 
@@ -22,8 +26,9 @@ function defaults(over: Partial<Params> = {}): Params {
 
 const frame = { w: 100, h: 150 }
 const length = (g: { points: number[] }[]) => g.reduce((n, l) => n + polylineLength(l.points), 0)
-/** The rows of the Wave Rows node for the flat values of the tool. */
-const rowsOf = (p: Params, f = frame) => waveRows(p as Parameters<typeof waveRows>[0], f)
+/** The rows of the Wave Lines node for the flat values of the tool, with no wire into Pattern. */
+const rowsOf = (p: Params, pattern: Field = ZERO_FIELD) =>
+    waveRows(p as Parameters<typeof waveRows>[0], frame, pattern, workBudget())
 /** The prepared data of a node of the Waves template. */
 const dataOf = (data: unknown, id: string) => (data as Record<string, unknown>)[id]
 
@@ -222,6 +227,75 @@ describe('wavesTool', () => {
     })
 })
 
+describe('the pattern of Wave Lines', () => {
+    /** 5 straight rows: only the pattern moves them. */
+    const flat = defaults({ rows: 5, detail: 20, amplitude: 0, noiseAmp: 1, taper: 0, focus: 0 })
+    const spacing = 30
+    /** How far each point is above its row. */
+    const moves = (p: Params, pattern: Field) => {
+        const still = rowsOf({ ...p, noiseAmp: 0 })
+        return rowsOf(p, pattern).map((r, i) =>
+            r.points.filter((_, k) => k % 2 === 1).map((y, k) => still[i].points[2 * k + 1] - y)
+        )
+    }
+    const gradient = (angle: number) => gradientNode.lineArt({ shape: 'linear', angle }, { frame }, {}, undefined)
+
+    it('Review Focus 1: a gradient bends the rows from the first to the last', () => {
+        moves(flat, gradient(90)).forEach((row, i) => {
+            for (const move of row) expect(move).toBeCloseTo(spacing * 2 * (i / 5 - 0.5), 9)
+        })
+        for (const row of moves(flat, gradient(0))) {
+            expect(row[0]).toBeCloseTo(-spacing, 9)
+            expect(row.at(-1)).toBeCloseTo(spacing, 9)
+        }
+    })
+
+    it('without a pattern the rows are those of Noise Amp 0', () => {
+        const p = defaults({ rows: 7, detail: 50 })
+        expect(rowsOf(p)).toEqual(rowsOf({ ...p, noiseAmp: 0 }))
+    })
+
+    it('Noise Amp 0 reads no pattern', () => {
+        const heavy: Field = {
+            cost: () => Infinity,
+            sample: () => {
+                throw new Error('sampled')
+            },
+        }
+        expect(rowsOf({ ...flat, noiseAmp: 0 }, heavy)).toHaveLength(5)
+        expect(() => rowsOf(flat, heavy)).toThrow('too much calculation')
+    })
+
+    it('Review Focus 2: octaves over row noise', () => {
+        const p = defaults({ rows: 400, detail: 2000 })
+        const octaves = (field: Field) =>
+            octavesNode.lineArt({ octaves: 16, lacunarity: 2, gain: 1 }, { frame }, { field }, undefined)
+        const one = octaves(rowNoiseNode.lineArt(p, { frame }, {}, undefined))
+        // the cost only: the values are not calculated
+        const free = (field: Field): Field => ({ ...field, sample: ZERO_FIELD.sample })
+        for (const run of [draftPrepare, (fn: () => unknown) => fn()]) {
+            expect(() => run(() => rowsOf(p, free(one)))).not.toThrow()
+            expect(() => run(() => rowsOf(p, free(octaves(octaves(one)))))).toThrow('too much calculation')
+        }
+    })
+
+    it('a draft and a full result are refused together', () => {
+        const p = defaults({ rows: 400, detail: 2000 })
+        expectRefusedTogether((pattern, small) => rowsOf(small ? { ...p, noiseAmp: 0.1 } : p, pattern))
+    })
+
+    it('Review Focus 3: values that are not finite, and 1e300', () => {
+        const values = [NaN, Infinity, -Infinity, 1e300, -1e300]
+        const pattern: Field = {
+            cost: () => 1,
+            sample: (at, _ctx, out) => at.x.forEach((_, k) => void (out[k] = values[k % 5])),
+        }
+        for (const row of moves({ ...flat, noiseAmp: 10 }, pattern)) {
+            row.slice(0, 5).forEach((move, k) => expect(move).toBeCloseTo([0, 0, 0, 1e6, -1e6][k], 6))
+        }
+    })
+})
+
 describe('the Waves chain', () => {
     const rowKeys = Object.keys(wavesSheet)
         .slice(0, 26)
@@ -238,13 +312,18 @@ describe('the Waves chain', () => {
         'colorSpace',
     ]
 
-    it('Wave Rows has the 25 row keys of the sheet and Wave Colours the 9 colour keys, with the same spec objects', () => {
+    it('the two row nodes have the 25 row keys of the sheet, Wave Colours the 9 colour keys, same spec objects', () => {
         expect(rowKeys).toHaveLength(25)
         expect(rowKeys.at(-1)).toBe('focusCenter')
-        expect(Object.keys(waveRowsNode.params)).toEqual(rowKeys)
+        expect(Object.keys(subGraphs.get('wave-rows')!.keys)).toEqual(rowKeys)
+        const noiseKeys = Object.keys(rowNoiseNode.params)
+        expect(noiseKeys).toHaveLength(3)
+        expect(Object.keys(waveLinesNode.params)).toEqual(rowKeys.filter((key) => !noiseKeys.includes(key)))
         expect(Object.keys(waveColoursNode.params)).toEqual(colourKeys)
         const sheet = wavesSheet as Record<string, unknown>
-        for (const [key, spec] of Object.entries(waveRowsNode.params)) expect(spec).toBe(sheet[key])
+        for (const { params } of [waveLinesNode, rowNoiseNode]) {
+            for (const [key, spec] of Object.entries(params)) expect(spec).toBe(sheet[key])
+        }
         for (const [key, spec] of Object.entries(waveColoursNode.params)) expect(spec).toBe(sheet[key])
     })
 
@@ -252,7 +331,7 @@ describe('the Waves chain', () => {
         expect(sharedSpecMismatches(wavesSheet, wavesChain)).toEqual({ checked: 14, mismatches: [] })
     })
 
-    it('prepares the rows in the Wave Rows node; with Fill off Hidden Lines keeps no second copy', async () => {
+    it('prepares the rows in the Wave Lines node; with Fill off Hidden Lines keeps no second copy', async () => {
         const p = defaults({ fill: false, rows: 5 })
         const data = await wavesTool.prepare!(p, { frame })
         expect(Object.keys(data as object)).toEqual(['core', 'core-hidden'])
@@ -318,8 +397,8 @@ describe('the Waves nodes in odd graphs', () => {
     }
     const paths = (n: number) => Array<string>(n).fill('path')
 
-    it('runs Wave Rows straight into Ramp Colours: every row, a fill and a stroke each', async () => {
-        const { counts, calls } = await run(chain('wave-rows', 'ramp-colours'))
+    it('runs Wave Lines straight into Ramp Colours: every row, a fill and a stroke each', async () => {
+        const { counts, calls } = await run(chain('wave-lines', 'ramp-colours'))
         expect(counts).toEqual([60, 60])
         expect(calls).toEqual(paths(120))
     })
@@ -333,8 +412,8 @@ describe('the Waves nodes in odd graphs', () => {
         expect(calls.every((c) => c === 'ellipse')).toBe(true)
     })
 
-    it('runs Wave Rows into Join Lines: the lines are whole, nothing joins', async () => {
-        const { counts, calls } = await run(chain('wave-rows', 'join-lines', 'wave-colours'))
+    it('runs Wave Lines into Join Lines: the lines are whole, nothing joins', async () => {
+        const { counts, calls } = await run(chain('wave-lines', 'join-lines', 'wave-colours'))
         expect(counts).toEqual([60, 60])
         expect(calls).toEqual(paths(120))
     })

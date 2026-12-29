@@ -1,20 +1,28 @@
 import {
     addNode,
-    connect,
+    addSubGraph,
+    connectWithValue,
+    duplicateItems,
     getNodeType,
     getTemplate,
     graphFromValues,
+    groupItems,
     isImageValue,
     missingNodeTypes,
     modesOf,
     moveNodes,
     removeNodes,
     removeWires,
+    renameGroup,
     sanitizeGraph,
     sanitizeParams,
     setExposed,
+    showOnGroup,
+    showSocket,
+    subGraphs,
     templates,
     toolOf,
+    ungroup,
     valuesOf,
     withoutFiles,
     withValue,
@@ -22,6 +30,7 @@ import {
     type Graph,
     type ImportFile,
     type Mode,
+    type ParamSchema,
     type ParamValue,
     type Template,
     type Wire,
@@ -71,16 +80,31 @@ export interface StudioState {
     /** The working graph becomes the template's graph. */
     resetParams(templateId: string): void
     // Graph edits of a template's working graph: each is one undo step, and none when the graph stays the same.
-    /** Adds a node of `type` at `at` (id `n<k>`). */
-    addNode(templateId: string, type: string, at: { x: number; y: number }): void
-    /** Removes the nodes (never the output node) with their wires and pins, and the wires. */
-    removeElements(templateId: string, nodeIds: readonly string[], wires: readonly Wire[]): void
+    /** Adds a node of `type` (a group for a type in `subGraphs`) at `at`, in `group` (none: the top level). */
+    addNode(templateId: string, type: string, at: { x: number; y: number }, group?: string | null): void
+    /** Removes the nodes (never the output node) and the groups `ids` with their wires and pins, and the wires. */
+    removeElements(templateId: string, ids: readonly string[], wires: readonly Wire[]): void
     /** A drag: like setParam, moves inside a gesture or within 400 ms of each other are one undo step. */
     moveNodes(templateId: string, moves: readonly { id: string; x: number; y: number }[]): void
-    /** Adds the wire when the graph stays valid; it replaces the wire into the same socket. */
+    /**
+     * Adds the wire when the graph stays valid; it replaces the wire into the same socket. A new number node takes the
+     * value of the param.
+     */
     connect(templateId: string, wire: Wire): void
+    /** Shows or hides the socket of the number param `key` of a node; a wired one stays. */
+    showSocket(templateId: string, node: string, key: string, on: boolean): void
     /** Pins (`on`) or unpins the params `keys` (`<nodeId>.<paramKey>`). */
     setExposed(templateId: string, keys: readonly string[], on: boolean): void
+    /** Puts the nodes and groups `ids`, all of one level, in a new group on that level. */
+    groupItems(templateId: string, ids: readonly string[]): void
+    /** Removes the group `id`; its content goes one level up. */
+    ungroup(templateId: string, id: string): void
+    /** An empty name is ignored, a long one is cut. */
+    renameGroup(templateId: string, id: string, name: string): void
+    /** Stores a socket (`input`, or the output when absent) on the border of `group`, or takes it away. */
+    showOnGroup(templateId: string, group: string, socket: { node: string; input?: string }, on: boolean): void
+    /** Copies the nodes (never the output node) and the groups `ids`. */
+    duplicateItems(templateId: string, ids: readonly string[]): void
     /**
      * Removes the working graph and offset copies of a user template (no effect for a built-in id) and clears the undo
      * history, so that no undo brings the graph back. When it is selected, the first template is selected.
@@ -357,11 +381,24 @@ export const useStudio = create<StudioState>()(
                     const template = findTemplate(templateId)
                     if (template) editGraph(templateId, () => template.graph)
                 },
-                addNode(templateId, type, at) {
-                    editGraph(templateId, (graph) => addNode(graph, type, at))
+                addNode(templateId, type, at, group) {
+                    editGraph(templateId, (graph) => {
+                        const next = subGraphs.has(type)
+                            ? addSubGraph(graph, type, at, group)
+                            : addNode(graph, type, at, getNodeType, group)
+                        // A seed of its own: two nodes with the default seed would give the same pattern. The new nodes
+                        // are the last ones.
+                        for (const node of next.nodes.slice(graph.nodes.length)) {
+                            const specs: ParamSchema = getNodeType(node.type)!.params
+                            for (const [key, spec] of Object.entries(specs)) {
+                                if (spec.kind === 'seed') node.params[key] = Math.random()
+                            }
+                        }
+                        return next
+                    })
                 },
-                removeElements(templateId, nodeIds, wires) {
-                    editGraph(templateId, (graph) => removeWires(removeNodes(graph, nodeIds), wires))
+                removeElements(templateId, ids, wires) {
+                    editGraph(templateId, (graph) => removeWires(removeNodes(graph, ids), wires))
                 },
                 moveNodes(templateId, moves) {
                     dragEdit = true
@@ -372,10 +409,28 @@ export const useStudio = create<StudioState>()(
                     }
                 },
                 connect(templateId, wire) {
-                    editGraph(templateId, (graph) => connect(graph, wire))
+                    editGraph(templateId, (graph) => connectWithValue(graph, wire))
+                },
+                showSocket(templateId, node, key, on) {
+                    editGraph(templateId, (graph) => showSocket(graph, node, key, on))
                 },
                 setExposed(templateId, keys, on) {
                     editGraph(templateId, (graph) => setExposed(graph, keys, on))
+                },
+                groupItems(templateId, ids) {
+                    editGraph(templateId, (graph) => groupItems(graph, ids))
+                },
+                ungroup(templateId, id) {
+                    editGraph(templateId, (graph) => ungroup(graph, id))
+                },
+                renameGroup(templateId, id, name) {
+                    editGraph(templateId, (graph) => renameGroup(graph, id, name))
+                },
+                showOnGroup(templateId, group, socket, on) {
+                    editGraph(templateId, (graph) => showOnGroup(graph, group, socket, on))
+                },
+                duplicateItems(templateId, ids) {
+                    editGraph(templateId, (graph) => duplicateItems(graph, ids))
                 },
                 dropTemplate(id) {
                     if (getTemplate(id)) return

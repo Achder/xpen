@@ -61,6 +61,15 @@ export function mapPoints(g: Geometry, f: (x: number, y: number) => [number, num
 
 const MAX_ELLIPSE_SEGMENTS = 4096
 
+// How many segments `flattenEllipse` uses.
+export function ellipseSegments(rx: number, ry: number, tolerance: number, maxSegment = Infinity): number {
+    const r = Math.max(rx, ry)
+    const ratio = Math.min(1, Math.max(-1, 1 - tolerance / r))
+    // Points are evenly spaced in angle, so the longest chord is under 2πr / n.
+    const byLength = maxSegment > 0 ? Math.ceil((2 * Math.PI * r) / maxSegment) : 0
+    return Math.min(MAX_ELLIPSE_SEGMENTS, Math.max(8, Math.ceil(Math.PI / Math.acos(ratio)), byLength))
+}
+
 // Closed ring (last point equals first) approximating an ellipse so the chord sagitta stays within `tolerance`.
 // Rotation is in degrees about (cx, cy), in the same direction as the SVG target's rotate().
 // With `maxSegment`, no chord is longer than it either: short chords keep large curves smooth on the plotter.
@@ -79,11 +88,7 @@ export function flattenEllipse(
     }
     if (!(tolerance > 0)) throw new RangeError(`flattenEllipse: tolerance must be > 0, got ${tolerance}`)
     if (rx < 0 || ry < 0) throw new RangeError(`flattenEllipse: radii must be >= 0, got ${rx}, ${ry}`)
-    const r = Math.max(rx, ry)
-    const ratio = Math.min(1, Math.max(-1, 1 - tolerance / r))
-    // Points are evenly spaced in angle, so the longest chord is under 2πr / n.
-    const byLength = maxSegment > 0 ? Math.ceil((2 * Math.PI * r) / maxSegment) : 0
-    const n = Math.min(MAX_ELLIPSE_SEGMENTS, Math.max(8, Math.ceil(Math.PI / Math.acos(ratio)), byLength))
+    const n = ellipseSegments(rx, ry, tolerance, maxSegment)
     const rot = (rotationDeg * Math.PI) / 180
     const cos = Math.cos(rot)
     const sin = Math.sin(rot)

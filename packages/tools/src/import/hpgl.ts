@@ -2,6 +2,8 @@ import { dedupePoints, ImportError, LayerCollector, NO_SHAPES_WARNING, type Impo
 
 const UNREADABLE = 'This file is not readable HPGL.'
 const UNITS_PER_MM = 40
+// The same 1e9 mm bound as in the SVG reader, in plotter units.
+const MAX_COORD = 1e9 * UNITS_PER_MM
 const COMMAND = /([A-Za-z]{2})([^A-Za-z;]*)/g
 const LABEL_TERMINATOR = '\x03'
 const SUPPORTED = new Set(['IN', 'DF', 'SP', 'PA', 'PR', 'PU', 'PD'])
@@ -10,11 +12,14 @@ const MAX_LISTED_IGNORED = 8
 const BINARY = /[\x00-\x02\x04-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]/
 
 function numbers(params: string): number[] {
-    return params
-        .split(/[\s,]+/)
-        .filter(Boolean)
-        .map(Number)
-        .filter(Number.isFinite)
+    return (
+        params
+            .split(/[\s,]+/)
+            .filter(Boolean)
+            .map(Number)
+            // Infinity stays: dropping it would shift every later x/y pair.
+            .filter((n) => !Number.isNaN(n))
+    )
 }
 
 // Plotter units (y up) to drawing mm (y down). `|| 0` turns -0 into 0.
@@ -36,21 +41,33 @@ export function parseHpgl(text: string): ImportedDrawing {
     let y = 0
     // The stroke being drawn; non-null exactly while the pen is down.
     let stroke: number[] | null = null
+    // Whether that stroke has a point out of range.
+    let bad = false
+    let skipped = 0
 
+    // Written with `!` so that NaN (Infinity - Infinity) is out of range too.
+    const outOfRange = () => !(Math.abs(x) <= MAX_COORD && Math.abs(y) <= MAX_COORD)
     const endStroke = () => {
         if (stroke && pen > 0) {
-            layers.add(`pen:${pen}`, `Pen ${pen}`, dedupePoints(stroke))
+            if (bad) skipped++
+            else layers.add(`pen:${pen}`, `Pen ${pen}`, dedupePoints(stroke))
         }
         stroke = null
     }
     const moveTo = (nx: number, ny: number) => {
         x = nx
         y = ny
-        stroke?.push(...toMm(x, y))
+        if (stroke) {
+            bad ||= outOfRange()
+            stroke.push(...toMm(x, y))
+        }
     }
     const setPen = (down: boolean) => {
         if (!down) endStroke()
-        else if (!penDown) stroke = toMm(x, y)
+        else if (!penDown) {
+            stroke = toMm(x, y)
+            bad = outOfRange()
+        }
         penDown = down
     }
     const movePairs = (args: number[]) => {
@@ -82,7 +99,7 @@ export function parseHpgl(text: string): ImportedDrawing {
                 break
             case 'SP':
                 setPen(false)
-                pen = Math.trunc(args[0] ?? 0)
+                pen = Math.trunc(args.find(Number.isFinite) ?? 0)
                 break
             case 'PA':
             case 'PR':
@@ -106,6 +123,7 @@ export function parseHpgl(text: string): ImportedDrawing {
         const more = ignored.length - MAX_LISTED_IGNORED
         warnings.push(`Ignored HPGL commands: ${listed}${more > 0 ? ` and ${more} more` : ''}.`)
     }
+    if (skipped > 0) warnings.push(`${skipped} HPGL stroke(s) with coordinates out of range skipped.`)
     const result = layers.layers
     if (result.length === 0) warnings.push(NO_SHAPES_WARNING)
     return { format: 'hpgl', layers: result, warnings }

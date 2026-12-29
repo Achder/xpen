@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
+import { noRun } from '../graph/test-nodes'
 import { defineNode, type NodeLookup, type ShapeLines } from '../graph/types'
 import { defaultParams } from '../params'
 import { edgesBelow } from '../rows'
@@ -22,14 +23,14 @@ const params = (over: Partial<Params> = {}): Params => ({
     ...over,
 })
 const prepare = (v: ShapeLines, p: Params) =>
-    hatchNode.prepare!(p, ctx, { shapes: v }) as Parameters<typeof hatchNode.lineArt>[3]
+    hatchNode.prepare!(p, ctx, { shapes: v }, noRun) as Parameters<typeof hatchNode.lineArt>[3]
 const run = (v: ShapeLines, over: Partial<Params> = {}) => {
     const p = params(over)
     return hatchNode.lineArt(p, ctx, { shapes: v }, prepare(v, p))
 }
 const rows = (contour: number[], angle = 0) => hatch([contour], 1, angle)
 const hidden = (v: ShapeLines) => {
-    const data = hiddenLinesNode.prepare!({}, ctx, { shapes: v })
+    const data = hiddenLinesNode.prepare!({}, ctx, { shapes: v }, noRun)
     return hiddenLinesNode.lineArt({}, ctx, { shapes: v }, data as never)
 }
 
@@ -210,6 +211,13 @@ describe('hatch node', () => {
             const only = hidden(run(v, { headingStyle: 'hatchOnly', hatchAngle: 30 }))
             expect(only.lines).toEqual(hatched(hidden(run(v, { hatchAngle: 30 }))))
         })
+    })
+
+    it('keeps the flag of shapes that hide the area below them', () => {
+        const lines = [A, OPEN].map((points, part) => ({ part, points }))
+        const out = run({ count: 2, lines, hides: true, below: true })
+        expect(out.lines.length).toBeGreaterThan(2)
+        expect(out.below).toBe(true)
     })
 
     it('throws in prepare when the hatch is too large', () => {

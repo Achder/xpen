@@ -21,6 +21,13 @@ describe('foundation nodes', () => {
         for (const t of nodeTypes.values()) expect(Object.hasOwn(t.params, 'penMode')).toBe(t.output === null)
     })
 
+    it('no node type has an input and a param with one key', () => {
+        // a wire names an input or a param by its key only
+        for (const t of nodeTypes.values()) {
+            expect(t.inputs.filter((i) => Object.hasOwn(t.params, i.key)).map((i) => `${t.type}.${i.key}`)).toEqual([])
+        }
+    })
+
     it('merges the back art, then the front art', () => {
         const a = coreNode(lineTool('a', [0, 0, 1, 1]))
         const b = coreNode(lineTool('b', [2, 2, 3, 3]))

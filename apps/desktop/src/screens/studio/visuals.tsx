@@ -25,11 +25,15 @@ const sine =
     (u: number) =>
         MID - amp * Math.sin(u * cycles * 2 * Math.PI + phase)
 
-function Strip({ children }: { children: ReactNode }) {
+/**
+ * The drawing fills the row at the same height, also in a control that takes the full row: it stretches, its strokes do
+ * not (`A`, `F`). `shape`: a circle or a page would become another shape, so it stays as it is, in the middle.
+ */
+function Strip({ shape = false, children }: { shape?: boolean; children: ReactNode }) {
     return (
         <svg
             viewBox={`0 0 ${W} ${H}`}
-            preserveAspectRatio="xMinYMid meet"
+            preserveAspectRatio={shape ? 'xMidYMid meet' : 'none'}
             aria-hidden="true"
             className="h-6 w-full overflow-visible"
             fill="none"
@@ -41,8 +45,16 @@ function Strip({ children }: { children: ReactNode }) {
     )
 }
 
-const A = { className: 'stroke-accent', strokeWidth: 1.5 } // the value
-const F = { className: 'stroke-line', strokeWidth: 1 } // the frame of reference
+const A = { className: 'stroke-accent', strokeWidth: 1.5, vectorEffect: 'non-scaling-stroke' } as const // the value
+const F = { className: 'stroke-line', strokeWidth: 1, vectorEffect: 'non-scaling-stroke' } as const // the frame of reference
+
+/**
+ * A dot that stays round in a stretched strip: the round caps of a very short line. Not of length 0: that is a special
+ * case, which not every engine draws the same.
+ */
+const Dot = ({ x, y, r }: { x: number; y: number; r: number }) => (
+    <path d={`M${x} ${y}h0.01`} {...A} strokeWidth={2 * r} />
+)
 
 export interface ValueVisualProps {
     kind: Visual
@@ -81,7 +93,7 @@ export function ValueVisual({ kind, value, min, max }: ValueVisualProps) {
                 <Strip>
                     <path d={curve(sine(2, 8))} {...F} />
                     <path d={curve(sine(2, 8, p))} {...A} />
-                    <circle cx={2} cy={sine(2, 8, p)(0)} r={2.5} className="fill-accent" />
+                    <Dot x={2} y={sine(2, 8, p)(0)} r={2.5} />
                 </Strip>
             )
         }
@@ -121,7 +133,7 @@ export function ValueVisual({ kind, value, min, max }: ValueVisualProps) {
             )
         case 'size':
             return (
-                <Strip>
+                <Strip shape>
                     <circle cx={W / 2} cy={MID} r={11} {...F} strokeDasharray="2 2" />
                     <circle cx={W / 2} cy={MID} r={0.8 + t * 10.2} {...A} />
                 </Strip>
@@ -178,7 +190,7 @@ export function ValueVisual({ kind, value, min, max }: ValueVisualProps) {
         case 'skew': {
             const d = s * 14
             return (
-                <Strip>
+                <Strip shape>
                     <rect x={W / 2 - 22} y={3} width={44} height={H - 6} {...F} strokeDasharray="2 2" />
                     <path
                         d={`M${W / 2 - 22 + d} 3 L${W / 2 + 22 + d} 3 L${W / 2 + 22 - d} ${H - 3} L${W / 2 - 22 - d} ${H - 3} Z`}
@@ -194,7 +206,7 @@ export function ValueVisual({ kind, value, min, max }: ValueVisualProps) {
                     <line x1={6} x2={W - 6} y1={MID} y2={MID} {...F} />
                     <line x1={W / 2} x2={W / 2} y1={MID - 5} y2={MID + 5} {...F} />
                     <line x1={W / 2} x2={x} y1={MID} y2={MID} {...A} />
-                    <circle cx={x} cy={MID} r={3.5} className="fill-accent" />
+                    <Dot x={x} y={MID} r={3.5} />
                 </Strip>
             )
         }
@@ -203,7 +215,7 @@ export function ValueVisual({ kind, value, min, max }: ValueVisualProps) {
             const bh = H - 2
             const m = t * 9
             return (
-                <Strip>
+                <Strip shape>
                     <rect x={W / 2 - bw / 2} y={1} width={bw} height={bh} rx={1} {...F} />
                     <rect
                         x={W / 2 - bw / 2 + m}
@@ -285,14 +297,14 @@ export function ValueVisual({ kind, value, min, max }: ValueVisualProps) {
                 return `${f(W / 2 + 10.5 * Math.cos(a))},${f(MID + 10.5 * Math.sin(a))}`
             })
             return (
-                <Strip>
+                <Strip shape>
                     <polygon points={pts.join(' ')} {...A} />
                 </Strip>
             )
         }
         case 'stretch':
             return (
-                <Strip>
+                <Strip shape>
                     <circle cx={W / 2} cy={MID} r={10} {...F} strokeDasharray="2 2" />
                     <ellipse cx={W / 2} cy={MID} rx={10 * Math.pow(2, s * 1.6)} ry={10} {...A} />
                 </Strip>

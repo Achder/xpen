@@ -1,6 +1,6 @@
 import type { PenStyle } from '@xpen/vector/line-art-svg'
 import { describe, expect, it } from 'vitest'
-import { layerPensForFile, matchLayerPens, nearestPen } from './match-pens'
+import { layerPensForFile, matchLayerPens, nearestPen, samePenMap } from './match-pens'
 
 const pens: PenStyle[] = [
     { color: '#111111', widthMm: 0.3 },
@@ -54,5 +54,19 @@ describe('layerPensForFile', () => {
             handled: next,
             layerPens: {},
         })
+    })
+})
+
+describe('samePenMap', () => {
+    it('is true for the same pens in a different object', () => {
+        expect(samePenMap({}, {})).toBe(true)
+        expect(samePenMap({ a: 1, b: 2 }, { b: 2, a: 1 })).toBe(true)
+    })
+    it('is false for another pen, a missing layer or an extra layer', () => {
+        expect(samePenMap({ a: 1 }, { a: 2 })).toBe(false)
+        expect(samePenMap({ a: 1 }, { a: 1, b: 1 })).toBe(false)
+        expect(samePenMap({ a: 1, b: 1 }, { a: 1 })).toBe(false)
+        expect(samePenMap({ b: 1 }, { a: 1 })).toBe(false)
+        expect(samePenMap(null, {})).toBe(false)
     })
 })

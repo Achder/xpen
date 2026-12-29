@@ -171,6 +171,9 @@ test('a stored user template with an old Displace core and a Merge node loads; t
     expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
         [
             'core',
+            'core-hills',
+            'core-warp',
+            'core-freq',
             'core-fill',
             'core-hidden',
             'core-pens',
@@ -183,7 +186,8 @@ test('a stored user template with an old Displace core and a Merge node loads; t
             'border',
         ].sort()
     )
-    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('displaced-rows')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('lifted-rows')
+    expect(t.graph.groups!.map((g) => g.name)).toEqual(['Displaced Rows'])
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.flat).toBe(false)
     const merge = t.graph.wires.filter((w) => w.to === 'n1')
     expect(merge.map((w) => [w.from, w.input]).sort()).toEqual([
@@ -222,6 +226,9 @@ test('a stored user template with an old Fabric core and a Merge node loads; the
     expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
         [
             'core',
+            'core-folds',
+            'core-ripples',
+            'core-bend',
             'core-hidden',
             'core-pens',
             'core-join',
@@ -233,7 +240,8 @@ test('a stored user template with an old Fabric core and a Merge node loads; the
             'plot',
         ].sort()
     )
-    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('fabric-sheet')
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('cloth')
+    expect(t.graph.groups!.map((g) => g.name)).toEqual(['Fabric Sheet'])
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.fill).toBe(false)
     expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.columnPen).toBe(3)
     expect(
@@ -270,10 +278,9 @@ test('a stored user template with an old Knot core and a Merge node loads; the M
 
 test('a stored user template with an old Grid core and a Merge node loads; the Merge wires come from core-colours', async () => {
     const t = await loadWithMerge('grid', { ...OLD_GRID_CORE, fill: false, columnPen: 3 }, OLD_GRID_PINNED)
-    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual(
-        ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours', 'n1', 'place', 'border', 'plot'].sort()
-    )
-    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('warped-grid')
+    expect(t.graph.nodes.map((n) => n.id).sort()).toEqual([...grid.nodes.map((n) => n.id), 'n1'].sort())
+    expect(t.graph.groups).toEqual(grid.groups)
+    expect(t.graph.nodes.find((n) => n.id === 'core')!.type).toBe('grid-lines')
     expect(t.graph.nodes.find((n) => n.id === 'core')!.params.fill).toBe(false)
     expect(t.graph.nodes.find((n) => n.id === 'core-pens')!.params.columnPen).toBe(3)
     expect(

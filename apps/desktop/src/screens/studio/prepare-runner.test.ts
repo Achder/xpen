@@ -1,4 +1,4 @@
-import { defaultParams, defineTool, gridTool, type GraphStructure } from '@xpen/tools'
+import { defaultParams, defineTool, gridTool, swirlyTool, type GraphStructure } from '@xpen/tools'
 import { packGeometry } from '@xpen/vector/packed'
 import { expect, test } from 'vitest'
 import { createPrepareRunner, SupersededError, type WorkerLike } from './prepare-runner'
@@ -26,6 +26,10 @@ class FakeWorker implements WorkerLike {
     }
     respond(data: unknown, index = this.posted.length - 1) {
         this.onmessage?.({ data: { id: this.posted[index].id, ok: true, data } })
+    }
+    /** Answers with a coarse draft. */
+    rough(index = this.posted.length - 1) {
+        this.onmessage?.({ data: { id: this.posted[index].id, ok: true, data: 'rough', coarse: true } })
     }
     fail(error: string, index = this.posted.length - 1) {
         this.onmessage?.({ data: { id: this.posted[index].id, ok: false, error } })
@@ -163,6 +167,21 @@ test('a full prepare for other inputs replaces a stale one in flight on a new wo
     await expect(fresh).resolves.toEqual({ data: 'fresh', coarse: false })
 })
 
+test('a draft of another tool replaces the one in flight on a new worker', async () => {
+    const { runner, workers } = setup()
+    void runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
+    // workers[1] is the refine worker, started by the warm-up.
+    workers[1].respond('warm')
+    const stale = runner.runDraft(gridTool, { xShapes: 2 }, frame)
+    const fresh = runner.runDraft(swirlyTool, {}, frame)
+    expect(workers.map((w) => w.terminated)).toEqual([true, false, false])
+    await expect(stale).rejects.toBeInstanceOf(SupersededError)
+    expect(workers[2].posted.map((m) => m.structure)).toEqual([swirlyTool.structure])
+    workers[2].respond('fresh')
+    await expect(fresh).resolves.toEqual({ data: 'fresh', coarse: false })
+})
+
 test('a stopped worker that fails after a restart does not touch the new request', async () => {
     const { runner, workers } = setup()
     const stale = runner.run(gridTool, { xShapes: 1 }, frame)
@@ -201,9 +220,9 @@ test('an error response rejects with its message and the queue moves on', async 
 test('without a worker factory a worker tool runs inline', async () => {
     const runner = createPrepareRunner(null)
     const values = { ...defaultParams(gridTool.params), xShapes: 2, yShapes: 2, octaves: 1 }
-    const data = (await runner.run(gridTool, values, frame)).data as { core: { displacement: Float32Array } }
-    expect(data.core.displacement).toBeInstanceOf(Float32Array)
-    expect(data.core.displacement).toHaveLength(2 * 2 * 2)
+    const data = (await runner.run(gridTool, values, frame)).data as Record<string, { displacement: Float32Array }>
+    expect(data['core-displace'].displacement).toBeInstanceOf(Float32Array)
+    expect(data['core-displace'].displacement).toHaveLength(2 * 2 * 2)
 })
 
 test('dispose terminates both workers and rejects every pending request', async () => {
@@ -248,9 +267,11 @@ test('a request that cannot be posted rejects and the queue moves on', async () 
 
 test('a crashed worker rejects the in-flight request and a queued one runs on a new worker', async () => {
     const { runner, workers } = setup()
+    void runner.runDraft(gridTool, { xShapes: 0 }, frame)
+    // workers[1] is the refine worker, started by the warm-up.
+    workers[0].rough()
     const a = runner.runDraft(gridTool, { xShapes: 1 }, frame)
     const b = runner.runDraft(gridTool, { xShapes: 2 }, frame)
-    // workers[1] is the refine worker, started by the warm-up.
     workers[0].onerror?.({ message: 'Uncaught RangeError: Invalid array length' })
     await expect(a).rejects.toThrow('The preview worker stopped: Uncaught RangeError: Invalid array length')
     expect(workers[0].terminated).toBe(true)
@@ -291,19 +312,20 @@ test('an unreadable worker message rejects the in-flight request with a readable
     await expect(b).resolves.toEqual({ data: 'B', coarse: false })
 })
 
-test('the first draft of a tool also warms the idle refine worker; nobody gets that result', async () => {
+test('the first coarse draft of a tool also warms the idle refine worker; nobody gets that result', async () => {
     const { runner, workers } = setup()
     const draft = runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
     expect(workers).toHaveLength(2)
     const [interactive, refine] = workers
     expect(interactive.posted.map((m) => [m.params.xShapes, m.draft])).toEqual([[1, true]])
     expect(refine.posted.map((m) => [m.params.xShapes, m.draft])).toEqual([[1, true]])
     refine.respond('warm')
-    interactive.respond('D')
-    await expect(draft).resolves.toEqual({ data: 'D', coarse: false })
+    await expect(draft).resolves.toEqual({ data: 'rough', coarse: true })
 
     // Once per tool and refine worker.
     void runner.runDraft(gridTool, { xShapes: 2 }, frame)
+    interactive.rough()
     expect(refine.posted).toHaveLength(1)
     const full = runner.run(gridTool, { xShapes: 2 }, frame)
     refine.respond('F')
@@ -313,6 +335,7 @@ test('the first draft of a tool also warms the idle refine worker; nobody gets t
 test('a full request during the warm-up waits for it instead of restarting the worker', async () => {
     const { runner, workers } = setup()
     void runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
     const refine = workers[1]
     const full = runner.run(gridTool, { xShapes: 2 }, frame)
     expect(refine.terminated).toBe(false)
@@ -329,10 +352,10 @@ test('a full request during the warm-up waits for it instead of restarting the w
 test('a failed warm-up surfaces no error and the refine lane still works', async () => {
     const { runner, workers } = setup()
     const draft = runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
     workers[1].onerror?.({ message: 'crashed while warming' })
     expect(workers[1].terminated).toBe(true)
-    workers[0].respond('D')
-    await expect(draft).resolves.toEqual({ data: 'D', coarse: false })
+    await expect(draft).resolves.toEqual({ data: 'rough', coarse: true })
     const full = runner.run(gridTool, { xShapes: 1 }, frame)
     expect(workers).toHaveLength(3)
     workers[2].respond('F')
@@ -343,7 +366,8 @@ test('a busy refine worker is not warmed; a restarted one is warmed again', asyn
     const { runner, workers } = setup()
     const stale = runner.run(gridTool, { xShapes: 1 }, frame)
     void runner.runDraft(gridTool, { xShapes: 2 }, frame)
-    const [first] = workers
+    const [first, interactive] = workers
+    interactive.rough()
     expect(first.posted).toHaveLength(1)
     // A restart: the new refine worker has not been warmed up yet.
     const full = runner.run(gridTool, { xShapes: 3 }, frame)
@@ -352,8 +376,60 @@ test('a busy refine worker is not warmed; a restarted one is warmed again', asyn
     second.respond('F')
     await expect(full).resolves.toEqual({ data: 'F', coarse: false })
     void runner.runDraft(gridTool, { xShapes: 4 }, frame)
+    interactive.rough()
     expect(second.posted.map((m) => [m.params.xShapes, m.draft])).toEqual([
         [3, false],
         [4, true],
     ])
+})
+
+test('a draft that is not coarse starts no warm-up', async () => {
+    const { runner, workers } = setup()
+    const draft = runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].respond('D')
+    await expect(draft).resolves.toEqual({ data: 'D', coarse: false })
+    expect(workers).toHaveLength(1)
+    expect(workers[0].posted).toHaveLength(1)
+})
+
+test('a full request of another tool stops a warm-up', async () => {
+    const { runner, workers } = setup()
+    void runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
+    const full = runner.run(swirlyTool, {}, frame)
+    expect(workers.map((w) => w.terminated)).toEqual([false, true, false])
+    expect(workers[2].posted.map((m) => [m.structure, m.draft])).toEqual([[swirlyTool.structure, false]])
+    workers[2].respond('F')
+    await expect(full).resolves.toEqual({ data: 'F', coarse: false })
+})
+
+test('a draft of another tool stops a warm-up', () => {
+    const { runner, workers } = setup()
+    void runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
+    void runner.runDraft(swirlyTool, {}, frame)
+    expect(workers.map((w) => w.terminated)).toEqual([false, true])
+    workers[0].rough()
+    expect(workers).toHaveLength(3)
+    expect(workers[2].posted.map((m) => [m.structure, m.draft])).toEqual([[swirlyTool.structure, true]])
+})
+
+test('a full request that waits for a warm-up still runs when a draft of another tool stops the warm-up', async () => {
+    const { runner, workers } = setup()
+    void runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    workers[0].rough()
+    const full = runner.run(gridTool, { xShapes: 1 }, frame)
+    void runner.runDraft(swirlyTool, {}, frame)
+    expect(workers[1].terminated).toBe(true)
+    workers[2].respond('F')
+    await expect(full).resolves.toEqual({ data: 'F', coarse: false })
+})
+
+test('a coarse answer after dispose starts no worker', async () => {
+    const { runner, workers } = setup()
+    const draft = runner.runDraft(gridTool, { xShapes: 1 }, frame)
+    runner.dispose()
+    workers[0].rough()
+    await expect(draft).rejects.toBeInstanceOf(SupersededError)
+    expect(workers).toHaveLength(1)
 })

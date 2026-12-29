@@ -13,6 +13,10 @@
     --color-ok: #3ddc84;
     --color-warn: #ffb020;
     --color-danger: #ff5c5c;
+    --color-wire-shapes: #5aa9ff;
+    --color-wire-field: #c792ff;
+    --color-wire-points: #35c9c0;
+    --color-wire-number: #e5d04a;
     --font-sans: 'Rethink Sans Variable', system-ui, sans-serif;
     --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 }

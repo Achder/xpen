@@ -172,11 +172,31 @@ describe('makeCityIo geocode', () => {
         const f = vi.fn(async () => reply({}, 503))
         await expect(makeCityIo(f as unknown as typeof fetch, 0).geocode('x')).rejects.toThrow('HTTP 503')
     })
+
+    const answer = (coordinates: unknown) =>
+        makeCityIo((async () => reply({ features: [{ geometry: { coordinates } }] })) as unknown as typeof fetch, 0)
+
+    it.each([
+        ['latitude 90', [11.5, 90]],
+        ['latitude -90', [11.5, -90]],
+        ['longitude 1e300', [1e300, 48.1]],
+        ['NaN', [NaN, 48.1]],
+        ['strings', ['11.5', '48.1']],
+        ['a one-item list', [11.5]],
+        ['a number', 5],
+        ['an object', {}],
+    ])('gives null for %s', async (_name, coordinates) => {
+        expect(await answer(coordinates).geocode('x')).toBeNull()
+    })
+
+    it('accepts the edge of the map', async () => {
+        expect(await answer([180, 85.05]).geocode('x')).toEqual({ lon: 180, lat: 85.05 })
+    })
 })
 
 describe('makeCityIo tile', () => {
     it('reads the TileJSON once and fetches the tile from tiles[0]', async () => {
-        const tileJson = { tiles: ['https://t.example/planet/v1/{z}/{x}/{y}.pbf'] }
+        const tileJson = { tiles: ['https://tiles.openfreemap.org/planet/v1/{z}/{x}/{y}.pbf'] }
         const buf = encodeTile([{ layer: 'building', props: { render_height: 7 } }])
         const f = vi.fn(async (url: string) => (url.endsWith('/planet') ? reply(tileJson) : reply(buf)))
         const io = makeCityIo(f as unknown as typeof fetch, 0)
@@ -187,9 +207,40 @@ describe('makeCityIo tile', () => {
         await io.tile(X, Y)
         const urls = f.mock.calls.map((c) => String(c[0]))
         expect(urls.filter((u) => u.endsWith('/planet'))).toHaveLength(1)
-        expect(urls).toContain('https://t.example/planet/v1/14/8718/5685.pbf')
+        expect(urls).toContain('https://tiles.openfreemap.org/planet/v1/14/8718/5685.pbf')
         expect(urls.filter((u) => u.endsWith('/8718/5685.pbf'))).toHaveLength(1)
         expect(urls).toHaveLength(3)
+    })
+
+    it('resolves a request that answers before the timeout', async () => {
+        const f = async () => reply({ features: [{ geometry: { coordinates: [11.57, 48.13] } }] })
+        const io = makeCityIo(f as unknown as typeof fetch, 0, undefined, 20)
+        expect(await io.geocode('x')).toEqual({ lon: 11.57, lat: 48.13 })
+    })
+
+    it('gives up on a request that never answers and asks again on the next call', async () => {
+        const f = vi.fn(
+            (_url: string, init?: RequestInit) =>
+                new Promise<Response>((_, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+                })
+        )
+        const io = makeCityIo(f as unknown as typeof fetch, 0, undefined, 20)
+        await expect(io.tile(X, Y)).rejects.toThrow()
+        await expect(io.tile(X, Y)).rejects.toThrow()
+        expect(f).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+        'http://tiles.openfreemap.org/{z}/{x}/{y}.pbf',
+        'https://other.example/{z}/{x}/{y}.pbf',
+        'https://tiles.openfreemap.org.example/{z}/{x}/{y}.pbf',
+        'https://tiles.openfreemap.org@other.example/{z}/{x}/{y}.pbf',
+    ])('refuses the tile address %s', async (template) => {
+        const f = vi.fn(async (_url: string) => reply({ tiles: [template] }))
+        const io = makeCityIo(f as unknown as typeof fetch, 0)
+        await expect(io.tile(X, Y)).rejects.toThrow('Unexpected tile address')
+        expect(f).toHaveBeenCalledTimes(1)
     })
 })
 

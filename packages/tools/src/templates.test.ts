@@ -7,7 +7,8 @@ import { getTemplate, splitTemplate, templates } from './templates'
 import { defineNode, type CompiledTool, type GraphStructure, type Wire } from './graph/types'
 import { getTool, gridTool, toolFor } from './registry'
 import { hiddenParams } from './test-variants'
-import type { SplitStep } from './graph/splits'
+import { orbChain, type SplitStep } from './graph/splits'
+import { orbSheet } from './orb/orb'
 import { defaultParams, visibleParams } from './params'
 
 test('there is one built-in template for each studio tool, in order', () => {
@@ -117,7 +118,7 @@ describe('a visibleWhen of a sheet', () => {
         { suffix: 'bg', type: 'background', input: 'art' },
     ]
 
-    test('splitTemplate copies it for a key whose node has no rule, and not for a key whose node has one', () => {
+    test("splitTemplate copies it: the sheet's rule replaces the node's rule", () => {
         const rule = () => true
         const t = splitTemplate('t', 'T', chain, {
             fit: { ...core.fit, visibleWhen: rule } as ParamSchema[string],
@@ -127,8 +128,22 @@ describe('a visibleWhen of a sheet', () => {
         expect(core.fit.visibleWhen).toBeUndefined()
         expect(core.scalePct.visibleWhen).toBeDefined()
         expect(t.specs!['core.fit'].visibleWhen).toBe(rule)
-        expect(t.specs!['core.scalePct']).not.toHaveProperty('visibleWhen')
+        expect(t.specs!['core.scalePct'].visibleWhen).toBe(rule)
         expect(t.specs!['core.rotation']).not.toHaveProperty('visibleWhen')
+        // the node shows Scale % only with fit "scale"; the sheet's rule shows it always
+        const tool = compileGraph(structureOf(t.graph), getNodeType, { specs: t.specs })
+        const values = { ...defaultParams(tool.params), fit: 'contain' }
+        expect(visibleParams(tool.params, values, 'lineArt')).toContain('scalePct')
+    })
+
+    test('a rule on a param that moves into a sub graph must be the one of its new node', () => {
+        const ruled = (visibleWhen: ParamSchema[string]['visibleWhen']) =>
+            splitTemplate('orb', 'Orb', orbChain, {
+                ...orbSheet,
+                grain: { ...orbSheet.grain, visibleWhen } as ParamSchema[string],
+            })
+        expect(() => ruled(() => true)).toThrow(/grain.*usedWhen/)
+        expect(() => ruled(undefined)).not.toThrow()
     })
 
     test.each(['swirly', 'squaddle', 'wordy'])('%s: no spec of the template has one', (id) => {
@@ -198,7 +213,7 @@ describe('splitTemplate and Position', () => {
 
     test.each([
         ['swirly', ['core', 'core-hidden', 'core-pens', 'core-colours', 'core-bg']],
-        ['river', ['core', 'core-pens', 'core-colours']],
+        ['knot', ['core', 'core-hidden', 'core-pens', 'core-join', 'core-colours']],
     ])('%s keeps its nodes and wires', (id, ids) => {
         const g = getTemplate(id)!.graph
         expect(g.nodes.map((n) => n.id)).toEqual([...ids, 'place', 'plot', 'border'])

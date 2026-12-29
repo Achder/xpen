@@ -2,6 +2,7 @@ import {
     isImageValue,
     type Handle,
     type Mode,
+    type NumberSpec,
     type ParamSchema,
     type ParamSpec,
     type ParamValue,
@@ -69,7 +70,7 @@ function sanitizeOne(spec: ParamSpec, raw: unknown): ParamValue {
     switch (spec.kind) {
         case 'number':
             if (typeof raw !== 'number' || !Number.isFinite(raw)) return spec.default
-            return snapToStep(spec, raw)
+            return spec.exact ? clamp(raw, spec.min, spec.max) : snapToStep(spec, raw)
         case 'seed':
             return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw < 1 ? raw : spec.default
         case 'color':
@@ -119,6 +120,20 @@ export function sanitizeParams(schema: ParamSchema, raw: unknown): Values {
     return out
 }
 
+/** The slider ends for these values: sorted, inside the range of the spec. They can be equal. */
+export function sliderEnds(spec: NumberSpec, values: Values): { min: number; max: number } {
+    if (!spec.slider) return { min: spec.min, max: spec.max }
+    const end = (at: number | string) => clamp(typeof at === 'string' ? (values[at] as number) : at, spec.min, spec.max)
+    const [a, b] = [end(spec.slider.min), end(spec.slider.max)]
+    return { min: Math.min(a, b), max: Math.max(a, b) }
+}
+
+/** The range the slider shows: its ends, or `min` and `max` of the spec when they are equal. */
+export function sliderRange(spec: NumberSpec, values: Values): { min: number; max: number } {
+    const ends = sliderEnds(spec, values)
+    return ends.min === ends.max ? { min: spec.min, max: spec.max } : ends
+}
+
 export function visibleParams(schema: ParamSchema, values: Values, mode: Mode): string[] {
     return Object.keys(schema).filter((key) => {
         const spec = schema[key]
@@ -127,15 +142,11 @@ export function visibleParams(schema: ParamSchema, values: Values, mode: Mode): 
     })
 }
 
+/** A value as it goes into a JSON key. Pixels are never stringified: the id names the image. */
+export const keyValue = (v: ParamValue) => (isImageValue(v) ? 'image:' + v.id : v)
+
 export function prepareKey(tool: Tool<any, any>, values: Values, frame: Size): string {
-    const key: unknown[] = [
-        tool.id,
-        (tool.prepareDeps ?? []).map((k: string) => {
-            const v = values[k]
-            // Pixels are never stringified: the id names the image.
-            return isImageValue(v) ? 'image:' + v.id : v
-        }),
-    ]
+    const key: unknown[] = [tool.id, (tool.prepareDeps ?? []).map((k: string) => keyValue(values[k]))]
     if (tool.prepareUsesFrame) key.push(frame)
     return JSON.stringify(key)
 }

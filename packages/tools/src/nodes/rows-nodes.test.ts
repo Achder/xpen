@@ -3,14 +3,15 @@ import type { VectorTarget } from '@xpen/vector/types'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
 import type { ParamValue } from '../define'
-import { displacedRowsNode, displaceSheet } from '../displace/displace'
+import { displaceSheet, liftedRowsNode } from '../displace/displace'
 import { compileGraph } from '../graph/compile'
 import { getNodeType } from '../graph/nodes'
+import { noRun } from '../graph/test-nodes'
 import { defineNode, type AnyNodeType, type NodeLookup, type ShapeLines } from '../graph/types'
 import { joinByPen, occludeGeometry, packLines, packParts } from '../occlude'
 import { defaultParams } from '../params'
 import { edgesBelow } from '../rows'
-import { waveRowsNode, wavesSheet } from '../waves/waves'
+import { waveLinesNode, wavesSheet } from '../waves/waves'
 import { connectRowsNode } from './connect-rows'
 import { fillBelowNode } from './fill-below'
 import { hiddenLinesNode } from './hidden-lines'
@@ -161,7 +162,7 @@ describe('fill below', () => {
         })
         const below = fillBelowNode.lineArt({} as never, ctx, { shapes: v }, undefined as never)
         expect(below).toEqual({ ...v, fills: [...ROWS.map((row) => [row, edgesBelow(row, frame)]), []] })
-        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: below })
+        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: below }, noRun)
         const occluded = ROWS.map((row, i) => ({ lines: [row], pens: [1 - i], fill: [row, edgesBelow(row, frame)] }))
         expect(data).toEqual({ lines: packParts(occludeGeometry(occluded, frame)), count: 2, cut: true })
         const out = hiddenLinesNode.lineArt({}, ctx, { shapes: below }, data as never) as ShapeLines
@@ -174,6 +175,43 @@ describe('fill below', () => {
     it('has no params and no paints', () => {
         expect(fillBelowNode.params).toEqual({})
         expect(fillBelowNode).not.toHaveProperty('paints')
+    })
+})
+
+describe('row sources straight into Hidden Lines', () => {
+    const small = { rows: 12, detail: 40 }
+    const art = (types: string[], over: Record<string, ParamValue> = {}) => {
+        const tool = chain(...types, 'ramp-colours')
+        const p = params(tool, { ...small, ...over })
+        return tool.lineArt(p, ctx, tool.prepare!(p, ctx))
+    }
+    const sources: [string, string[], Record<string, ParamValue>][] = [
+        ['Wave Lines', ['row-noise', 'wave-lines'], { amplitude: 3 }],
+        ['Lifted Rows', ['hills', 'lifted-rows'], {}],
+        ['Lifted Rows with Flat Lines off', ['hills', 'lifted-rows'], { flat: false }],
+    ]
+    it.each(sources)('%s hide the area below each row, as with Fill Below', (_, source, over) => {
+        const want = art([...source, 'fill-below', 'hidden-lines'], over)
+        expect(want).not.toEqual(art([...source, 'fill-below'], over))
+        expect(art([...source, 'hidden-lines'], over)).toEqual(want)
+        // nodes between that pass or spread the shapes
+        expect(art([...source, 'spread-pens', 'connect-rows', 'hidden-lines'], over)).toEqual(want)
+        expect(art([...source, 'hatch', 'join-edges', 'join-lines', 'hidden-lines'], over)).toEqual(want)
+    })
+
+    it('Fill Below closes the rows and takes the flag off; Hidden Lines gives none', () => {
+        const v = shapes({
+            count: 2,
+            hides: true,
+            below: true,
+            lines: ROWS.map((points, part) => ({ part, points })),
+        })
+        const closed = fillBelowNode.lineArt({} as never, ctx, { shapes: v }, undefined as never)
+        expect(closed.fills).toEqual(ROWS.map((row) => [row, edgesBelow(row, frame)]))
+        expect(closed).not.toHaveProperty('below')
+        const data = hiddenLinesNode.prepare!({}, ctx, { shapes: v }, noRun)
+        expect(data).toEqual(hiddenLinesNode.prepare!({}, ctx, { shapes: closed }, noRun))
+        expect(hiddenLinesNode.lineArt({}, ctx, { shapes: v }, data as never)).not.toHaveProperty('below')
     })
 })
 
@@ -434,7 +472,7 @@ describe('the row nodes in odd graphs', () => {
     })
 
     it('drops the pens of Spread Pens before Hidden Lines with Fill on and with Fill off', () => {
-        const tool = chain('wave-rows', 'fill-below', 'spread-pens', 'hidden-lines', 'wave-colours')
+        const tool = chain('wave-lines', 'fill-below', 'spread-pens', 'hidden-lines', 'wave-colours')
         for (const fill of [true, false]) {
             const p = params(tool, { fill, penMode: 'multi', pens: [2, 5], rows: 10, detail: 20 })
             const pens = new Set(tool.lineArt(p, ctx, tool.prepare!(p, ctx)).map((l) => l.pen))
@@ -468,15 +506,15 @@ describe('the prepared row sources', () => {
         }
     }
     const sources: [string, AnyNodeType, (rows: unknown) => unknown][] = [
-        ['Wave Rows', waveRowsNode, (rows) => ({ rows, t: Float64Array.of(0, 1) })],
-        ['Displaced Rows', displacedRowsNode, (rows) => ({ rows, pieces: rows, pieceRow: Uint32Array.of(0, 1) })],
+        ['Wave Lines', waveLinesNode, (rows) => ({ rows, t: Float64Array.of(0, 1) })],
+        ['Lifted Rows', liftedRowsNode, (rows) => ({ rows, pieces: rows, pieceRow: Uint32Array.of(0, 1) })],
     ]
     it.each(sources)(
         '%s unpacks its lines at the first read: with Fill off, Hidden Lines prepares none',
         (_, node, data) => {
             const { read, rows } = counted()
             const v = node.lineArt({ fill: false }, ctx, {}, data(rows)) as ShapeLines
-            expect(hiddenLinesNode.prepare!({}, ctx, { shapes: v })).toBeNull()
+            expect(hiddenLinesNode.prepare!({}, ctx, { shapes: v }, noRun)).toBeNull()
             expect(read.count).toBe(0)
             expect(v.lines).toEqual(ROWS.map((points, part) => ({ part, points })))
             expect(v.lines).toBe(v.lines)

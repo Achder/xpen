@@ -1,7 +1,18 @@
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { draftPrepare } from './draft'
-import { joinByPen, joinLines, longEnough, occlude, occludeGeometry, packLines, unpackLines } from './occlude'
+import {
+    hidingBudget,
+    joinByPen,
+    joinLines,
+    longEnough,
+    occlude,
+    occludeGeometry,
+    occludeWork,
+    packLines,
+    unpackLines,
+    type OccludeShape,
+} from './occlude'
 
 const frame = { w: 100, h: 100 }
 
@@ -67,6 +78,219 @@ describe('occlude', () => {
     it('keeps a long visible part next to a short hidden gap as one line', () => {
         const lines = occlude([{ lines: [[0, 50, 100, 50]] }, { lines: [], fill: [square(50, 49.95, 0.15)] }], frame)
         expect(lines).toHaveLength(1)
+    })
+})
+
+/**
+ * The visible pieces found by a walk over every step of every segment, as `occlude` made them before it took the steps
+ * outside the mask in one go. The mask is a winding count at the pixel centers.
+ */
+function everyStep(shapes: readonly OccludeShape[], res: number, minPiece: number) {
+    const xs = [0, frame.w, ...shapes.flatMap((s) => s.lines.flatMap((l) => l.filter((_, i) => i % 2 === 0)))]
+    const ys = [0, frame.h, ...shapes.flatMap((s) => s.lines.flatMap((l) => l.filter((_, i) => i % 2 === 1)))]
+    const reach = Math.max(frame.w, frame.h) / 2
+    const i0 = Math.floor(Math.max(Math.min(...xs), -reach) / res)
+    const j0 = Math.floor(Math.max(Math.min(...ys), -reach) / res)
+    const i1 = Math.max(i0 + 1, Math.ceil(Math.min(Math.max(...xs), frame.w + reach) / res))
+    const j1 = Math.max(j0 + 1, Math.ceil(Math.min(Math.max(...ys), frame.h + reach) / res))
+    const inside = (contours: readonly number[][], i: number, j: number) => {
+        let winding = 0
+        for (const p of contours) {
+            for (let e = 0; e + 3 < p.length; e += 2) {
+                const [ax, ay, bx, by] = p.slice(e, e + 4)
+                if (j < Math.ceil(Math.min(ay, by) / res - 0.5) || j >= Math.ceil(Math.max(ay, by) / res - 0.5))
+                    continue
+                const x = ax + ((bx - ax) * ((j + 0.5) * res - ay)) / (by - ay)
+                if (Math.ceil(x / res - 0.5) <= i) winding += by > ay ? 1 : -1
+            }
+        }
+        return winding !== 0
+    }
+    const out: number[][] = []
+    const pens: number[] = []
+    for (let s = shapes.length - 1; s >= 0; s--) {
+        const front = shapes.slice(s + 1).map((f) => f.fill ?? f.lines)
+        const covered = (x: number, y: number) => {
+            const i = Math.floor(x / res)
+            const j = Math.floor(y / res)
+            return i >= i0 && j >= j0 && i < i1 && j < j1 && front.some((f) => inside(f, i, j))
+        }
+        shapes[s].lines.forEach((p, li) => {
+            const flush = (piece: number[] | null) => {
+                if (!piece || !longEnough(piece, minPiece)) return
+                out.push(piece)
+                pens.push(shapes[s].pens?.[li] ?? shapes[s].pen ?? 1)
+            }
+            let cur = null as number[] | null
+            let last = null as number[] | null
+            let hidden = 0
+            for (let i = 0; i + 3 < p.length; i += 2) {
+                const [ax, ay] = [p[i], p[i + 1]]
+                const [dx, dy] = [p[i + 2] - ax, p[i + 3] - ay]
+                const length = Math.hypot(dx, dy)
+                const n = Math.max(1, Math.ceil(length / (res / 2)))
+                for (let k = 0; k < n; k++) {
+                    const tm = (k + 0.5) / n
+                    if (covered(ax + dx * tm, ay + dy * tm)) {
+                        if (cur) [last, cur, hidden] = [cur, null, 0]
+                        hidden += length / n
+                        continue
+                    }
+                    const from = [ax + (dx * k) / n, ay + (dy * k) / n]
+                    const to = [ax + (dx * (k + 1)) / n, ay + (dy * (k + 1)) / n]
+                    if (!cur) {
+                        if (last && hidden <= 2 * res) (cur = last).push(...from, ...to)
+                        else {
+                            flush(last)
+                            cur = [...from, ...to]
+                        }
+                        last = null
+                    } else if (k > 0) cur.splice(-2, 2, ...to)
+                    else cur.push(...to)
+                }
+            }
+            flush(cur ?? last)
+        })
+    }
+    return { out, pens }
+}
+
+describe('lines far outside the frame', () => {
+    /** Random numbers from 0 to 1, the same on each run. */
+    const randomOf = (seed: number) => () => {
+        seed = (seed * 48271) % 2147483647
+        return seed / 2147483647
+    }
+
+    it.each([200, 3_000, 40_000])(
+        'gives the pieces of a walk over every step: points up to %d mm away',
+        (far) => {
+            const random = randomOf(far)
+            const near = () => random() * 140 - 20
+            const away = () => (random() - 0.5) * 2 * far
+            let cut = 0
+            for (let round = 0; round < 40; round++) {
+                const shapes = Array.from({ length: 4 }, (_, s): OccludeShape => {
+                    // each line has points in and far outside the mask: its segments start or end outside, cross it or miss
+                    // it; some run straight along an axis
+                    const lines = [0, 1].map(() => {
+                        const line: number[] = []
+                        for (let i = 0; i < 4; i++)
+                            line.push(random() < 0.4 ? near() : away(), random() < 0.4 ? near() : away())
+                        if (random() < 0.3) line[3] = line[1]
+                        if (random() < 0.3) line[4] = line[2]
+                        return line
+                    })
+                    const [x, y, size] = [near(), near(), 10 + random() * 40]
+                    return { lines, fill: [square(x, y, size, random() < 0.5)], pens: [s, s + 10] }
+                })
+                const minPiece = round % 2 === 0 ? 0 : 0.5
+                const want = everyStep(shapes, 0.4, minPiece)
+                const got = occludeGeometry(shapes, frame, 0.4, 0.5, minPiece)
+                expect(got.map((l) => l.pen)).toEqual(want.pens)
+                expect(got.map((l) => l.points)).toEqual(want.out)
+                if (want.out.length > 8) cut++
+            }
+            // the shapes do hide parts of the lines
+            expect(cut).toBeGreaterThan(20)
+            // the walk over every step takes about 4 s for the farthest points
+        },
+        30_000
+    )
+
+    it.each([1e6, 1e12, 1e20, 3.4e38, 1e300, Infinity])(
+        'ends for a line that is %d mm long, and hides its middle',
+        (far) => {
+            const line = [-far, 50.05, far, 50.05]
+            const pieces = occlude([{ lines: [line] }, { lines: [], fill: [square(20, 20, 60)] }], frame)
+            // a segment that is too long to step along is left out
+            if (far >= 1e300) expect(pieces).toEqual([])
+            else expect(pieces.length).toBeGreaterThan(0)
+            // up to here the points of the steps are exact enough to find the square again
+            if (far <= 1e12) {
+                expect(pieces).toHaveLength(2)
+                expect(pieces[0][2]).toBeCloseTo(20, 0)
+                expect(pieces[1][0]).toBeCloseTo(80, 0)
+            }
+        }
+    )
+
+    it('a segment without an end breaks its line, and the parts at its sides stay apart', () => {
+        const line = [10, 10, 20, 10, Infinity, 10, 30, 10, 40, 10]
+        const pieces = occlude([{ lines: [line] }], frame)
+        expect(pieces.map((p) => [p[0], p.at(-2)])).toEqual([
+            [10, 20],
+            [30, 40],
+        ])
+    })
+
+    it.each([1e14, 1e17, 1e38, Infinity])('joinLines ends for lines %d mm away', (far) => {
+        const lines = [
+            [0, 0, far, far],
+            [far, far, 10, 0],
+            [10, 0, 20, 0],
+        ]
+        // the near ends are joined at any distance of the far ones
+        const joined = joinLines(lines, 0.25)
+        expect(joined.flat()).toContain(20)
+        expect(joined.length).toBeLessThan(3)
+    })
+})
+
+describe('occludeWork', () => {
+    const line = [0, 50, 100, 50]
+    const work = (lines: number[][], fill: number[][] = []) => occludeWork([{ lines, fill }], frame)
+
+    it('counts the steps of the lines and the rows of the outlines', () => {
+        const [none, one] = [work([]), work([line])]
+        // 100 mm in steps of half a 0.1 mm pixel
+        expect(one - none).toBeGreaterThan(1900)
+        expect(one - none).toBeLessThan(2200)
+        // two sides of 60 mm
+        const area = work([], [square(20, 20, 60)]) - none
+        expect(area).toBeGreaterThan(1200)
+        expect(area).toBeLessThan(3000)
+    })
+
+    it('is the same in a draft, and asks for no draft', () => {
+        const draft = draftPrepare(() => work([line], [square(20, 20, 60)]))
+        expect(draft).toEqual({ value: work([line], [square(20, 20, 60)]), coarse: false })
+    })
+
+    it.each([1e6, 1e20, 1e160, 1e300, Infinity])(
+        'counts only the part in the mask of a line and an outline to %d mm',
+        (far) => {
+            // across and slanted, and an outline around the whole mask
+            const lines = [
+                [-far, 50, far, 50],
+                [-far, -far, far, far],
+            ]
+            const got = work(lines, [[-far, -far, far, -far, far, far, -far, far, -far, -far]])
+            // the largest mask is 200 mm wide and high
+            expect(got).toBeGreaterThan(0)
+            expect(got).toBeLessThan(100_000)
+        }
+    )
+
+    it('an outline with more crossings than fit in memory is refused, the same crossings in many shapes are not', () => {
+        // each edge crosses all 1,000 pixel rows of the frame
+        const zigzag = (edges: number) => Array.from({ length: edges + 1 }, (_, i) => [50, i % 2 ? 100 : 0]).flat()
+        const spend = (shapes: OccludeShape[]) => () => hidingBudget()(occludeWork(shapes, frame))
+        const refused = 'Hidden Lines needs too much calculation'
+        expect(spend([{ lines: [], fill: [zigzag(90_000)] }])).toThrow(refused)
+        // the contours of one shape count together
+        expect(spend([{ lines: [], fill: Array(10).fill(zigzag(9_000)) }])).toThrow(refused)
+        expect(spend(Array(10).fill({ lines: [], fill: [zigzag(9_000)] }))).not.toThrow()
+    })
+
+    it('leaves out what is not a number, and still counts the rest', () => {
+        const rest = work([line, line], [square(20, 20, 60)])
+        const got = work(
+            [[NaN, 0, 50, NaN, NaN, NaN], line, [...line, NaN, 50], line],
+            [[NaN, 0, 10, NaN, NaN, 90], square(20, 20, 60)]
+        )
+        expect(got).toBeGreaterThan(rest)
+        expect(got).toBeLessThan(rest * 2)
     })
 })
 

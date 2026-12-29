@@ -2,17 +2,19 @@ import type { Style, VectorTarget } from '@xpen/vector/types'
 import { polylineLength } from '@xpen/vector/geometry'
 import { describe, expect, it } from 'vitest'
 import { colorRamp } from '../color/mix'
-import type { ParamSchema, ParamValue, Tool } from '../define'
+import type { ParamValue, Tool } from '../define'
 import { compileGraph } from '../graph/compile'
+import { ZERO_FIELD } from '../graph/field'
 import { structureOf } from '../graph/graph'
 import { knotChain } from '../graph/splits'
+import { noRun } from '../graph/test-nodes'
 import type { GraphStructure, ShapeLines, Wire } from '../graph/types'
 import type { PackedParts } from '../occlude'
 import { defaultParams, visibleParams } from '../params'
 import { knotTool, toolFor } from '../registry'
 import { getTemplate } from '../templates'
 import { sharedSpecMismatches } from '../test-variants'
-import { waveRowsNode } from '../waves/waves'
+import { waveLinesNode } from '../waves/waves'
 import { knotColoursNode, knotCurves, knotPensNode, knotSheet, knotTubeNode } from './knot'
 
 type Params = Parameters<typeof knotTool.lineArt>[0]
@@ -176,8 +178,14 @@ describe('the Knot chain', () => {
         const sheet = knotSheet as Record<string, unknown>
         for (const [key, spec] of Object.entries(knotTubeNode.params)) expect(spec).toBe(sheet[key])
         for (const [key, spec] of Object.entries(knotColoursNode.params)) expect(spec).toBe(sheet[key])
-        // the pens have no rule of their own: the sheet's reads `lines` of the tube
-        for (const spec of Object.values(knotPensNode.params as ParamSchema)) expect(spec.visibleWhen).toBeUndefined()
+        // the pens have the multi-pen rule of their own, so a graph with no sheet hides them in single mode
+        const bare = compileGraph(structureOf(getTemplate('knot')!.graph))
+        const shown = (penMode: string) =>
+            visibleParams(bare.params, { ...defaultParams(bare.params), penMode }, 'lineArt')
+        for (const key of ['ringPen', 'lengthPen']) {
+            expect(shown('single')).not.toContain(key)
+            expect(shown('multi')).toContain(key)
+        }
     })
 
     it('a shared node of the chain has the spec of the sheet, except default, reset, hint and the rule of the pens', () => {
@@ -223,7 +231,7 @@ describe('the Knot chain', () => {
     it('gives each edge its owner face as its shape and its kind as its part, the shapes in order', async () => {
         for (const fill of [true, false]) {
             const p = tube(defaults({ fill, lines: 'both', rings: 60, sides: 8 }))
-            const data = await knotTubeNode.prepare!(p, { frame }, {})
+            const data = await knotTubeNode.prepare!(p, { frame }, {}, noRun)
             const v: ShapeLines = knotTubeNode.lineArt(p, { frame }, {}, data)
             expect(v.count).toBe(2)
             expect(v.shapeCount).toBe(data.depth.length)
@@ -304,7 +312,7 @@ describe('the Knot nodes in odd graphs', () => {
     }
     const edgesOf = async (fill: boolean) => {
         const p = tube(defaults({ ...small, fill } as Partial<Params>))
-        const data = await knotTubeNode.prepare!(p, ctx, {})
+        const data = await knotTubeNode.prepare!(p, ctx, {}, noRun)
         return knotTubeNode.lineArt(p, ctx, {}, data).lines.length
     }
 
@@ -371,14 +379,14 @@ describe('the Knot nodes in odd graphs', () => {
         }
     })
 
-    it('Review Focus 4: runs Wave Rows into Knot Colours: no depth, no fog, each fill the ramp colour of its t', async () => {
-        const tool = chain('wave-rows', 'fill-below', 'hidden-lines', 'spread-pens', 'knot-colours')
+    it('Review Focus 4: runs Wave Lines into Knot Colours: no depth, no fog, each fill the ramp colour of its t', async () => {
+        const tool = chain('wave-lines', 'fill-below', 'hidden-lines', 'spread-pens', 'knot-colours')
         for (const fill of [true, false]) {
             const { counts, calls } = await run(tool, { fill })
             expect(counts[0]).toBeGreaterThan(0)
             const p: Record<string, ParamValue> = { ...defaultParams(tool.params), fill }
-            const data = await waveRowsNode.prepare!(p as never, ctx, {})
-            const ts = waveRowsNode.paints!(p as never, ctx, {}, data).shapes.map((s) => s.t)
+            const data = await waveLinesNode.prepare!(p as never, ctx, { pattern: ZERO_FIELD }, noRun)
+            const ts = waveLinesNode.paints!(p as never, ctx, { pattern: ZERO_FIELD }, data).shapes.map((s) => s.t)
             const shade = colorRamp([p.shadow, p.mid, p.highlight] as string[], p.colorSpace as string)
             expect(calls[0].kind).toBe('rect')
             const fills = calls.slice(1).filter((c) => c.style.fillOpacity !== undefined)
