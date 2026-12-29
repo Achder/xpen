@@ -5,7 +5,7 @@ import type { ParamValue, ParamValues } from '../define'
 import { coarser } from '../draft'
 import { FULL_TOLERANCE, sheetSize, toleranceFor, type Field, type Places, type Spend } from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
-import { packLines, unpackLines, type PackedLines } from '../occlude'
+import { packLines, pointsOf, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { areaBelow } from '../rows'
 
@@ -498,6 +498,12 @@ const GEOMETRY = [
 /** A draft samples each row at a quarter of the points, but keeps one point per this many mm (never more than Detail). */
 const DRAFT_SAMPLE_MM = 0.5
 
+/**
+ * A draft also keeps this many points for each wave (never more than Detail): with fewer it cuts off the tops of fast
+ * waves, and its rows are up to ten times too short, for the eye and for the limit of Hidden Lines.
+ */
+const DRAFT_WAVE_SAMPLES = 16
+
 /** The farthest that a pattern moves a point (mm): a very large value stays finite. */
 const MAX_MOVE = 1e6
 
@@ -549,7 +555,12 @@ export function waveRows(p: P, frame: Size, pattern: Field, spend: Spend): WaveR
     const n = p.rows
     // amplitudes are in row spacings, so overlap does not depend on the row count
     const spacing = n > 1 ? (bottom - top) / (n - 1) : (bottom - top) / 10
-    const samples = coarser(p.detail, 0.25, Math.min(p.detail, Math.ceil(width / DRAFT_SAMPLE_MM)))
+    const waves =
+        p.amplitude > 0
+            ? p.frequency * Math.max(1, 1 + p.freqMorph) * (p.harmonicAmp > 0 ? Math.max(1, p.harmonicRatio) : 1)
+            : 0
+    const least = Math.max(width / DRAFT_SAMPLE_MM, waves * DRAFT_WAVE_SAMPLES)
+    const samples = coarser(p.detail, 0.25, Math.min(p.detail, Math.ceil(least)))
 
     // the envelope does not depend on the row
     const env = Float64Array.from({ length: samples + 1 }, (_, k) => envelopeAt(p, k / samples))
@@ -635,6 +646,7 @@ export const waveLinesNode = defineNode({
     // the rows are unpacked at the first read: when nothing hides, Hidden Lines' prepare reads no lines
     lineArt(p, _ctx, _inputs, data) {
         let lines: ShapeLines['lines'] | undefined
+        const leftOut = data.rows.ends.length * (p.detail + 1) - pointsOf(data.rows)
         return {
             count: data.rows.ends.length,
             get lines() {
@@ -643,6 +655,7 @@ export const waveLinesNode = defineNode({
             hides: p.fill,
             below: p.fill,
             prepared: true,
+            leftOut: { lines: leftOut, fills: leftOut },
         }
     },
 

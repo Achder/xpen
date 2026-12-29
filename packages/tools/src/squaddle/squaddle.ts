@@ -1,8 +1,9 @@
+import { ellipseSegments } from '@xpen/vector/geometry'
 import { colorParams } from '../color/mix'
 import { penListParam } from '../border'
 import type { ParamValues } from '../define'
 import { isDraft } from '../draft'
-import { ellipseOutline } from '../ellipse'
+import { ELLIPSE_MAX_SEGMENT_MM, ELLIPSE_TOLERANCE_MM, ellipseOutline } from '../ellipse'
 import { stump } from '../form'
 import { defineNode } from '../graph/types'
 
@@ -378,6 +379,17 @@ function outlines(p: P, size: { w: number; h: number }, draft = false): number[]
     return out
 }
 
+/** How many points the rings of a draft have less than those of the full result. */
+function pointsLeftOut(p: P, size: { w: number; h: number }): number {
+    let n = 0
+    for (const { rx, ry } of ellipses(p, size)) {
+        if (!(rx > 0 && ry > 0)) continue
+        n += ellipseSegments(rx, ry, ELLIPSE_TOLERANCE_MM, ELLIPSE_MAX_SEGMENT_MM)
+        n -= ellipseSegments(rx, ry, DRAFT_TOLERANCE, DRAFT_MAX_SEGMENT)
+    }
+    return n
+}
+
 /** The rings of the Squaddle tool as shapes, back to front; with Fill on, each ring hides what is behind it. */
 export const squaddleShapesNode = defineNode({
     type: 'squaddle-shapes',
@@ -388,8 +400,11 @@ export const squaddleShapesNode = defineNode({
     params: shapeParams,
     lineArt(p, ctx) {
         // only Fill removes hidden lines, the step that a draft makes faster
-        const rings = outlines(p, ctx.frame, p.fill && isDraft())
-        return { count: rings.length, lines: rings.map((points, part) => ({ part, points })), hides: p.fill }
+        const draft = p.fill && isDraft()
+        const rings = outlines(p, ctx.frame, draft)
+        const lines = rings.map((points, part) => ({ part, points }))
+        const leftOut = draft ? pointsLeftOut(p, ctx.frame) : 0
+        return { count: rings.length, lines, hides: p.fill, leftOut: { lines: leftOut, fills: leftOut } }
     },
     // every ellipse, also the two ends with radius 0 that `outlines` drops
     paints: (p, ctx) => ({

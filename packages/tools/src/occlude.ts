@@ -151,15 +151,19 @@ interface Reach {
 /**
  * About how much work `occludeGeometry` has with these shapes, without doing it; one unit takes about 8 ns. Infinity:
  * a shape has more than `MAX_CROSSINGS`. It always counts the pixels of the full result, so a draft gets the same answer
- * as the full result as far as its lines are the same; a source that draws them coarser can count a little less. The
- * two loops over points are functions of their own: as one function they took about 15 times as long for Waves and
- * Fabric in JavaScriptCore.
+ * as the full result as far as its lines are the same. `leftOut`: the points that the lines and the outlines of a draft
+ * have less than those of the full result; its lines can still be a little shorter. The two loops over points are
+ * functions of their own: as one function they took about 15 times as long for Waves and Fabric in JavaScriptCore.
  */
-export function occludeWork(shapes: readonly OccludeShape[], frame: Size): number {
+export function occludeWork(
+    shapes: readonly OccludeShape[],
+    frame: Size,
+    leftOut: { lines: number; fills: number } = { lines: 0, fills: 0 }
+): number {
     const mask = maskOf(shapes, frame, FULL_RES)
     const { res, i0, j0, W, H } = mask
     const [left, right, top, bottom] = [i0 * res, (i0 + W) * res, j0 * res, (j0 + H) * res]
-    let work = ((W * H) / 32) * WORD_WORK
+    let work = ((W * H) / 32) * WORD_WORK + leftOut.lines * SEGMENT_WORK + leftOut.fills * EDGE_WORK
     for (const { lines, fill = lines } of shapes) {
         for (const p of lines) work += (p.length / 2) * SEGMENT_WORK + stepsOf(p, mask)
         const reach: Reach = { x0: right, y0: bottom, x1: left, y1: top }
@@ -502,6 +506,11 @@ export function packLines(lines: readonly number[][]): PackedLines {
     let at = 0
     for (const l of lines) for (let k = 0; k < l.length; k++) points[at++] = l[k]
     return { points, ends }
+}
+
+/** The number of points of all lines. */
+export function pointsOf({ ends }: PackedLines): number {
+    return ends.length > 0 ? ends[ends.length - 1] / 2 : 0
 }
 
 /** Lines packed with the part each belongs to (`parts[i]` indexes the pen list given to `unpackParts`). */

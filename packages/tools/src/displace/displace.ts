@@ -14,7 +14,7 @@ import {
 } from '../graph/field'
 import { defineNode, type ShapeLines } from '../graph/types'
 import { simplex3 } from '../noise'
-import { packLines, unpackLines, type PackedLines } from '../occlude'
+import { packLines, pointsOf, unpackLines, type PackedLines } from '../occlude'
 import { shapeGeometry } from '../nodes/ramp-colours'
 import { areaBelow } from '../rows'
 
@@ -328,6 +328,8 @@ export const liftedRowsNode = defineNode({
     lineArt(p, _ctx, _inputs, data) {
         let lines: ShapeLines['lines'] | undefined
         const fills = p.fill ? unpackLines(data.rows).map((r) => [r.points]) : undefined
+        const points = pointsOf(data.rows)
+        const leftOut = data.rows.ends.length * (Math.max(2, Math.round(p.detail)) + 1) - points
         return {
             count: data.rows.ends.length,
             get lines() {
@@ -340,6 +342,8 @@ export const liftedRowsNode = defineNode({
             below: p.fill,
             fills,
             prepared: true,
+            // the pieces are about the same part of the rows in a draft
+            leftOut: { lines: (leftOut * pointsOf(data.pieces)) / points, fills: leftOut },
         }
     },
 

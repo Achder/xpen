@@ -470,7 +470,10 @@ function stripLines(p: P, data: Data): ShapeLines {
         }
         if (fills) fills[shape] = [strip(j)]
     }
-    return { count: 2, shapeCount: order.length, lines, hides: p.fill, fills }
+    // a column line has two points in a draft too
+    const rowLines = lines.reduce((n, l) => n + (l.part === 0 ? 1 : 0), 0)
+    const leftOut = { lines: rowLines * (fullCols - cols), fills: 2 * order.length * (fullCols - cols) }
+    return { count: 2, shapeCount: order.length, lines, hides: p.fill, fills, leftOut }
 }
 
 /** Shade levels: neighbouring quads with the same level are painted as one polygon. */

@@ -25,11 +25,11 @@ export const hiddenLinesNode = defineNode({
     prepareUsesFrame: true,
 
     prepare(_p, ctx, inputs, { spendHiding }): Data {
+        let v = inputs.shapes
         const hide = (shapes: OccludeShape[], count: number): Data => {
-            spendHiding(occludeWork(shapes, ctx.frame))
+            spendHiding(occludeWork(shapes, ctx.frame, v.leftOut))
             return { lines: packParts(occludeGeometry(shapes, ctx.frame)), count, cut: true }
         }
-        let v = inputs.shapes
         // the source reads its own prepared lines again at no cost: no second copy here
         if (!v.hides && v.prepared) return null
         // the lines as they are: the line art then never runs the source again
