@@ -75,6 +75,11 @@ export interface ShapeLines {
      * that changes the lines at a cost must drop the flag.
      */
     prepared?: boolean
+    /**
+     * How many points the lines of a draft, and the outlines that its shapes hide with, have less than those of the full
+     * result. Hidden Lines counts them, so that it refuses a draft when it refuses the full result.
+     */
+    leftOut?: { lines: number; fills: number }
 }
 export interface FillStyle {
     fill: string
