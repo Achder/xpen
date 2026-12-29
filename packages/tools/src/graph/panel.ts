@@ -92,8 +92,10 @@ function inSubGraphOrder(keys: string[], graph: Graph, { flatKey }: CompiledTool
  */
 export function panelSchema(graph: Graph, selected: string | null): ParamSchema {
     const tool = toolOf(graph)
-    const { params, owners } = tool
+    const { owners } = tool
     const all = selected !== null && graph.nodes.some((n) => n.id === selected)
+    // a node alone shows its params also when nothing uses its output
+    const params = all ? tool.nodeParams : tool.params
     const inside =
         selected !== null && graph.groups?.some((g) => g.id === selected) ? new Set(nodesIn(graph, selected)) : null
     const exposed = new Set(graph.exposed)

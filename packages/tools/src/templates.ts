@@ -1,5 +1,5 @@
 import { citySheet } from './city/city'
-import type { ParamSchema, ParamSpec } from './define'
+import type { ParamSchema } from './define'
 import { displaceSheet } from './displace/displace'
 import { fabricSheet } from './fabric/fabric'
 import { getNodeType } from './graph/nodes'
@@ -108,15 +108,11 @@ export function splitTemplate(
  * their flat key and their look in the sheet; the nodes that they are now on have more general ones.
  */
 function withSubGraphs(t: Template, sheet: ParamSchema): Template {
-    /** `<old node>.<key>` → the flat key, the new place and the rule that the param has there. */
-    const moved = new Map<string, { key: string; ref: string; rule: ParamSpec['visibleWhen'] }>()
+    /** `<old node>.<key>` → the flat key and the new place. */
+    const moved = new Map<string, { key: string; ref: string }>()
     for (const n of t.graph.nodes) {
-        const sub = subGraphs.get(n.type)
-        if (!sub) continue
-        for (const [key, to] of Object.entries(sub.keys)) {
-            const params: ParamSchema = getNodeType(sub.nodes.find((x) => x.suffix === to.suffix)!.type)!.params
-            const rule = params[to.key].visibleWhen
-            moved.set(`${n.id}.${key}`, { key, ref: `${partId(n.id, to.suffix)}.${to.key}`, rule })
+        for (const [key, to] of Object.entries(subGraphs.get(n.type)?.keys ?? {})) {
+            moved.set(`${n.id}.${key}`, { key, ref: `${partId(n.id, to.suffix)}.${to.key}` })
         }
     }
     if (moved.size === 0) return t
@@ -126,8 +122,6 @@ function withSubGraphs(t: Template, sheet: ParamSchema): Template {
         const spec = sheet[to.key]
         const look: SpecOverride = { ...over, key: to.key, label: spec.label }
         if (spec.section !== undefined) look.section = spec.section
-        // the rule was the one of the old node, so `over` does not have it
-        if (spec.visibleWhen !== undefined && spec.visibleWhen !== to.rule) look.visibleWhen = spec.visibleWhen
         if (spec.kind === 'number') {
             Object.assign(look, { min: spec.min, max: spec.max, step: spec.step })
             if (spec.visual !== undefined) look.visual = spec.visual

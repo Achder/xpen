@@ -57,7 +57,6 @@ export const orbSheet = {
         visual: 'amplitude',
     }),
     grain: num('Grain', texture, 0.5, 12, 3, 0.01, {
-        visibleWhen: textured,
         hint: 'How small and close together the dents are.',
         visual: 'noise',
     }),
@@ -66,7 +65,6 @@ export const orbSheet = {
         label: 'Seed',
         section: texture,
         default: 0.37,
-        visibleWhen: textured,
         hint: 'Picks a different random pattern of dents.',
     },
 
@@ -381,7 +379,7 @@ export const ballSlicesNode = defineNode({
     type: 'ball-slices',
     name: 'Ball Slices',
     category: 'source',
-    inputs: [{ key: 'pattern', label: 'Pattern', type: 'field' }],
+    inputs: [{ key: 'pattern', label: 'Pattern', type: 'field', usedWhen: textured }],
     output: 'shapes',
     params: sliceParams,
     canvas: (_p, frame) => [

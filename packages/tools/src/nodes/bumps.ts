@@ -3,9 +3,6 @@ import { defineNode } from '../graph/types'
 import { simplex3 } from '../noise'
 import { orbSheet } from '../orb/orb'
 
-// the rule of the sheet hides the seed when the Orb has no dents, and its hint speaks of them
-const { visibleWhen: _dentsRule, ...seedSpec } = orbSheet.seed
-
 /** Two layers of noise in a ball, as the dents of the Orb tool have them. */
 export const bumpsNode = defineNode({
     type: 'bumps',
@@ -13,7 +10,8 @@ export const bumpsNode = defineNode({
     category: 'pattern',
     inputs: [],
     output: 'field',
-    params: { seed: { ...seedSpec, hint: 'Picks a different random pattern of bumps.' } },
+    // the hint of the sheet speaks of dents
+    params: { seed: { ...orbSheet.seed, hint: 'Picks a different random pattern of bumps.' } },
     lineArt: ({ seed }) => ({
         seed,
         cost: () => 2,

@@ -6,8 +6,9 @@ import { partId, subGraphs } from './splits'
 import type { Graph } from './types'
 import { editorLevel, exposedKey, missingNodeTypes, nodeName, panelSchema } from './panel'
 import { duplicateItems, groupItems, renameGroup, ungroup } from './groups'
-import { toolOf } from './values'
+import { toolOf, valuesOf } from './values'
 import { getTemplate, templates } from '../templates'
+import { visibleParams } from '../params'
 import { hiddenParams, sha, specRow } from '../test-variants'
 
 const swirly = () => getTemplate('swirly')!.graph
@@ -314,6 +315,74 @@ describe('the panel of a sub graph in another graph', () => {
         const g = addSubGraph(swirly(), 'displaced-rows', at)
         const more = setExposed(addNode(g, 'noise', at), ['n2.time'], true)
         expect(Object.keys(panelSchema(more, null)).at(-1)).toBe(toolOf(more).flatKey('n2', 'time'))
+    })
+})
+
+describe('the params of a node whose output is not used', () => {
+    const at = { x: 0, y: 300 }
+    const orb = () => getTemplate('orb')!.graph
+    const withParam = (g: Graph, id: string, key: string, value: number): Graph => ({
+        ...g,
+        nodes: g.nodes.map((n) => (n.id === id ? { ...n, params: { ...n.params, [key]: value } } : n)),
+    })
+    /** `<node>.<param>` of what the panel shows of the nodes `ids`, with the values of the graph. */
+    const visible = (g: Graph, ids: string[], selected: string | null = null) =>
+        visibleParams(panelSchema(g, selected), valuesOf(g), 'lineArt')
+            .map((flat) => exposedKey(g, flat)!)
+            .filter((ref) => ids.includes(ref.split('.')[0]))
+    const pattern = ['core-bumps', 'core-freq']
+
+    it('Orb shows Grain and Seed only with Dents', () => {
+        expect(visible(withParam(orb(), 'core', 'dents', 0), pattern)).toEqual([])
+        expect(visible(withParam(orb(), 'core', 'dents', 0.01), pattern)).toEqual([
+            'core-freq.frequency',
+            'core-bumps.seed',
+        ])
+    })
+
+    it('shows them with Dents 0 when they feed another node too', () => {
+        const flat = withParam(orb(), 'core', 'dents', 0)
+        const more = addNode(flat, 'wave-lines', at)
+        const wire = (from: string) => connect(more, { from, to: 'n1', input: 'pattern' })
+        expect(visible(wire('core-bumps'), pattern)).toEqual(['core-bumps.seed'])
+        expect(visible(wire('core-freq'), pattern)).toEqual(['core-freq.frequency', 'core-bumps.seed'])
+        // a second Ball Slices reads the pattern by its own Dents
+        const two = connect(addNode(flat, 'ball-slices', at), { from: 'core-freq', to: 'n1', input: 'pattern' })
+        expect(visible(withParam(two, 'n1', 'dents', 0), pattern)).toEqual([])
+        expect(visible(withParam(two, 'n1', 'dents', 0.01), pattern)).toHaveLength(2)
+    })
+
+    it('a group from the menu follows its Dents, also in the open group', () => {
+        const g = addSubGraph(swirly(), 'orb-slices', at)
+        const ids = ['n1-bumps', 'n1-freq']
+        for (const selected of [null, 'n1-group']) {
+            expect(visible(withParam(g, 'n1', 'dents', 0), ids, selected)).toEqual([])
+            expect(visible(withParam(g, 'n1', 'dents', 0.01), ids, selected)).toHaveLength(2)
+        }
+    })
+
+    it('a Wave wired by hand hides with the pins and shows when it is selected alone', () => {
+        let g = setExposed(addNode(withParam(orb(), 'core', 'dents', 0), 'wave', at), ['n1.shape'], true)
+        // it feeds nothing yet
+        expect(visible(g, ['n1'])).toEqual(['n1.shape'])
+        const alone = visible(g, ['n1'], 'n1')
+        g = connect(g, { from: 'n1', to: 'core', input: 'pattern' })
+        expect(visible(g, ['n1'])).toEqual([])
+        expect(visible(g, ['n1'], 'n1')).toEqual(alone)
+        expect(alone).toContain('n1.shape')
+        // now Frequency feeds nothing
+        expect(visible(g, pattern)).toHaveLength(2)
+    })
+
+    it('reads a wired Dents, and hides the number that drives a hidden param', () => {
+        const number = (g: Graph, value: number) =>
+            setExposed(withParam(addNode(g, 'number', at), 'n1', 'value', value), ['n1.value'], true)
+        const dents = (value: number) => connect(number(orb(), value), { from: 'n1', to: 'core', input: 'dents' })
+        expect(visible(dents(0), ['n1', ...pattern])).toEqual(['n1.value'])
+        expect(visible(withParam(dents(0.05), 'core', 'dents', 0), ['n1', ...pattern])).toHaveLength(3)
+        const grain = connect(number(orb(), 3), { from: 'n1', to: 'core-freq', input: 'frequency' })
+        expect(visible(grain, ['n1'])).toEqual(['n1.value'])
+        expect(visible(withParam(grain, 'core', 'dents', 0), ['n1'])).toEqual([])
     })
 })
 

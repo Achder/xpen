@@ -25,6 +25,11 @@ export interface NodeInput<T extends SocketType = SocketType> {
     key: string
     label: string
     type: T
+    /**
+     * When the node reads this input, by its own values; absent: always. The panel hides the params of the nodes that
+     * only feed inputs that are not read.
+     */
+    usedWhen?: (values: Record<string, ParamValue>) => boolean
 }
 /** Draws the art of an input on a target. */
 export type Draw = (target: VectorTarget) => void
@@ -283,6 +288,8 @@ export interface Template {
 export type NodeLookup = (type: string) => AnyNodeType | undefined
 export interface CompiledTool extends Tool<any, any> {
     structure: GraphStructure
+    /** `params` without the rule of `NodeInput.usedWhen`: what a node that is shown alone has. */
+    nodeParams: ParamSchema
     /** Flat param key -> the node and its param key. */
     owners: Record<string, { node: string; key: string }>
     flatKey(node: string, key: string): string

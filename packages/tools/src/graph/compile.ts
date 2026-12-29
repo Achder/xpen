@@ -21,6 +21,7 @@ import type {
     Draw,
     GraphStructure,
     LineValues,
+    NodeInput,
     NodeLookup,
     NodeOptions,
     ShapePaints,
@@ -190,14 +191,49 @@ export function compileGraph(
         return values
     }
 
+    /** Node id → the inputs that its output goes to. */
+    const targets = new Map(structure.nodes.map((n) => [n.id, [] as { to: string; when: NodeInput['usedWhen'] }[]]))
+    for (const { from, to, input } of structure.wires) {
+        targets.get(from)!.push({ to, when: node(to).inputs.find((i) => i.key === input)?.usedWhen })
+    }
+    /**
+     * Is a node used? True when it feeds nothing, or when an input that `reads` accepts takes it and that node is used.
+     * Each node is asked one time, however many ways lead from it.
+     */
+    const usedBy = (reads: (to: string, when: NodeInput['usedWhen']) => boolean) => {
+        const memo = new Map<string, boolean>()
+        const isUsed = (id: string): boolean => {
+            let used = memo.get(id)
+            if (used === undefined) {
+                const all = targets.get(id)!
+                used = all.length === 0 || all.some(({ to, when }) => reads(to, when) && isUsed(to))
+                memo.set(id, used)
+            }
+            return used
+        }
+        return isUsed
+    }
+    const alwaysUsed = usedBy((_to, when) => when === undefined)
+    const usedFor = new WeakMap<object, (id: string) => boolean>()
+    const isUsed = (P: Values, id: string): boolean => {
+        let used = usedFor.get(P)
+        if (!used) usedFor.set(P, (used = usedBy((to, when) => !when || when(local(P, to)))))
+        return used(id)
+    }
+
     // The params: the `order` entries first, in that order; then the others in node order.
     const params: ParamSchema = {}
+    const nodeParams: ParamSchema = {}
     const flatOf = (ref: string) =>
         Object.keys(owners).find((flat) => `${owners[flat].node}.${owners[flat].key}` === ref)
     const flats = [...(opts.order ?? []).flatMap((ref) => flatOf(ref) ?? []), ...Object.keys(owners)]
     for (const flat of new Set(flats)) {
         const { node: id, key } = owners[flat]
-        params[flat] = flatSpec(node(id).params[key], id, overOf(id, key))
+        const spec = flatSpec(node(id).params[key], id, overOf(id, key))
+        nodeParams[flat] = spec
+        params[flat] = alwaysUsed(id)
+            ? spec
+            : { ...spec, visibleWhen: (P) => isUsed(P, id) && spec.visibleWhen?.(P) !== false }
     }
     function flatSpec(spec: ParamSpec, id: string, over: SpecOverride): ParamSpec {
         const out: ParamSpec = { ...spec }
@@ -494,6 +530,7 @@ export function compileGraph(
         id: opts.id ?? 'graph:' + structureKey(structure),
         name: opts.name ?? 'Graph',
         params,
+        nodeParams,
         structure,
         owners,
         flatKey,
