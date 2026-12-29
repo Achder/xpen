@@ -16,7 +16,7 @@ import { defaultParams } from '../params'
 import { ribbonTool } from '../registry'
 import { sharedSpecMismatches } from '../test-variants'
 import { simplex3 } from '../noise'
-import { centerlines, noiseTrack, offsetPath, ribbonColoursNode, ribbonLinesNode, ribbonSheet } from './ribbon'
+import { centerlines, noiseTrack, offsetPaths, ribbonColoursNode, ribbonLinesNode, ribbonSheet } from './ribbon'
 
 const frame = { w: 180, h: 267 }
 const ctx = { frame }
@@ -257,7 +257,7 @@ describe('ribbon', () => {
 
     it('shifts the older courses in the Shift Direction, spread by Shift Ease', () => {
         const at = (t: number, over: Record<string, unknown>) =>
-            offsetPath(params({ shift: 100, ...over }), drift(0.3), 0, frame, t).map(
+            offsetPaths(params({ shift: 100, ...over }), drift(0.3), 0, frame, [t])[0].map(
                 (v) => Math.round(v * 1e6) / 1e6 + 0
             )
         expect(at(1, {})).toEqual([0, 0])
@@ -272,10 +272,9 @@ describe('ribbon', () => {
 
     it('wobbles the older courses gradually, and keeps the newest one in place', () => {
         const n = 40
+        const times = Array.from({ length: n }, (_, g) => g / (n - 1))
         const path = (bends: number) =>
-            Array.from({ length: n }, (_, g) =>
-                offsetPath(params({ wobble: 30, wobbleBends: bends }), drift(0.3), 0, frame, g / (n - 1))
-            )
+            offsetPaths(params({ wobble: 30, wobbleBends: bends }), drift(0.3), 0, frame, times)
         const few = path(3)
         expect(Math.hypot(...few.at(-1)!)).toBe(0)
         expect(Math.max(...few.map((o) => Math.hypot(...o)))).toBeGreaterThan(5)
@@ -545,6 +544,14 @@ describe('the patterns of Ribbon Lines', () => {
         const [one, other] = [drift(0.3), noise].map((w) => centerlines(params(p), frame, 100, 0, drift(0.3), w))
         expect(other[0]).not.toEqual(one[0])
         expect(other.at(-1)).toEqual(one.at(-1))
+    })
+
+    it('reads the wobble of all courses of a ribbon with one call for each direction', () => {
+        const sizes: number[] = []
+        const pattern: Field = { cost: () => 1, sample: (at, _ctx, out) => (sizes.push(at.x.length), void out.fill(0)) }
+        linesOf({ generations: 10, ribbons: 3, wobble: 100 }, ZERO_FIELD, pattern)
+        // each course, and the newest one to compare with
+        expect(sizes).toEqual(new Array(6).fill(11))
     })
 
     it('values that are not finite count as 0, large ones are cut', () => {

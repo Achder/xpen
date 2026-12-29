@@ -761,23 +761,33 @@ function sideFactor(phi: number, amount: number, seed: number): number {
 const NOISE_BENDS = 0.3
 
 /**
- * The offset of a course (`t` 0 is the oldest, 1 the newest) from where it would lie: a straight shift in one direction
- * plus a wobble along a path through the pattern `field`, so the copies drift apart irregularly but gradually. The
- * newest course stays in place.
+ * The offset of each course of a ribbon from where it would lie (`times`: 0 is the oldest course, 1 the newest): a
+ * straight shift in one direction plus a wobble along a path through the pattern `field`, so the copies drift apart
+ * irregularly but gradually. The newest course stays in place.
  */
-export function offsetPath(p: P, field: Field, ribbon: number, frame: Size, t: number): [number, number] {
-    // 0 at the newest course, 1 at the oldest
-    const s = 1 - t
-    const along = p.shift * s ** (3 ** p.shiftEase)
+export function offsetPaths(
+    p: P,
+    field: Field,
+    ribbon: number,
+    frame: Size,
+    times: readonly number[]
+): [number, number][] {
     const angle = (p.shiftAngle * Math.PI) / 180
     const f = p.wobbleBends * NOISE_BENDS
+    // the last place is the newest course; one call for all: a call costs more than a place in a long chain of nodes
+    const places = Float64Array.from([...times, 1], (t) => (1 - t) * f)
     const wobble = (lane: number) => {
-        if (!isRead(p.wobble, field)) return 0
-        const [here, newest] = readTrack({ field, lane, ribbon, z: 0 }, frame, Float64Array.of(s * f, 0))
-        return 0.5 * p.wobble * (here - newest)
+        if (!isRead(p.wobble, field)) return () => 0
+        const values = readTrack({ field, lane, ribbon, z: 0 }, frame, places)
+        return (i: number) => 0.5 * p.wobble * (values[i] - values[times.length])
     }
-    // y runs down the page, so up is -y
-    return [along * Math.cos(angle) + wobble(211.7), -along * Math.sin(angle) + wobble(337.3)]
+    const wobbleX = wobble(211.7)
+    const wobbleY = wobble(337.3)
+    return times.map((t, i) => {
+        const along = p.shift * (1 - t) ** (3 ** p.shiftEase)
+        // y runs down the page, so up is -y
+        return [along * Math.cos(angle) + wobbleX(i), -along * Math.sin(angle) + wobbleY(i)]
+    })
 }
 
 /** How far the ribbon reaches past both side edges, so that its ends are never in the frame. */
@@ -799,8 +809,8 @@ function countWork(p: P, frame: Size, swirl: Field, wobble: Field, spend: Spend)
     const grid = (halfLength(p, frame) / p.size) * GRID_PER_UNIT * (1 + LENGTH_SPEED + LEAN_SPEED)
     const places = (Math.ceil(grid) + 6 * BLOCK + 12) * p.generations * p.ribbons
     spend((isRead(p.variation, swirl) ? swirl.cost(FULL_TOLERANCE) : 0) + 1, places)
-    // two places for each of the two directions
-    if (isRead(p.wobble, wobble)) spend(wobble.cost(FULL_TOLERANCE), 4 * p.generations * p.ribbons)
+    // a place for each course and one more, in each of the two directions
+    if (isRead(p.wobble, wobble)) spend(wobble.cost(FULL_TOLERANCE), 2 * (p.generations + 1) * p.ribbons)
 }
 
 /**
@@ -847,7 +857,8 @@ export function centerlines(p: P, frame: Size, y: number, ribbon: number, swirl:
     const timeOf = (g: number) => (count > 1 ? g / (count - 1) : 1)
     // The rounds below make the courses again, but read no pattern twice: the offset of each course, and the blocks of
     // the pattern that it has read for its angle, length and lean.
-    const offsets = Array.from({ length: count }, (_, g) => offsetPath(p, wobble, ribbon, frame, timeOf(g)))
+    const every = Array.from({ length: count }, (_, g) => g)
+    const offsets = offsetPaths(p, wobble, ribbon, frame, every.map(timeOf))
     const kept = Array.from({ length: count }, () => [0, 1, 2].map(() => new Map<number, Float64Array>()))
     const course = (g: number): number[][] => {
         const t = timeOf(g)
@@ -918,7 +929,6 @@ export function centerlines(p: P, frame: Size, y: number, ribbon: number, swirl:
     // courses are close copies, so most loops show in a sample of them, which takes far less time to make; all the
     // courses are made and checked only when the sample has no loop left.
     const gap = loopGap(p.width, ds)
-    const every = Array.from({ length: count }, (_, g) => g)
     const sample = every.filter((g) => g % FLATTEN_SAMPLE === 0 || g === count - 1)
     let picked = sample
     let courses: number[][][] = []
