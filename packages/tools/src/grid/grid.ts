@@ -2,7 +2,17 @@ import type { Geometry } from '@xpen/vector/geometry'
 import type { LinearGradient, Size } from '@xpen/vector/types'
 import { defineTool, type ParamValue, type ParamValues } from '../define'
 import { isMulti } from '../border'
-import { joinByPen, occludeGeometry, packParts, unpackParts, type OccludeShape, type PackedParts } from '../occlude'
+import {
+    DRAFT_RES,
+    MIN_PIECE_MM,
+    joinByPen,
+    longEnough,
+    occludeGeometry,
+    packParts,
+    unpackParts,
+    type OccludeShape,
+    type PackedParts,
+} from '../occlude'
 import { gradientLine } from '../paint'
 import { isDraft } from '../draft'
 import { computeDisplacement, usefulOctaves } from './field'
@@ -14,10 +24,164 @@ const gridColor = 'Grid Color'
 const background = 'Background'
 const pens = 'Pens'
 
+const waveDetailVisible = (p: Record<string, ParamValue>) => p.pattern === 'waves' && Number(p.waveDetail) > 0
+
+const noiseOnly = (p: Record<string, ParamValue>) => !p.pattern || p.pattern === 'noise'
+
 const params = {
+    pattern: {
+        kind: 'select',
+        label: 'Pattern',
+        section: noise,
+        options: [
+            { value: 'noise', label: 'Noise' },
+            { value: 'waves', label: 'Waves' },
+            { value: 'rings', label: 'Rings' },
+        ],
+        default: 'noise',
+        hint: 'Noise makes organic folds; Waves makes regular bends; Rings makes ripples around the center.',
+    },
+    waveVariation: {
+        kind: 'number',
+        label: 'Wave variation',
+        section: noise,
+        min: 0,
+        max: 100,
+        step: 1,
+        default: 0,
+        reset: 0,
+        unit: '%',
+        hint: 'Adds smooth, seeded changes to wave spacing and strength; 0 keeps regular waves.',
+        visual: 'noise',
+        visibleWhen: (p: Record<string, ParamValue>) => p.pattern === 'waves',
+    },
+    variationScale: {
+        kind: 'number',
+        label: 'Variation scale',
+        section: noise,
+        min: 0.25,
+        max: 4,
+        step: 0.05,
+        default: 1.5,
+        reset: 1.5,
+        hint: 'Low values give broad irregular bends; high values give smaller, more frequent variations.',
+        visual: 'frequency',
+        visibleWhen: (p: Record<string, ParamValue>) => p.pattern === 'waves' && Number(p.waveVariation) > 0,
+    },
+    waveDetail: {
+        kind: 'number',
+        label: 'Fine detail',
+        section: noise,
+        min: 0,
+        max: 100,
+        step: 1,
+        default: 0,
+        reset: 0,
+        unit: '%',
+        visual: 'noise',
+        hint: 'Adds smaller seeded bends on top of the waves; 0 preserves the broad pattern alone.',
+        visibleWhen: (p: Record<string, ParamValue>) => p.pattern === 'waves',
+    },
+    waveDetailLayers: {
+        kind: 'number',
+        label: 'Detail layers',
+        section: noise,
+        min: 1,
+        max: 6,
+        step: 1,
+        default: 3,
+        reset: 3,
+        visual: 'noise',
+        hint: 'Adds progressively finer layers, like terrain octaves; detail too fine for the grid is faded out.',
+        visibleWhen: waveDetailVisible,
+    },
+    waveDetailFrequency: {
+        kind: 'number',
+        label: 'Detail frequency',
+        section: noise,
+        min: 1.25,
+        max: 4,
+        step: 0.05,
+        default: 2,
+        reset: 2,
+        visual: 'frequency',
+        hint: 'Frequency multiplier per layer: 2 makes each layer twice as fine as the one before.',
+        visibleWhen: waveDetailVisible,
+    },
+    waveDetailPersistence: {
+        kind: 'number',
+        label: 'Detail persistence',
+        section: noise,
+        min: 0,
+        max: 0.8,
+        step: 0.01,
+        default: 0.5,
+        reset: 0.5,
+        visual: 'amplitude',
+        hint: 'Strength retained by each finer layer: 0.5 halves it; 0 leaves only the first layer.',
+        visibleWhen: waveDetailVisible,
+    },
+    patternStretch: {
+        kind: 'number',
+        label: 'Pattern stretch',
+        section: noise,
+        min: 0.25,
+        max: 4,
+        step: 0.01,
+        default: 1,
+        reset: 1,
+        hint: 'Above 1 stretches the pattern horizontally and compresses it vertically; below 1 reverses this.',
+        visual: 'stretch',
+    },
+    bendAngle: {
+        kind: 'number',
+        label: 'Bend direction',
+        section: noise,
+        min: 0,
+        max: 360,
+        step: 1,
+        default: 0,
+        reset: 0,
+        unit: '°',
+        control: 'dial',
+        hint: 'Rotates the direction points move, without rotating the grid itself.',
+    },
+    distortion: {
+        kind: 'number',
+        label: 'Distortion',
+        section: noise,
+        min: 0,
+        max: 100,
+        default: 35,
+        step: 1,
+        reset: 0,
+        unit: '%',
+        hint: 'Overall bend strength: 0 gives a straight grid; 100 uses the full axis amplitudes.',
+        visual: 'warp',
+    },
+    pinEdges: {
+        kind: 'toggle',
+        label: 'Hold edges',
+        section: noise,
+        default: true,
+        hint: 'Keeps the outer rows and columns in place while the interior bends.',
+    },
+    edgeFalloff: {
+        kind: 'number',
+        label: 'Edge falloff',
+        section: noise,
+        min: 0.25,
+        max: 4,
+        step: 0.05,
+        default: 1,
+        reset: 1,
+        hint: 'High values concentrate bends near the center; low values spread them toward the held edges.',
+        visual: 'softness',
+        visibleWhen: (p: Record<string, ParamValue>) => p.pinEdges === true,
+    },
     noiseFreq: {
         kind: 'number',
-        label: 'Noise Freq',
+        label: 'Bend frequency',
         section: noise,
         min: 0.1,
         max: 3,
@@ -29,31 +193,33 @@ const params = {
     },
     time: {
         kind: 'number',
-        label: 'Time',
+        label: 'Phase',
         section: noise,
         min: 0.001,
         max: 2,
         default: 0.8924,
         step: 0.0001,
         reset: 0.001,
-        hint: 'Slides through the noise: small steps change the bends a little.',
+        hint: 'Moves through the pattern: small steps shift the bends gradually.',
         visual: 'phase',
     },
     octaves: {
+        visibleWhen: noiseOnly,
         kind: 'number',
-        label: 'Octaves',
+        label: 'Detail layers',
         section: noise,
         min: 1,
         max: 16,
-        default: 13,
+        default: 4,
         step: 1,
         reset: 1,
         hint: 'How many layers of finer bends sit on top of the large ones.',
         visual: 'noise',
     },
     lacunarity: {
+        visibleWhen: noiseOnly,
         kind: 'number',
-        label: 'Lacunarity',
+        label: 'Detail frequency',
         section: noise,
         min: 0.1,
         max: 5,
@@ -64,18 +230,27 @@ const params = {
         visual: 'noise',
     },
     gain: {
+        visibleWhen: noiseOnly,
         kind: 'number',
-        label: 'Gain',
+        label: 'Detail strength',
         section: noise,
         min: 0,
         max: 1,
-        default: 0.357,
+        default: 0.25,
         step: 0.001,
         reset: 0.5,
         hint: 'How strong the fine layers are: high values make the lines rougher.',
         visual: 'noise',
     },
-    seed: { kind: 'seed', label: 'Seed', section: noise, default: 0.4242, hint: 'Picks a different noise pattern.' },
+    seed: {
+        visibleWhen: (p: Record<string, ParamValue>) =>
+            noiseOnly(p) || (p.pattern === 'waves' && (Number(p.waveVariation) > 0 || Number(p.waveDetail) > 0)),
+        kind: 'seed',
+        label: 'Seed',
+        section: noise,
+        default: 0.4242,
+        hint: 'Picks a different noise pattern, wave variation, or fine detail.',
+    },
 
     xShapes: {
         kind: 'number',
@@ -275,10 +450,27 @@ type P = ParamValues<typeof params>
 /** `lines`: the visible lines with Fill on. */
 type Data = { displacement: Float32Array; lines: PackedParts | null }
 
-const NOISE_DEPS = ['xShapes', 'yShapes', 'noiseFreq', 'lacunarity', 'gain', 'time', 'seed', 'octaves'] as const
+const NOISE_DEPS = [
+    'pattern',
+    'patternStretch',
+    'waveVariation',
+    'variationScale',
+    'waveDetail',
+    'waveDetailLayers',
+    'waveDetailFrequency',
+    'waveDetailPersistence',
+    'xShapes',
+    'yShapes',
+    'noiseFreq',
+    'lacunarity',
+    'gain',
+    'time',
+    'seed',
+    'octaves',
+] as const
 
 /** A draft leaves out the noise octaves that together move a point by less than this (mm). */
-const DRAFT_NOISE_MM = 0.5
+const DRAFT_NOISE_MM = 0.1
 
 // The last noise field of a draft and of a full prepare: Fill makes every grid param a prepare dep, and most of them
 // do not change the noise. A drag runs a draft and then a full prepare for each step, so each keeps its own.
@@ -289,7 +481,16 @@ const lastNoise: Record<'draft' | 'full', { key: string; displacement: Float32Ar
 
 function noiseField(p: P, size: Size): Float32Array {
     // one unit of displacement moves a point by up to `reach` mm (see `warp`)
-    const reach = Math.max(Math.abs(p.xAmp) * size.w, Math.abs(p.yAmp) * size.h) * p.scale
+    const angle = (p.bendAngle * Math.PI) / 180
+    const ax = Math.abs(p.xAmp) * size.w
+    const ay = Math.abs(p.yAmp) * size.h
+    const reach =
+        Math.max(
+            ax * Math.abs(Math.cos(angle)) + ay * Math.abs(Math.sin(angle)),
+            ax * Math.abs(Math.sin(angle)) + ay * Math.abs(Math.cos(angle))
+        ) *
+        p.scale *
+        (p.distortion / 100)
     const slot = isDraft() ? 'draft' : 'full'
     const octaves = slot === 'draft' ? usefulOctaves(p, DRAFT_NOISE_MM / reach) : usefulOctaves(p)
     const key = JSON.stringify([...NOISE_DEPS.map((k) => p[k]), octaves])
@@ -360,8 +561,8 @@ function surfaceLines(p: P, size: Size, rows: Float32Array): PackedParts {
         shapes.push({ lines, fill, pens: parts })
     }
     // the pieces stay unjoined: a column is cut into one piece per band, and `lineArt` joins them again (per pen) so
-    // it plots without pen lifts
-    return packParts(occludeGeometry(shapes, size))
+    // it plots without pen lifts. Keep short band pieces here: only complete joined lines may be filtered.
+    return packParts(occludeGeometry(shapes, size, 0.1, DRAFT_RES, 0))
 }
 
 // two-color gradient across the frame, mixed in srgb
@@ -380,18 +581,28 @@ function warp(p: P, size: Size, displacement: Float32Array) {
     const { xShapes, yShapes, scale } = p
     const xOffset = p.xOffset * size.w
     const yOffset = p.yOffset * size.h
-    const xAmp = p.xAmp * size.w
-    const yAmp = p.yAmp * size.h
+    const xAmp = p.xAmp * size.w * (p.distortion / 100)
+    const yAmp = p.yAmp * size.h * (p.distortion / 100)
     const rows = new Float32Array(xShapes * yShapes * 2)
     const columns = new Float32Array(xShapes * yShapes * 2)
 
+    const angle = (p.bendAngle * Math.PI) / 180
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
     const cx = size.w / 2
     const cy = size.h / 2
     for (let y = 0; y < yShapes; y++) {
         for (let x = 0; x < xShapes; x++) {
             const k = (y * xShapes + x) * 2
-            const px = (xOffset + (x / xShapes) * size.w + displacement[k] * xAmp - cx) * scale + cx
-            const py = (yOffset + (y / yShapes) * size.h + displacement[k + 1] * yAmp - cy) * scale + cy
+            // Smoothly fade the displacement to zero at the actual outer samples. A singleton axis
+            // has no pair of edges, so it leaves the other axis free to bend.
+            const u = xShapes > 1 ? x / (xShapes - 1) : 0.5
+            const v = yShapes > 1 ? y / (yShapes - 1) : 0.5
+            const envelope = p.pinEdges ? (16 * u * (1 - u) * v * (1 - v)) ** p.edgeFalloff : 1
+            const dx = displacement[k] * xAmp * envelope
+            const dy = displacement[k + 1] * yAmp * envelope
+            const px = (xOffset + (x / xShapes) * size.w + (cos * dx - sin * dy) - cx) * scale + cx
+            const py = (yOffset + (y / yShapes) * size.h + (sin * dx + cos * dy) - cy) * scale + cy
 
             rows[k] = px
             rows[k + 1] = py
@@ -419,7 +630,21 @@ export const gridTool = defineTool<typeof params, Data>({
         { kind: 'scale', label: 'Grid scale', key: 'scale' },
     ],
     worker: true,
-    prepareDeps: [...NOISE_DEPS, 'xOffset', 'yOffset', 'xAmp', 'yAmp', 'scale', 'xStrokeWidth', 'yStrokeWidth', 'fill'],
+    prepareDeps: [
+        'distortion',
+        'pinEdges',
+        'edgeFalloff',
+        'bendAngle',
+        ...NOISE_DEPS,
+        'xOffset',
+        'yOffset',
+        'xAmp',
+        'yAmp',
+        'scale',
+        'xStrokeWidth',
+        'yStrokeWidth',
+        'fill',
+    ],
     prepareUsesFrame: true,
 
     prepare(p, { frame }) {
@@ -452,7 +677,11 @@ export const gridTool = defineTool<typeof params, Data>({
     lineArt(p, { frame }, { displacement, lines }) {
         // one pen in single mode, so rows and columns still join
         const [rowPen, columnPen] = isMulti(p) ? [p.rowPen, p.columnPen] : [1, 1]
-        if (lines) return joinByPen(unpackParts(lines, [rowPen, columnPen]), 0.25)
+        if (lines) {
+            return joinByPen(unpackParts(lines, [rowPen, columnPen]), 0.25).filter((line) =>
+                longEnough(line.points, MIN_PIECE_MM)
+            )
+        }
         const { xShapes, yShapes } = p
         const { rows, columns } = warp(p, frame, displacement)
         const out: Geometry = []

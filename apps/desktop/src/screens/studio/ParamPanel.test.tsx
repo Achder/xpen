@@ -29,13 +29,13 @@ const imp = importTool as AnyTool
 
 test('grid in line art shows noise params but not color-only ones', () => {
     renderPanel(grid, defaultParams(grid.params), 'lineArt')
-    expect(screen.getByLabelText('Noise Freq')).toBeInTheDocument()
+    expect(screen.getByLabelText('Bend frequency')).toBeInTheDocument()
     expect(screen.queryByLabelText('Grid Start')).toBeNull()
 })
 
 test('grid in color shows both', () => {
     renderPanel(grid, defaultParams(grid.params), 'color')
-    expect(screen.getByLabelText('Noise Freq')).toBeInTheDocument()
+    expect(screen.getByLabelText('Bend frequency')).toBeInTheDocument()
     expect(screen.getByLabelText('Grid Start')).toBeInTheDocument()
 })
 
@@ -47,7 +47,7 @@ test('sections are titled in first-seen order', () => {
 
 test('moving a slider calls onChange with the key and value', () => {
     const { onChange } = renderPanel(grid, defaultParams(grid.params), 'lineArt')
-    fireEvent.change(screen.getByLabelText('Noise Freq'), { target: { value: '1.5' } })
+    fireEvent.change(screen.getByLabelText('Bend frequency'), { target: { value: '1.5' } })
     expect(onChange).toHaveBeenCalledWith('noiseFreq', 1.5)
 })
 
@@ -283,10 +283,10 @@ test('x and y params keep their own labelled sliders', () => {
 
 test('typing a value clamps it to the range and snaps it to the step', async () => {
     const { onChange } = renderPanel(grid, defaultParams(grid.params), 'lineArt')
-    await userEvent.click(screen.getByRole('button', { name: 'Type Gain' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Type Detail strength' }))
     await userEvent.keyboard('{Control>}a{/Control}7{Enter}')
     expect(onChange).toHaveBeenLastCalledWith('gain', 1)
-    await userEvent.click(screen.getByRole('button', { name: 'Type Gain' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Type Detail strength' }))
     await userEvent.keyboard('{Control>}a{/Control}0.12345{Enter}')
     expect(onChange).toHaveBeenLastCalledWith('gain', 0.123)
 })
@@ -309,8 +309,8 @@ test('resetting a section sets only its changed params to their defaults, in one
     )
     await userEvent.click(screen.getByRole('button', { name: 'Reset Noise' }))
     expect(onChange.mock.calls).toEqual([
-        ['octaves', 13],
-        ['gain', 0.357],
+        ['octaves', grid.params.octaves.default],
+        ['gain', grid.params.gain.default],
     ])
     expect(onEditStart).toHaveBeenCalledTimes(1)
     expect(onEditEnd).toHaveBeenCalledTimes(1)
@@ -322,9 +322,9 @@ test('a section collapses and opens from its title', async () => {
     const title = screen.getByRole('button', { name: 'Noise' })
     await userEvent.click(title)
     expect(title).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByLabelText('Noise Freq')).toBeNull()
+    expect(screen.queryByLabelText('Bend frequency')).toBeNull()
     await userEvent.click(title)
-    expect(screen.getByLabelText('Noise Freq')).toBeInTheDocument()
+    expect(screen.getByLabelText('Bend frequency')).toBeInTheDocument()
 })
 
 test('import Align is a 3 × 3 grid of anchors', async () => {

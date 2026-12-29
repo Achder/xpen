@@ -12,8 +12,10 @@ import { variantsOf } from './test-variants'
  * `GOLDEN_PRINT=1 mise exec -- pnpm --filter @xpen/tools test golden`, then paste the printed object over `GOLDEN`.
  */
 const GOLDEN: Record<string, string> = {
-    'grid default 180x267': '344b9a86364538af',
-    'grid default 267x180': '9fcba60534725696',
+    'grid default 180x267': '588a9d7e613c23db',
+    'grid default 267x180': 'c928430500baa504',
+    'grid dense 180x267': 'd2063e168ad9e3d8',
+    'grid dense 267x180': 'be1b749e44db4dc8',
     'swirly default 180x267': 'a24d7c86206646df',
     'swirly default 267x180': '33d6f59cc19692a6',
     'squaddle default 180x267': '8b53c03a65b0c163',

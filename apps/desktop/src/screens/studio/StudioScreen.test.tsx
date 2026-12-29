@@ -122,27 +122,27 @@ test('changing a slider then clicking Undo restores the value, Redo reapplies it
     const redo = screen.getByRole('button', { name: 'Redo' })
     expect(undo).toBeDisabled()
     expect(redo).toBeDisabled()
-    const slider = screen.getByLabelText<HTMLInputElement>('Noise Freq')
+    const slider = screen.getByLabelText<HTMLInputElement>('Bend frequency')
     const before = slider.value
     fireEvent.change(slider, { target: { value: '1.5' } })
     expect(slider.value).toBe('1.5')
     expect(undo).toBeEnabled()
     await userEvent.click(undo)
-    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe(before)
+    expect(screen.getByLabelText<HTMLInputElement>('Bend frequency').value).toBe(before)
     expect(redo).toBeEnabled()
     await userEvent.click(redo)
-    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe('1.5')
+    expect(screen.getByLabelText<HTMLInputElement>('Bend frequency').value).toBe('1.5')
 })
 
 test('Mod+Z undoes and Mod+Shift+Z redoes', async () => {
     render(<StudioScreen />)
-    const slider = screen.getByLabelText<HTMLInputElement>('Noise Freq')
+    const slider = screen.getByLabelText<HTMLInputElement>('Bend frequency')
     const before = slider.value
     fireEvent.change(slider, { target: { value: '1.5' } })
     await userEvent.keyboard('{Control>}z{/Control}')
-    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe(before)
+    expect(screen.getByLabelText<HTMLInputElement>('Bend frequency').value).toBe(before)
     await userEvent.keyboard('{Meta>}{Shift>}z{/Shift}{/Meta}')
-    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe('1.5')
+    expect(screen.getByLabelText<HTMLInputElement>('Bend frequency').value).toBe('1.5')
 })
 
 test('Mod+Z is ignored while typing in a text input', async () => {
@@ -152,11 +152,11 @@ test('Mod+Z is ignored while typing in a text input', async () => {
             <StudioScreen />
         </>
     )
-    const slider = screen.getByLabelText<HTMLInputElement>('Noise Freq')
+    const slider = screen.getByLabelText<HTMLInputElement>('Bend frequency')
     fireEvent.change(slider, { target: { value: '1.5' } })
     await userEvent.click(screen.getByLabelText('Name'))
     await userEvent.keyboard('{Control>}z{/Control}')
-    expect(screen.getByLabelText<HTMLInputElement>('Noise Freq').value).toBe('1.5')
+    expect(screen.getByLabelText<HTMLInputElement>('Bend frequency').value).toBe('1.5')
 })
 
 test('color mode keeps drawing the shown data with the params it was prepared with', async () => {
